@@ -19,6 +19,7 @@ import { enrichTrack, runEnrichmentBatch, enrichmentStatus, completenessForTrack
 import { explainTrack, revertField, recordUserListEdit } from './provenance.mjs';
 import { CREDIT_ROLES } from './db.mjs';
 import { analyzeTrackQuality, analyzeTracks, LABEL_TEXT, SOURCE_CEILING_TEXT } from './quality.mjs';
+import { checkUpgradeMatch, computeStorageBudget, computeUpgradeQueue, listReplacements, replaceTrackAsset, undoReplacement, wishlistCsv } from './upgrade.mjs';
 import crypto from 'node:crypto';
 import { VaultWatcher, applyVaultMarkdown, generateVault, readVaultNote, syncVault, vaultStatus } from './vault.mjs';
 import {
@@ -800,6 +801,82 @@ export function createGalaxyServer(options = {}) {
       return;
     }
 
+    // Upgrade queue, wishlist export, careful replace flow and archive undo (Slice 3, spec 6.5).
+    if (pathname === '/api/upgrade/queue' && method === 'GET') {
+      sendJson(res, 200, computeUpgradeQueue(store));
+      return;
+    }
+    if (pathname === '/api/upgrade/wishlist.csv' && method === 'GET') {
+      const queue = computeUpgradeQueue(store);
+      const csv = wishlistCsv(queue);
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="galaxy-upgrade-wishlist.csv"',
+        'Cache-Control': 'no-store',
+      });
+      res.end(csv);
+      return;
+    }
+    if (pathname === '/api/storage/budget' && method === 'GET') {
+      sendJson(res, 200, computeStorageBudget(store));
+      return;
+    }
+    match = /^\/api\/tracks\/(\d+)\/quality\/replace\/check$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = intParam(match[1], 'track');
+      const body = await readJsonBody(req);
+      const sourceTrackId = Number(body.sourceTrackId);
+      if (!Number.isFinite(sourceTrackId) || sourceTrackId <= 0) {
+        throw new AppError('source_required', 'Choose the imported file that should replace this track.', { recovery: 'Import the better file with Add music first, then choose it here.' });
+      }
+      const result = await checkUpgradeMatch(store, id, {
+        sourceTrackId,
+        acquisitionOrigin: body.acquisitionOrigin,
+        acquisitionSource: body.acquisitionSource,
+        actor: body.actor || 'local_user',
+      });
+      sendJson(res, 200, { ...result, extra: store.getMetadataExtra(id) });
+      return;
+    }
+    match = /^\/api\/tracks\/(\d+)\/quality\/replace$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = intParam(match[1], 'track');
+      const body = await readJsonBody(req);
+      const sourceTrackId = Number(body.sourceTrackId);
+      if (!Number.isFinite(sourceTrackId) || sourceTrackId <= 0) {
+        throw new AppError('source_required', 'Choose the imported file that should replace this track.', { recovery: 'Import the better file with Add music first, then choose it here.' });
+      }
+      const result = await replaceTrackAsset(store, id, {
+        sourceTrackId,
+        acquisitionOrigin: body.acquisitionOrigin,
+        acquisitionSource: body.acquisitionSource,
+        actor: body.actor || 'local_user',
+        note: body.note || null,
+      });
+      sendJson(res, 200, {
+        ...result,
+        extra: store.getMetadataExtra(id),
+        explain: store.getTrack(id) ? explainTrack(store, id) : null,
+        completeness: store.getTrack(id) ? completenessForTrack(store, id) : null,
+      });
+      return;
+    }
+    match = /^\/api\/tracks\/(\d+)\/quality\/replace\/undo$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = intParam(match[1], 'track');
+      const body = await readJsonBody(req);
+      const result = await undoReplacement(store, id, { actor: body.actor || 'local_user' });
+      sendJson(res, 200, { ...result, extra: store.getMetadataExtra(id), explain: explainTrack(store, id), completeness: completenessForTrack(store, id) });
+      return;
+    }
+    match = /^\/api\/tracks\/(\d+)\/quality\/replacements$/.exec(pathname);
+    if (match && method === 'GET') {
+      const id = intParam(match[1], 'track');
+      if (!store.getTrack(id)) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      sendJson(res, 200, listReplacements(store, id));
+      return;
+    }
+
     match = /^\/api\/tracks\/(\d+)\/spectrogram$/.exec(pathname);
     if (match && method === 'GET') {
       const id = intParam(match[1], 'track');
@@ -1273,6 +1350,13 @@ export function createGalaxyServer(options = {}) {
       }
       if (body.vaultWatcher !== undefined) store.setSetting('vaultWatcher', body.vaultWatcher ? '1' : '0');
       if (body.vaultDir !== undefined || body.vaultWatcher !== undefined) vaultWatcher.start();
+      if (body.storageBudgetGb !== undefined) {
+        const budget = Number(body.storageBudgetGb);
+        if (!Number.isFinite(budget) || budget < 0 || budget > 100000) {
+          throw new AppError('invalid_budget', 'Enter a warning budget of 0 or more GB.', { recovery: 'Type a number of GB, for example 250. Use 0 to turn the warning off.' });
+        }
+        store.setSetting('storageBudgetGb', String(Math.round(budget * 1000) / 1000));
+      }
       if (body.mcpWriteEnabled !== undefined) store.setSetting('mcpWriteEnabled', body.mcpWriteEnabled ? '1' : '0');
       if (body.mcpPlaybackEnabled !== undefined) store.setSetting('mcpPlaybackEnabled', body.mcpPlaybackEnabled ? '1' : '0');
       sendJson(res, 200, { ...store.getSettings(), version: APP_VERSION });

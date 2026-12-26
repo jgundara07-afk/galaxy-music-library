@@ -21,12 +21,14 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { createGalaxyServer } from '../server/index.mjs';
 import { GalaxyStore } from '../server/db.mjs';
 import { applyFieldWithProvenance } from '../server/provenance.mjs';
 import { analyzeTrackQuality } from '../server/quality.mjs';
+import { resolveTool } from '../server/tools.mjs';
 import { generateQualityFixtureSet } from './quality-fixtures.mjs';
 import { FIXTURES, ROOT, createFakeYtDlp, fixturePath, tempDir } from '../tests/helpers.mjs';
 
@@ -629,7 +631,7 @@ async function main() {
     await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '11 tracks', 'full library before validation');
     // Schema v6 foundation: the doctor reports optional tools and schema version; track details show empty states.
     const doctor = await getJson(baseUrl, '/api/doctor');
-    assert.equal(doctor.schemaVersion, 6, 'doctor reports schema v6');
+    assert.equal(doctor.schemaVersion, 7, 'doctor reports schema v7');
     assert.ok(doctor.fpcalc && typeof doctor.fpcalc.found === 'boolean', 'doctor reports fpcalc found or missing with a hint');
     assert.ok(doctor.research && typeof doctor.research.found === 'boolean' && typeof doctor.research.degraded === 'boolean', 'doctor reports the model lane');
     assert.equal(typeof doctor.acoustid.configured, 'boolean', 'doctor reports AcoustID readiness');
@@ -1443,6 +1445,193 @@ async function main() {
     app.store.deleteTrack(verifiedId);
     app.store.deleteTrack(suspectId);
     app.store.cleanupOrphans();
+  });
+
+  await step('slice 3 turn 3: upgrade queue ranks, wishlist CSV, replace dialog with archive and undo, stats stay, and storage budget warns only', async () => {
+    const upgradeDir = path.join(root, 'e2e-upgrade-files');
+    fs.mkdirSync(upgradeDir, { recursive: true });
+    const generated = generateQualityFixtureSet(upgradeDir);
+    const sourceFlac = path.join(upgradeDir, 'Harbor Lights.flac');
+    const ffmpeg = resolveTool('ffmpeg');
+    const makeFlac = spawnSync(
+      ffmpeg,
+      [
+        '-hide_banner', '-loglevel', 'error', '-y', '-i', generated.sourceWav,
+        '-c:a', 'flac',
+        '-metadata', 'title=Harbor Lights',
+        '-metadata', 'artist=Calibration Fixture',
+        '-metadata', 'album=Harbor Demos',
+        '-metadata', 'date=2026',
+        '-metadata', 'track=1',
+        sourceFlac,
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(makeFlac.status, 0, `tagged flac fixture: ${makeFlac.stderr}`);
+    const targetMp3 = path.join(upgradeDir, 'Harbor Lights.mp3');
+    fs.copyFileSync(path.join(upgradeDir, 'temp_mp3_128_to_flac.mp3'), targetMp3);
+
+    const upgradeArtist = app.store.getOrCreateArtist('Calibration Fixture');
+    const upgradeAlbum = app.store.getOrCreateAlbum('Harbor Demos', upgradeArtist, 2026);
+    const targetId = app.store.insertTrack({
+      title: 'Harbor Lights',
+      artistId: upgradeArtist,
+      albumId: upgradeAlbum,
+      albumArtist: 'Calibration Fixture',
+      trackNumber: 1,
+      year: 2026,
+      genre: 'Ambient',
+      durationMs: 12000,
+      filePath: targetMp3,
+      fileHash: 'e2e-upgrade-target-hash',
+      sourceHash: 'e2e-upgrade-target-src',
+      format: 'mp3',
+      bitrate: 128000,
+      sampleRate: 44100,
+      sizeBytes: fs.statSync(targetMp3).size,
+      originalName: 'Harbor Lights.mp3',
+      sourceType: 'local',
+    });
+    app.store.db.prepare("UPDATE tracks SET liked = 1, genre = 'Ambient', isrc = 'USABC2600047', musicbrainz_recording_id = 'mbid-harbor-47', ai_notes = 'Keep this note after replace' WHERE id = ?").run(targetId);
+    for (let i = 0; i < 47; i += 1) {
+      app.store.db.prepare('INSERT INTO plays (session_id, track_id, started_at, updated_at, ms_played, completed, counted) VALUES (?, ?, ?, ?, 12000, 1, 1)').run(`e2e-upgrade-play-${i}`, targetId, new Date().toISOString(), new Date().toISOString());
+    }
+    const oldQuality = await analyzeTrackQuality(app.store, targetId, { dataDir, acquisitionOrigin: 'unknown', acquisitionSource: 'unknown' });
+    assert.equal(oldQuality.qualityLabel, 'lossy_source_ceiling', 'seeded upgrade target starts lossy');
+    const oldPath = app.store.getTrackFile(targetId).file_path;
+    const oldHash = crypto.createHash('sha256').update(fs.readFileSync(oldPath)).digest('hex');
+    const e2ePlaylist = await postJson(baseUrl, '/api/playlists', { name: 'Harbor E2E', description: 'Upgrade acceptance' });
+    app.store.addTrackToPlaylist(e2ePlaylist.id, targetId);
+
+    // Supply the better file through the existing import API.
+    const imp = await postJson(baseUrl, '/api/imports', { sourceType: 'local', total: 1 });
+    const uploadResponse = await fetch(`${baseUrl}/api/imports/${imp.id}/files?name=${encodeURIComponent('Harbor Lights.flac')}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: fs.readFileSync(sourceFlac),
+    });
+    assert.equal(uploadResponse.status, 200);
+    const upload = await uploadResponse.json();
+    assert.equal(upload.status, 'imported', JSON.stringify(upload));
+    const sourceId = upload.track.id;
+    await postJson(baseUrl, `/api/imports/${imp.id}/finish`, {});
+    assert.equal(app.store.getTrackFile(targetId).file_path, oldPath);
+
+    // Queue page: candidate, reasons and wishlist CSV export.
+    await gotoPage(page, baseUrl, '/upgrade', '[data-testid="upgrade-candidates"]');
+    await page.waitForSelector(`[data-testid="upgrade-candidate-${targetId}"]`, { timeout: 10000 });
+    const reasonsText = await page.locator(`[data-testid="upgrade-reasons-${targetId}"]`).innerText();
+    assert.match(reasonsText, /Played 47 times/, 'queue reason lists plays');
+    assert.match(reasonsText, /Liked/, 'queue reason lists liked');
+    assert.match(reasonsText, /Lossy source ceiling/, 'queue reason lists lossy ceiling');
+    assert.match(reasonsText, /playlist/, 'queue reason lists playlist membership');
+    const summaryText = await page.locator('[data-testid="upgrade-summary"]').innerText();
+    assert.match(summaryText, /Candidates/i);
+    const howText = await page.locator('[data-testid="upgrade-how"]').innerText();
+    assert.match(howText, /Bandcamp, Qobuz, CD or the artist/);
+    assert.match(howText, /does not download, search or add/);
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.locator('[data-testid="export-wishlist"]').click()]);
+    assert.match(download.suggestedFilename(), /wishlist.*\.csv$/i, 'wishlist download filename');
+    const downloadedPath = await download.path();
+    const csvText = fs.readFileSync(downloadedPath, 'utf8');
+    assert.match(csvText, /title,artist,isrc,musicbrainz_recording_id,quality_label,plays,liked,purchase_from,reasons/);
+    assert.match(csvText, /Harbor Lights,Calibration Fixture,USABC2600047,mbid-harbor-47,Lossy Source Ceiling,47,yes,Bandcamp \/ Qobuz \/ CD \/ Artist purchase/);
+
+    // Replace dialog: check match, replace, verify archive and undo.
+    await page.locator(`[data-testid="replace-track-${targetId}"]`).click();
+    await page.waitForSelector('[data-testid="replace-track-dialog"]');
+    await page.locator('[data-testid="replace-source-select"]').selectOption(String(sourceId));
+    await page.locator('[data-testid="replace-acquisition-origin"]').selectOption('cd_rip');
+    await page.locator('[data-testid="replace-check"]').click();
+    await page.waitForSelector('[data-testid="replace-check-result"]', { timeout: 30000 });
+    assert.equal(await page.locator('[data-testid="replace-check-result"]').getAttribute('data-result'), 'matched');
+    const checkText = await page.locator('[data-testid="replace-check-result"]').innerText();
+    assert.match(checkText, /Match passed/);
+    assert.match(checkText, /Fingerprint similarity/);
+    assert.match(checkText, /Duration difference/);
+    const stepsText = await page.locator('[data-testid="replace-steps"]').innerText();
+    assert.match(stepsText, /Archive old|archive folder/i);
+    assert.match(stepsText, /Undo restores/i);
+    await page.locator('[data-testid="replace-confirm"]').click();
+    await page.waitForSelector('[data-testid="replace-result"]', { timeout: 30000 });
+    const archivePath = await page.locator('[data-testid="replace-archive-path"]').innerText();
+    assert.match(archivePath, /Archive/);
+    assert.ok(fs.existsSync(archivePath.trim()), 'old file exists in the archive folder');
+    assert.equal(crypto.createHash('sha256').update(fs.readFileSync(archivePath.trim())).digest('hex'), oldHash, 'archived old file checksum matches original');
+    assert.equal(fs.existsSync(oldPath), false, 'old active copy left the library');
+    assert.equal(await page.locator('[data-testid="replace-undo"]').count(), 1, 'undo action is available after replace');
+    const auditText = await page.locator('[data-testid="replace-audit"]').innerText();
+    assert.match(auditText, /local_user/);
+    assert.match(auditText, /Replace completed/);
+
+    const libraryAfterReplace = await getJson(baseUrl, '/api/library');
+    const upgraded = libraryAfterReplace.tracks.find((track) => track.id === targetId);
+    assert.equal(upgraded.qualityLabel, 'verified_lossless', 'label becomes Verified Lossless');
+    assert.equal(libraryAfterReplace.tracks.some((track) => track.id === sourceId), false, 'imported source duplicate consumed');
+    assert.equal(upgraded.id, targetId, 'recording identity stays the same track');
+    const statsAfterReplace = await getJson(baseUrl, '/api/stats');
+    assert.equal(statsAfterReplace.topTracks.find((entry) => entry.trackId === targetId).plays, 47, '47 plays stay after replace');
+    const rawAfterReplace = app.store.db.prepare('SELECT liked, genre, ai_notes FROM tracks WHERE id = ?').get(targetId);
+    assert.equal(Number(rawAfterReplace.liked), 1, 'liked stays');
+    assert.equal(rawAfterReplace.genre, 'Ambient', 'user genre edit stays');
+    assert.equal(rawAfterReplace.ai_notes, 'Keep this note after replace', 'notes stay');
+    const playlistsAfterReplace = await getJson(baseUrl, '/api/library');
+    assert.ok(playlistsAfterReplace.playlists.find((entry) => entry.name === 'Harbor E2E').trackIds.includes(targetId), 'playlist membership stays');
+    const serverHistory = await getJson(baseUrl, `/api/tracks/${targetId}/quality/replacements`);
+    assert.equal(serverHistory.replacements[0].state, 'completed');
+    assert.equal(serverHistory.replacements[0].canUndo, true);
+    assert.ok(serverHistory.audit.some((row) => row.action === 'replace' && row.actor === 'local_user' && row.createdAt));
+    const newActive = app.store.getTrackFile(targetId).file_path;
+    const newHash = crypto.createHash('sha256').update(fs.readFileSync(newActive)).digest('hex');
+    assert.notEqual(newHash, oldHash);
+
+    // Undo restores the previous file and label.
+    await page.locator('[data-testid="replace-undo"]').click();
+    await page.waitForSelector('[data-testid="replace-undo-result"]', { timeout: 30000 });
+    assert.match(await page.locator('[data-testid="replace-undo-result"]').innerText(), /Previous file is back/);
+    await page.locator('[data-testid="replace-close"]').click();
+    await page.waitForSelector('[data-testid="replace-track-dialog"]', { state: 'hidden' });
+    const libraryAfterUndo = await getJson(baseUrl, '/api/library');
+    assert.equal(libraryAfterUndo.tracks.find((track) => track.id === targetId).qualityLabel, 'lossy_source_ceiling', 'undo restores previous label');
+    assert.equal(app.store.getTrackFile(targetId).file_path, oldPath, 'undo restores previous file path');
+    assert.ok(fs.existsSync(oldPath), 'restored file exists');
+    assert.equal(crypto.createHash('sha256').update(fs.readFileSync(oldPath)).digest('hex'), oldHash, 'restored file matches original checksum');
+    assert.ok(fs.existsSync(archivePath.trim()), 'old archived file remains as a record');
+    assert.equal((await getJson(baseUrl, '/api/stats')).topTracks.find((entry) => entry.trackId === targetId).plays, 47, 'plays stay after undo');
+    const historyAfterUndo = await getJson(baseUrl, `/api/tracks/${targetId}/quality/replacements`);
+    assert.equal(historyAfterUndo.replacements[0].state, 'undone');
+    assert.equal(historyAfterUndo.replacements[0].canUndo, false);
+    assert.ok(historyAfterUndo.audit.some((row) => row.action === 'undo' && row.actor === 'local_user' && row.createdAt));
+    assert.ok(historyAfterUndo.audit.some((row) => row.action === 'replace_completed' && row.actor === 'local_user' && row.createdAt));
+
+    // Storage budget panel: by label, fixed projections, queue projection, warning budget warns only.
+    await gotoPage(page, baseUrl, '/settings', '[data-testid="storage-budget-panel"]');
+    await page.waitForSelector('[data-testid="storage-budget-total"]', { timeout: 10000 });
+    const budgetPanelText = await page.locator('[data-testid="storage-budget-panel"]').innerText();
+    assert.match(budgetPanelText, /Library size by label/);
+    assert.match(budgetPanelText, /Lossy Source Ceiling/);
+    assert.match(budgetPanelText, /20 to 28 GB/);
+    assert.match(budgetPanelText, /9\.60 GB|about 9\.6 GB/);
+    assert.match(budgetPanelText, /Current upgrade queue/);
+    assert.match(budgetPanelText, /Warn only\. Never blocks\./);
+    const queueProjection = await page.locator('[data-testid="storage-projection-queue"]').innerText();
+    assert.match(queueProjection, /candidates/);
+    await page.locator('[data-testid="storage-budget-input"]').fill('0.001');
+    await page.locator('[data-testid="storage-budget-save"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="storage-budget-warning"]').getAttribute('data-exceeded')) === 'true', 'budget warning exceeded after save', 10000);
+    const warningText = await page.locator('[data-testid="storage-budget-warning"]').innerText();
+    assert.match(warningText, /warning only/i);
+    assert.match(warningText, /Nothing is blocked/i);
+    assert.equal((await getJson(baseUrl, '/api/library')).tracks.length, libraryAfterUndo.tracks.length, 'budget warning never blocks or removes tracks');
+    await page.locator('[data-testid="storage-budget-input"]').fill('0');
+    await page.locator('[data-testid="storage-budget-save"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="storage-budget-warning"]').getAttribute('data-exceeded')) === 'false', 'budget can be turned back off', 10000);
+
+    // Cleanup seeded data so later count assertions see the original fixture library.
+    app.store.deleteTrack(targetId);
+    app.store.deletePlaylist(e2ePlaylist.id);
+    app.store.cleanupOrphans();
+    fs.rmSync(upgradeDir, { recursive: true, force: true });
   });
 
   console.log('\nPhase 2c — full-text search with lyrics, likes, smart views, artist view, M3U8, lyrics panel');

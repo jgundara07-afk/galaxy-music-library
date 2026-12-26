@@ -32,8 +32,15 @@ import type {
   SettingsData,
   SmartViewsData,
   StatsData,
+  StorageBudgetData,
   Track,
   TrackEditFields,
+  TrackReplacementsData,
+  UndoReplaceResult,
+  UpgradeCheckResult,
+  UpgradeQueueData,
+  AssetReplacement,
+  ReplaceAssetResult,
   UndoBatch,
 } from './types';
 
@@ -158,6 +165,28 @@ export const api = {
   settings: () => request<SettingsData>('/api/settings'),
   doctor: () => request<DoctorReport>('/api/doctor'),
   trackMetadataExtra: (trackId: number) => request<TrackMetadataExtra>(`/api/tracks/${trackId}/metadata-extra`),
+
+  upgradeQueue: () => request<UpgradeQueueData>('/api/upgrade/queue'),
+  storageBudget: () => request<StorageBudgetData>('/api/storage/budget'),
+  trackReplacements: (trackId: number) => request<TrackReplacementsData>(`/api/tracks/${trackId}/quality/replacements`),
+  checkReplace: (trackId: number, body: { sourceTrackId: number; acquisitionOrigin: string; acquisitionSource?: string; actor?: string }) =>
+    request<UpgradeCheckResult>(`/api/tracks/${trackId}/quality/replace/check`, { method: 'POST', body }),
+  replaceAsset: (trackId: number, body: { sourceTrackId: number; acquisitionOrigin: string; acquisitionSource?: string; actor?: string; note?: string }) =>
+    request<ReplaceAssetResult>(`/api/tracks/${trackId}/quality/replace`, { method: 'POST', body }),
+  undoReplace: (trackId: number, body: { actor?: string } = {}) =>
+    request<UndoReplaceResult>(`/api/tracks/${trackId}/quality/replace/undo`, { method: 'POST', body }),
+  async upgradeWishlistCsv(): Promise<{ blob: Blob; filename: string }> {
+    let response: Response;
+    try {
+      response = await fetch('/api/upgrade/wishlist.csv');
+    } catch {
+      throw new ApiError('Galaxy Music Library could not be reached on this PC.', 'network', 'Make sure the app is still running, then try again.', 0);
+    }
+    if (!response.ok) throw await parseError(response);
+    const disposition = response.headers.get('content-disposition') || '';
+    const match = /filename="([^"]+)"/.exec(disposition);
+    return { blob: await response.blob(), filename: match?.[1] || 'galaxy-upgrade-wishlist.csv' };
+  },
   analyzeTrackQuality: (trackId: number) =>
     request<{ quality: NonNullable<TrackMetadataExtra['quality']>; extra: TrackMetadataExtra }>(`/api/tracks/${trackId}/quality/analyze`, { method: 'POST', body: {} }),
   explainTrack: (trackId: number) => request<ExplainResponse>(`/api/tracks/${trackId}/explain`),
@@ -181,6 +210,7 @@ export const api = {
     vaultWatcher?: boolean;
     mcpWriteEnabled?: boolean;
     mcpPlaybackEnabled?: boolean;
+    storageBudgetGb?: number;
   }) =>
     request<SettingsData>('/api/settings', { method: 'PATCH', body: patch }),
   moveLibraryFolder: (path: string) =>

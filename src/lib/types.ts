@@ -180,6 +180,7 @@ export interface SettingsData {
   vaultWatcher: boolean;
   mcpWriteEnabled: boolean;
   mcpPlaybackEnabled: boolean;
+  storageBudgetGb?: number;
   schemaVersion: number;
   version: string;
 }
@@ -655,3 +656,161 @@ export interface MetadataSavePayload {
 
 export type TrackFilter = 'all' | 'review' | 'local' | 'links';
 export type TrackSort = 'recent' | 'title' | 'artist' | 'album' | 'duration' | 'plays';
+
+
+export interface UpgradeCandidate {
+  trackId: number;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationMs: number;
+  format: string;
+  sizeBytes: number;
+  liked: boolean;
+  plays: number;
+  playlistCount: number;
+  qualityLabel: string;
+  labelText: string;
+  sourceCeiling: string;
+  acquisitionSource: string | null;
+  isrc: string | null;
+  musicbrainzRecordingId: string | null;
+  versionType: string;
+  score: number;
+  reasons: string[];
+  rank: number;
+}
+
+export interface UpgradeWishlistRow {
+  title: string;
+  artist: string;
+  isrc: string;
+  musicbrainzRecordingId: string;
+  qualityLabel: string;
+  plays: number;
+  liked: boolean;
+  purchaseFrom: string[];
+  reasons: string;
+}
+
+export interface UpgradeQueueData {
+  generatedAt: string;
+  archiveDir: string;
+  candidates: UpgradeCandidate[];
+  summary: {
+    totalTracks: number;
+    candidates: number;
+    verifiedLossless: number;
+    byLabel: Record<string, number>;
+    withPlays: number;
+    liked: number;
+    suspectOrLossyCeiling: number;
+  };
+  wishlist: {
+    generatedAt: string;
+    columns: string[];
+    purchaseFrom: string[];
+    note: string;
+    rows: UpgradeWishlistRow[];
+  };
+}
+
+export interface StorageBudgetData {
+  generatedAt: string;
+  tracks: number;
+  bytes: number;
+  gb: number;
+  byLabel: Array<{ label: string; labelText: string; tracks: number; bytes: number; gb: number }>;
+  archive: { dir: string; files: number; bytes: number; gb: number };
+  budgetGb: number;
+  budgetExceeded: boolean;
+  budgetWarning: string;
+  projections: {
+    minutesPerTrack: number;
+    flac1000: { tracks: number; minutesPerTrack: number; gbMin: number; gbMax: number; note: string };
+    mp3_320_1000: { tracks: number; minutesPerTrack: number; bitrateKbps: number; gb: number; note: string };
+    queue: {
+      candidates: number;
+      tracks: number;
+      durationMs: number;
+      currentGb: number;
+      flacGbMin: number;
+      flacGbMax: number;
+      increaseGbMin: number;
+      increaseGbMax: number;
+      note: string;
+    };
+  };
+}
+
+export interface ReplacementAuditRow {
+  id: number;
+  trackId: number | null;
+  replacementId: number | null;
+  action: string;
+  actor: string;
+  detail: string | null;
+  createdAt: string;
+}
+
+export interface AssetReplacement {
+  id: number;
+  trackId: number;
+  state: 'completed' | 'failed' | 'undone';
+  actor: string;
+  sourceTrackId: number | null;
+  sourceTitle: string | null;
+  reason: string | null;
+  oldFileHash: string;
+  oldFormat: string | null;
+  oldSizeBytes: number | null;
+  archivePath: string;
+  newFileHash: string;
+  newFormat: string | null;
+  newSizeBytes: number | null;
+  newArchivePath: string | null;
+  createdAt: string;
+  undoneAt: string | null;
+  canUndo: boolean;
+}
+
+export interface TrackReplacementsData {
+  archiveDir: string;
+  replacements: AssetReplacement[];
+  audit: ReplacementAuditRow[];
+}
+
+export interface UpgradeCheckResult {
+  ok: boolean;
+  blocked: boolean;
+  reasonCode: string;
+  reason: string;
+  target: { trackId: number; title: string; artist: string; qualityLabel: string; labelText: string; format: string; durationMs: number };
+  source: { trackId: number; title: string; artist: string; format: string; durationMs: number };
+  fingerprint: { ok: boolean; method?: string; similarity?: number | null; spectralSimilarity?: number | null; envelopeSimilarity?: number | null; error?: string } | null;
+  durationDeltaMs: number | null;
+  metadata: Record<string, unknown> | null;
+  version: { mismatch: boolean; relation?: string; targetSignature?: string[]; sourceSignature?: string[] } | null;
+  versionLinked: boolean;
+  sourceQuality: { qualityLabel: string; labelText: string; codec: string | null; container: string | null; sourceCeiling: string; spectralConfidence: string | null; evidence?: unknown } | null;
+}
+
+export interface ReplaceAssetResult {
+  ok: boolean;
+  blocked?: boolean;
+  replacement: AssetReplacement;
+  track: Track;
+  quality: NonNullable<TrackMetadataExtra['quality']>;
+  archivePath: string;
+  archiveDir: string;
+  audit: ReplacementAuditRow[];
+}
+
+export interface UndoReplaceResult {
+  ok: boolean;
+  track: Track;
+  quality: NonNullable<TrackMetadataExtra['quality']>;
+  replacement: AssetReplacement | null;
+  restoredArchivePath: string;
+  audit: ReplacementAuditRow[];
+}

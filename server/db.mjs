@@ -497,6 +497,56 @@ MIGRATIONS.push({
   },
 });
 
+MIGRATIONS.push({
+  version: 7,
+  name: 'v7-upgrade-replace-audit',
+  up(db) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS asset_replacements (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        state TEXT NOT NULL DEFAULT 'completed',
+        actor TEXT NOT NULL DEFAULT 'local_user',
+        source_track_id INTEGER,
+        source_title TEXT,
+        reason TEXT,
+        old_file_path TEXT NOT NULL,
+        old_file_hash TEXT NOT NULL,
+        old_source_hash TEXT,
+        old_format TEXT,
+        old_bitrate INTEGER,
+        old_sample_rate INTEGER,
+        old_size_bytes INTEGER,
+        old_quality_json TEXT,
+        archive_path TEXT NOT NULL,
+        new_file_path TEXT NOT NULL,
+        new_file_hash TEXT NOT NULL,
+        new_source_hash TEXT,
+        new_format TEXT,
+        new_bitrate INTEGER,
+        new_sample_rate INTEGER,
+        new_size_bytes INTEGER,
+        new_quality_json TEXT,
+        new_archive_path TEXT,
+        new_source_archive_path TEXT,
+        created_at TEXT NOT NULL,
+        undone_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_asset_replacements_track ON asset_replacements(track_id, state);
+      CREATE TABLE IF NOT EXISTS quality_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id INTEGER,
+        replacement_id INTEGER,
+        action TEXT NOT NULL,
+        actor TEXT NOT NULL DEFAULT 'local_user',
+        detail TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_quality_audit_track ON quality_audit(track_id, id);
+    `);
+  },
+});
+
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 
 export const PROVENANCE_SOURCE_TYPES = [
@@ -876,6 +926,7 @@ export class GalaxyStore {
       researchLane: 'local',
       researchEndpoint: 'http://127.0.0.1:11434',
       researchModel: '',
+      storageBudgetGb: '0',
     };
     for (const [key, value] of Object.entries(defaults)) {
       this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(key, value);
@@ -959,6 +1010,7 @@ export class GalaxyStore {
       vaultWatcher: this.getSetting('vaultWatcher', '0') === '1',
       mcpWriteEnabled: this.getSetting('mcpWriteEnabled', '0') === '1',
       mcpPlaybackEnabled: this.getSetting('mcpPlaybackEnabled', '0') === '1',
+      storageBudgetGb: Number(this.getSetting('storageBudgetGb', '0')) || 0,
       schemaVersion: this.schemaVersion(),
     };
   }
@@ -1517,6 +1569,30 @@ export class GalaxyStore {
     const track = this.db.prepare('SELECT 1 AS found FROM tracks WHERE cover_file = ? LIMIT 1').get(coverFile);
     const album = this.db.prepare('SELECT 1 AS found FROM albums WHERE cover_file = ? LIMIT 1').get(coverFile);
     return Boolean(track || album);
+  }
+
+  /** Idempotently link a related version track for a blocked upgrade. */
+  linkTrackVersion(trackId, relatedTrackId, relation, source = 'quality_upgrade_blocked', confidence = 1) {
+    const a = Number(trackId);
+    const b = Number(relatedTrackId);
+    if (!a || !b || a === b) return null;
+    const existing = this.db
+      .prepare('SELECT id FROM track_versions WHERE track_id = ? AND related_track_id = ? AND relation = ?')
+      .get(a, b, relation);
+    if (existing) return Number(existing.id);
+    const info = this.db
+      .prepare('INSERT INTO track_versions (track_id, related_track_id, relation, confidence, source) VALUES (?, ?, ?, ?, ?)')
+      .run(a, b, relation, confidence, source);
+    return Number(info.lastInsertRowid);
+  }
+
+  /** Counts used to keep a replacement source safe from accidental removal. */
+  getTrackUsage(trackId) {
+    const id = Number(trackId);
+    const plays = Number(this.db.prepare('SELECT COUNT(*) AS n FROM plays WHERE track_id = ? AND counted = 1').get(id)?.n || 0);
+    const playlists = Number(this.db.prepare('SELECT COUNT(*) AS n FROM playlist_tracks WHERE track_id = ?').get(id)?.n || 0);
+    const track = this.db.prepare('SELECT liked, ai_notes, lyrics_plain FROM tracks WHERE id = ?').get(id);
+    return { plays, playlists, liked: Boolean(track?.liked), hasNotes: Boolean(track?.ai_notes || track?.lyrics_plain) };
   }
 
   deleteTrack(trackId) {

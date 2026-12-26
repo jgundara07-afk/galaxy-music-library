@@ -210,6 +210,29 @@ Goal: repeat the quality surface checks on Windows at 1440x900 and 375x812. Ever
 
 Record: PASS/FAIL for badges, album summary, both filters, evidence view, pending state and experiment table; date; tester; Windows version; exact card and album summary values seen; and the attached files.
 
+## 7.9 Upgrade queue, replace flow and storage budget capture (Slice 3, turn 3)
+
+Goal: repeat the upgrade queue, careful replace flow, undo and storage budget panel on Windows at 1440x900 and 375x812. Everything is local; use synthetic calibration files or copies of files you own. Never claim bit-perfect playback.
+
+1. Prepare a lossy track with listening history: use a track you own or a synthetic MP3, play it (or use one with counted plays), like it, add it to a playlist, add a note and change its genre. Confirm its quality label is Lossy Source Ceiling or another lossy label.
+2. Import a verified lossless copy of the same recording through Add music → Files. Use the same title, artist and album as the lossy track. Do not convert anything. Confirm the imported FLAC appears in the library.
+3. Open Upgrade in the sidebar. Confirm the lossy track is a candidate with a rank, reasons (for example Played N times, Liked, In N playlist, Lossy Source Ceiling, Not verified lossless), plays, liked state, playlist count, and ISRC/MusicBrainz ID when set. Confirm the page says Galaxy does not download, search or add tracks, and lists Bandcamp, Qobuz, CD and artist purchase as wishlist purchase sources.
+4. Click Export wishlist CSV and open the downloaded file. Confirm the header has title, artist, isrc, musicbrainz_recording_id, quality_label, plays, liked, purchase_from, reasons, and that the candidate row carries its ISRC, MusicBrainz ID, title and artist.
+5. Click Replace with better file on the lossy candidate. Choose the imported lossless file and the correct acquisition origin (for example CD rip). Click Check match. Confirm it passes and shows fingerprint similarity, duration difference and metadata match.
+6. Version mismatch block check: import (or use) a copy tagged as a remaster or live version of the same song, choose it in the dialog, and click Check match. Confirm it is blocked with a version or remaster mismatch message, says it was routed to the version graph with nothing replaced, and the original file and label are unchanged. Close the dialog without replacing.
+7. Reopen the dialog for the lossy candidate and choose the correct same-version lossless file. Check match, then click Replace and archive old file. Confirm:
+   - the new label is Verified Lossless;
+   - plays, liked state, playlist membership, notes, metadata, genre and user edits stay unchanged;
+   - the dialog shows the archive path under `Archive\replacements\...` and the archive checkbox/checksum note, plus audit rows with actor `local_user`, action and UTC time;
+   - the old file exists in the archive folder and the old active path has the new file;
+   - the newly imported duplicate source row is gone from the library.
+8. Click Undo and restore previous file. Confirm the previous file is back with the previous lossy label, plays/likes/playlists/notes stay, the archived old file remains in the archive folder as a record, and an undo audit row is written.
+9. Run `node --test tests\upgrade.test.mjs` on Windows. Confirm the mid-way failure test passes for every failure stage and the track 47 acceptance test passes.
+10. Open Settings → Storage budget. Confirm library size by label, archive folder files/size, FLAC 1000 tracks at about 4 minutes = 20 to 28 GB, MP3 320 = 9.6 GB, and the current upgrade queue projection. Set a warning budget below the current library size and save. Confirm a warning appears that says it is a warning only and nothing is blocked, and that imports, playback and upgrades still work. Set the budget to 0 to turn the warning off.
+11. Capture 1440x900 and 375x812 screenshots of: the upgrade queue with candidate reasons, the replace dialog showing the archive path and undo steps, and the storage budget panel. Confirm no token is visible, no horizontal overflow happens, and no console errors appear.
+
+Record: PASS/FAIL for queue and wishlist CSV, match check, version mismatch block and version graph link, replace + archive + preserved stats/notes, undo, mid-way failure backend test, track 47 acceptance test, storage budget warn-only behavior, and screenshots; date; tester; Windows version; exact values seen; and attached files (CSV, archive path, screenshots).
+
 ## 8. Bit-perfect (not claimed)
 
 No item here is required for this sprint. Do not claim bit-perfect audio in any demo. A future Windows WASAPI exclusive spike needs its own report.

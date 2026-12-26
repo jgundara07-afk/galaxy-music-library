@@ -68,6 +68,9 @@ let expectedLibraryCount = 13;
 let liveMatchedTitle = null;
 let qualityVerifiedTitle = null;
 let qualitySuspectTitle = null;
+let upgradeTargetId = null;
+let upgradeTargetTitle = 'Harbor Lights';
+let upgradeSourceIds = [];
 
 async function shot(page, name) {
   await page.evaluate(() => document.fonts.ready);
@@ -418,6 +421,55 @@ async function capturePopulated(context, baseUrl, label) {
   await page.locator('[data-testid="import-m3u8-dialog"]').getByRole('button', { name: 'Close', exact: true }).click();
   await page.waitForSelector('[data-testid="import-m3u8-dialog"]', { state: 'hidden' });
 
+  // Slice 3 turn 3: upgrade queue, replace dialog with archive and undo, storage budget panel.
+  if (upgradeTargetId) {
+    await open(page, baseUrl, '/upgrade', '[data-testid="upgrade-candidates"]');
+    await page.waitForSelector(`[data-testid="upgrade-candidate-${upgradeTargetId}"]`, { timeout: 15000 });
+    await page.evaluate((id) => {
+      const card = document.querySelector(`[data-testid="upgrade-candidate-${id}"]`);
+      card?.scrollIntoView({ block: 'start' });
+      window.scrollBy(0, window.innerWidth < 640 ? -150 : -24);
+    }, upgradeTargetId);
+    await page.waitForTimeout(450);
+    await shot(page, `${label}-upgrade-queue`);
+
+    await page.locator(`[data-testid="replace-track-${upgradeTargetId}"]`).click();
+    await page.waitForSelector('[data-testid="replace-track-dialog"]');
+    await page.waitForSelector('[data-testid="replace-source-select"]', { timeout: 10000 });
+    const optionValues = await page.locator('[data-testid="replace-source-select"] option').evaluateAll((options) => options.map((option) => option.value));
+    const chosenSource = upgradeSourceIds.map(String).find((id) => optionValues.includes(id));
+    assert.ok(chosenSource, 'a seeded lossless source is available in the replace dialog');
+    await page.locator('[data-testid="replace-source-select"]').selectOption(chosenSource);
+    await page.locator('[data-testid="replace-acquisition-origin"]').selectOption('cd_rip');
+    await page.locator('[data-testid="replace-check"]').click();
+    await page.waitForSelector('[data-testid="replace-check-result"]', { timeout: 30000 });
+    assert.equal(await page.locator('[data-testid="replace-check-result"]').getAttribute('data-result'), 'matched', 'replace check matches');
+    await page.locator('[data-testid="replace-confirm"]').click();
+    await page.waitForSelector('[data-testid="replace-result"]', { timeout: 30000 });
+    await page.waitForSelector('[data-testid="replace-undo"]', { timeout: 10000 });
+    await page.waitForSelector('[data-testid="replace-archive-path"]', { timeout: 10000 });
+    const dismissToast = page.locator('button[aria-label="Dismiss notification"]');
+    if (await dismissToast.count()) await dismissToast.first().click().catch(() => {});
+    if (isMobile) {
+      await page.locator('[data-testid="replace-result"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.waitForTimeout(300);
+    }
+    await shot(page, `${label}-upgrade-replace-dialog`);
+    await page.locator('[data-testid="replace-undo"]').click();
+    await page.waitForSelector('[data-testid="replace-undo-result"]', { timeout: 30000 });
+    await page.locator('[data-testid="replace-close"]').click();
+    await page.waitForSelector('[data-testid="replace-track-dialog"]', { state: 'hidden' });
+
+    await open(page, baseUrl, '/settings', '[data-testid="storage-budget-panel"]');
+    await page.waitForSelector('[data-testid="storage-budget-total"]', { timeout: 15000 });
+    await page.locator('[data-testid="storage-budget-panel"]').evaluate((el) => {
+      el.scrollIntoView({ block: 'start' });
+      window.scrollBy(0, window.innerWidth < 640 ? -80 : -24);
+    });
+    await page.waitForTimeout(450);
+    await shot(page, `${label}-storage-budget`);
+  }
+
   if (isMobile) {
     await open(page, baseUrl, '/', '[data-testid="library-count"]');
     await page.locator('[data-testid="open-mobile-nav"]').click();
@@ -569,6 +621,72 @@ async function main() {
       fs.copyFileSync(youtubeFile, youtubeFriendly);
       await addQualityTrack('Window Light (YouTube Demo)', youtubeFriendly, 'mp3', {}, { sourceType: 'youtube', sourceUrl: 'https://www.youtube.com/watch?v=qualityDemo' });
     }
+    // Turn 3 upgrade queue demo: one lossy, played, liked track and two identical
+    // imported Verified Lossless copies (one is consumed per viewport capture).
+    const harborDir = path.join(dataDir, 'Library', 'Calibration Fixture', 'Harbor Demos');
+    fs.mkdirSync(harborDir, { recursive: true });
+    const harborAlbum = app.store.getOrCreateAlbum('Harbor Demos', qualityArtist, 2026);
+    const harborMp3 = path.join(harborDir, 'Harbor Lights.mp3');
+    fs.copyFileSync(path.join(qualityFilesDir, 'temp_mp3_128_to_flac.mp3'), harborMp3);
+    const harborTargetId = app.store.insertTrack({
+      title: 'Harbor Lights',
+      artistId: qualityArtist,
+      albumId: harborAlbum,
+      albumArtist: 'Calibration Fixture',
+      trackNumber: 1,
+      year: 2026,
+      genre: 'Ambient',
+      durationMs: 12000,
+      filePath: harborMp3,
+      fileHash: 'shot-harbor-target',
+      sourceHash: 'shot-harbor-target-src',
+      format: 'mp3',
+      bitrate: 128000,
+      sampleRate: 44100,
+      sizeBytes: fs.statSync(harborMp3).size,
+      originalName: 'Harbor Lights.mp3',
+      sourceType: 'local',
+    });
+    app.store.db
+      .prepare("UPDATE tracks SET liked = 1, genre = 'Ambient', isrc = 'USABC2600047', musicbrainz_recording_id = 'mbid-harbor-47', ai_notes = 'Harbor Lights note kept after replace' WHERE id = ?")
+      .run(harborTargetId);
+    const harborNow = new Date().toISOString();
+    for (let i = 0; i < 47; i += 1) {
+      app.store.db
+        .prepare('INSERT INTO plays (session_id, track_id, started_at, updated_at, ms_played, completed, counted) VALUES (?, ?, ?, ?, 12000, 1, 1)')
+        .run(`shot-harbor-play-${i}`, harborTargetId, harborNow, harborNow);
+    }
+    const harborQuality = await analyzeTrackQuality(app.store, harborTargetId, { dataDir, acquisitionOrigin: 'unknown', acquisitionSource: 'unknown' });
+    assert.equal(harborQuality.qualityLabel, 'lossy_source_ceiling', 'Harbor Lights demo target is lossy');
+    const harborSourceIds = [];
+    for (let i = 1; i <= 2; i += 1) {
+      const sourcePath = path.join(harborDir, `Harbor Lights-${i}.flac`);
+      fs.copyFileSync(generated.files.find((entry) => entry.id === 'flac_original').file, sourcePath);
+      const sourceTrackId = app.store.insertTrack({
+        title: 'Harbor Lights',
+        artistId: qualityArtist,
+        albumId: harborAlbum,
+        albumArtist: 'Calibration Fixture',
+        trackNumber: 1,
+        year: 2026,
+        genre: 'Ambient',
+        durationMs: 12000,
+        filePath: sourcePath,
+        fileHash: `shot-harbor-source-${i}`,
+        sourceHash: `shot-harbor-source-src-${i}`,
+        format: 'flac',
+        sizeBytes: fs.statSync(sourcePath).size,
+        originalName: `Harbor Lights-${i}.flac`,
+        sourceType: 'local',
+      });
+      const sourceQuality = await analyzeTrackQuality(app.store, sourceTrackId, { dataDir, acquisitionOrigin: 'cd_rip', acquisitionSource: 'CD rip' });
+      assert.equal(sourceQuality.qualityLabel, 'verified_lossless', 'Harbor Lights demo source is verified');
+      harborSourceIds.push(sourceTrackId);
+    }
+    upgradeTargetId = harborTargetId;
+    upgradeSourceIds = harborSourceIds;
+    expectedLibraryCount += 3;
+
     if (verifiedDemo.quality?.qualityLabel === 'verified_lossless') {
       qualityVerifiedTitle = 'Still Water (Verified Demo)';
       expectedLibraryCount += 1;
@@ -594,6 +712,10 @@ async function main() {
   for (const title of ['First Light', 'Afterglow', 'Salt Air', 'Night Ferry', 'Hourglass']) {
     const added = await api.post(`/api/playlists/${orbitPlaylist.body.id}/tracks`, { trackId: trackByTitle(title).id });
     assert.ok(added.status === 200 || added.status === 201, `add ${title} to playlist -> ${added.status}`);
+  }
+  if (upgradeTargetId) {
+    const addedHarbor = await api.post(`/api/playlists/${orbitPlaylist.body.id}/tracks`, { trackId: upgradeTargetId });
+    assert.ok(addedHarbor.status === 200 || addedHarbor.status === 201, 'add Harbor Lights to orbit playlist');
   }
   const ferryPlaylist = await api.post('/api/playlists', { name: 'Ferry finds', description: 'Songs for the crossing' });
   assert.equal(ferryPlaylist.status, 201);
@@ -752,6 +874,11 @@ async function main() {
   });
   assert.equal(mcpProbe.status, 200);
 
+  const budgetSeed = await api.patch('/api/settings', { storageBudgetGb: 0.001 });
+  assert.equal(budgetSeed.status, 200, 'set warning budget for storage budget screenshots');
+  const budgetCheck = await api.get('/api/storage/budget');
+  assert.equal(budgetCheck.body.budgetExceeded, true, 'storage budget screenshot shows the warn-only exceeded state');
+
   const browser = await chromium.launch({
     executablePath: chromePath(),
     headless: true,
@@ -764,6 +891,9 @@ async function main() {
     await capturePopulated(desktop, app.url, '1440');
     await captureEmpty(desktop, emptyApp.url, '1440');
     await desktop.close();
+
+    // The desktop replace consumed one seeded imported source copy.
+    if (upgradeTargetId) expectedLibraryCount -= 1;
 
     console.log('Mobile 375x812');
     const mobile = await browser.newContext({

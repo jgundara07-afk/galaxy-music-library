@@ -13,6 +13,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import { clsx } from 'clsx';
@@ -44,6 +45,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavEntry[] }> = [
       { to: '/', label: 'Library', icon: LibraryBig, end: true },
       { to: '/albums', label: 'Albums', icon: Disc3 },
       { to: '/playlists', label: 'Playlists', icon: ListMusic },
+      { to: '/upgrade', label: 'Upgrade', icon: TrendingUp },
     ],
   },
   {

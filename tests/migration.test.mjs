@@ -77,10 +77,10 @@ test('schema v6 migration: backup, data preserved, new tables and columns, idemp
     rawBefore.close();
 
     const store = new GalaxyStore(dataDir);
-    assert.equal(SCHEMA_VERSION, 6);
-    assert.equal(store.schemaVersion(), 6, 'database upgraded to schema v6');
+    assert.equal(SCHEMA_VERSION, 7);
+    assert.equal(store.schemaVersion(), 7, 'database upgraded to schema v7');
     assert.ok(store.lastMigrationBackup && fs.existsSync(store.lastMigrationBackup), 'pre-migration backup exists');
-    assert.match(path.basename(store.lastMigrationBackup), /^galaxy-pre-v6-.*\.db$/);
+    assert.match(path.basename(store.lastMigrationBackup), /^galaxy-pre-v7-.*\.db$/);
     const backupCheck = new DatabaseSync(store.lastMigrationBackup, { readOnly: true });
     assert.equal(Number(backupCheck.prepare('PRAGMA user_version').get().user_version), 5, 'backup is the v5 snapshot');
     assert.equal(Number(backupCheck.prepare('SELECT COUNT(*) AS n FROM tracks').get().n), 3, 'backup holds all v5 tracks');
@@ -155,7 +155,7 @@ test('schema v6 migration: backup, data preserved, new tables and columns, idemp
     // Idempotent second run: no new backup, data and schema unchanged.
     const backupsBefore = fs.readdirSync(path.join(dataDir, 'Backups')).filter((name) => /^galaxy-pre-v\d+/.test(name));
     const second = new GalaxyStore(dataDir);
-    assert.equal(second.schemaVersion(), 6);
+    assert.equal(second.schemaVersion(), 7);
     assert.equal(second.lastMigrationBackup, null, 'second open does not migrate or back up again');
     const backupsAfter = fs.readdirSync(path.join(dataDir, 'Backups')).filter((name) => /^galaxy-pre-v\d+/.test(name));
     assert.deepEqual(backupsAfter, backupsBefore, 'no extra backup on the second open');
@@ -172,7 +172,7 @@ test('rollback script restores the pre-migration backup on a copy and keeps a sa
   try {
     const beforeCounts = buildV5Database(dataDir);
     const store = new GalaxyStore(dataDir);
-    assert.equal(store.schemaVersion(), 6);
+    assert.equal(store.schemaVersion(), 7);
     const backupPath = store.lastMigrationBackup;
     // Add a v6-only row after migration so we can see rollback remove the new table data.
     store.db.prepare("INSERT INTO metadata_provenance (track_id, field, value_json, source_type, evidence_tier, applied) VALUES (1, 'year', '2021', 'embedded_tag', 'structured', 1)").run();
@@ -183,7 +183,7 @@ test('rollback script restores the pre-migration backup on a copy and keeps a sa
     assert.equal(result.after.hasMetadataProvenance, false, 'v6 table removed by rollback');
     assert.ok(fs.existsSync(result.safetyCopyPath), 'safety copy of the pre-rollback database exists');
     const safety = new DatabaseSync(result.safetyCopyPath, { readOnly: true });
-    assert.equal(Number(safety.prepare('PRAGMA user_version').get().user_version), 6, 'safety copy keeps the v6 database');
+    assert.equal(Number(safety.prepare('PRAGMA user_version').get().user_version), 7, 'safety copy keeps the v7 database');
     safety.close();
     for (const table of ['artists', 'albums', 'tracks', 'playlists', 'playlist_tracks', 'plays', 'imports', 'metadata_reviews', 'metadata_undo', 'mcp_audit']) {
       assert.equal(result.after.counts[table], beforeCounts[table], `rollback keeps row count for ${table}`);
@@ -191,7 +191,7 @@ test('rollback script restores the pre-migration backup on a copy and keeps a sa
 
     // Reopen after rollback upgrades cleanly again with all rows intact.
     const reopened = new GalaxyStore(dataDir);
-    assert.equal(reopened.schemaVersion(), 6);
+    assert.equal(reopened.schemaVersion(), 7);
     assert.equal(reopened.getTrack(1).title, 'First Light');
     assert.equal(Number(reopened.db.prepare('SELECT COUNT(*) AS n FROM plays').get().n), 2);
     assert.equal(Number(reopened.db.prepare('SELECT COUNT(*) AS n FROM metadata_provenance').get().n), 0, 'rolled-back v6 row is gone');
@@ -200,7 +200,7 @@ test('rollback script restores the pre-migration backup on a copy and keeps a sa
     // CLI path: newest backup found automatically, exit 0, v6 rolled back to v5.
     const cli = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'rollback-db.mjs'), '--data-dir', dataDir], { encoding: 'utf8' });
     assert.equal(cli.status, 0, cli.stderr || cli.stdout);
-    assert.match(cli.stdout, /schema version: v6 -> v5/);
+    assert.match(cli.stdout, /schema version: v7 -> v5/);
     assert.match(cli.stdout, /metadata_provenance table present: false/);
     const cliCheck = new DatabaseSync(path.join(dataDir, 'galaxy.db'), { readOnly: true });
     assert.equal(Number(cliCheck.prepare('PRAGMA user_version').get().user_version), 5, 'CLI rollback restores v5');
@@ -234,7 +234,7 @@ test('kill in the middle of the v6 migration leaves no partial schema and keeps 
 
     // The next normal open migrates cleanly.
     const store = new GalaxyStore(dataDir);
-    assert.equal(store.schemaVersion(), 6);
+    assert.equal(store.schemaVersion(), 7);
     assert.ok(store.lastMigrationBackup && fs.existsSync(store.lastMigrationBackup));
     assert.equal(store.getTrack(1).title, 'First Light');
     assert.equal(Number(store.db.prepare('SELECT COUNT(*) AS n FROM tracks').get().n), 3);

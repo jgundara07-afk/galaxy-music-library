@@ -176,3 +176,53 @@ Turn 2 adds the quality surfaces and one measured detector experiment. Upgrade q
 - Windows checks in `docs/WINDOWS-PROOF-CHECKLIST.md` §7.7 and §7.8: repeat calibration, check badges, album summary, both filters, evidence view and pending state at 1440x900 and 375x812.
 - Turn 3 items stay pending: upgrade queue with export wishlist, replace flow with staged checksum, transaction pointer swap, preserved plays/likes/playlists/notes/edits, archive folder, undo and audit, track 47 acceptance test, storage budget panel.
 - Never claim bit-perfect playback. Never convert a file without the user's action.
+
+## Slice 3 close: Lossless quality truth (turn 3 of 3)
+
+Status: **Slice 3 complete on Linux and headless. Windows UI, calibration and real-data repeats stay pending Jatin.** Bit-perfect playback is not claimed. Galaxy never downloads, converts or replaces a file without the user's action. Turn 3 commit is in `git log` on `main`.
+
+### Upgrade queue and wishlist (spec 6.5)
+
+- `server/upgrade.mjs` computes the upgrade queue from real data: plays (counted plays capped at 60 points), liked state, playlist membership, suspect or lossy ceiling evidence, missing Verified Lossless, and unverified/unknown state. Each candidate carries its rank, score and plain-text reasons (for example Played 47 times, Liked, In 1 playlist, Lossy source ceiling (permanent): lossless cannot be restored from a lossy source, Not verified lossless). Verified Lossless tracks are not candidates.
+- New page `/upgrade` (nav item Upgrade) lists every candidate with rank, label badge, plays, liked state, playlist count, format, ISRC and MusicBrainz ID when known, reasons, and a Replace with better file button. It also explains the flow, links to Add music, and shows the archive folder path.
+- Wishlist export: `GET /api/upgrade/wishlist.csv` downloads a CSV with title, artist, ISRC, MusicBrainz recording ID, quality label, plays, liked, purchase sources and reasons. Purchase sources are Bandcamp, Qobuz, CD and artist purchase. No download expansion and no search-and-add were added in this slice.
+
+### Replace flow with archive, undo and audit
+
+- Schema v7 migration adds `asset_replacements` and `quality_audit` tables plus the `storageBudgetGb` setting. Migration tests and schema assertions updated from v6 to v7. The existing pre-migration backup, idempotent reopen and rollback path still cover it.
+- Match check (`POST /api/tracks/:id/quality/replace/check`): the supplied file must already be imported through Add music. Matching checks duration tolerance (max 1500 ms or 2%), stored chromaprint conflict when present, local PCM spectral/envelope fingerprint similarity (minimum 0.80), then base title and artist metadata. A version or remaster mismatch (for example Remastered 2011 or Live) blocks the upgrade, writes a `replace_blocked` audit row, and links the two tracks in `track_versions` through `store.linkTrackVersion` (`remaster_of` or `version_of`) instead of overwriting anything. Duration, fingerprint, metadata and target-already-verified mismatches also block with an honest reason. A source track that already has plays, likes, playlist entries or notes is refused so no listening history is lost.
+- Replace (`POST /api/tracks/:id/quality/replace`): requires explicit user confirmation after a passing check. Steps: staged copy with checksum, archive copy of the old asset with checksum, new active file copy with checksum, one transaction pointer swap on the track's file asset (`file_path`, `file_hash`, `source_hash`, `format`, `size_bytes`), re-analysis of the new file, then removal of the old active copy only after the archive copy is verified. The track row and recording identity do not change, so plays, likes, playlists, notes, provenance, metadata and user edits stay. The freshly imported duplicate source row is consumed only after success; its file is archived too.
+- Old assets go to `<dataDir>/Archive/replacements/<trackId>-<timestamp>-<random>/old-<name>`. Never a silent delete. Undo (`POST /api/tracks/:id/quality/replace/undo`) verifies the archived checksum, archives the current replaced file, stages and checks the restore copy, swaps the pointer back and restores the previous quality row from `old_quality_json`, state becomes `undone`; the archived file remains as a record. Audit rows in `quality_audit` record who (`local_user`), what (`replace`, `replace_completed`, `replace_failed`, `replace_blocked`, `undo`, `undo_failed`) and when (UTC timestamp), and history is available at `GET /api/tracks/:id/quality/replacements`.
+- Failure handling: any failure before or during the swap leaves the original file in place and the track working. The backend test injects failures at `stage_copy`, `stage_checksum`, `archive_copy`, `new_copy`, `swap`, `swap_after_insert`, `analyze` and `after_swap`; each time the pointer, format, file checksum, quality label, plays and source row stay intact, a `replace_failed` audit row is written, and a clean replace plus undo still works afterwards.
+
+### Acceptance test: track 47
+
+`tests/upgrade.test.mjs` creates a library where the target is literally track 47, with 47 counted plays, liked state, a playlist entry, notes, a user genre edit and a user provenance row, as a lossy MP3 (Lossy Source Ceiling). A verified lossless FLAC of the same recording is supplied through the existing import API. After check and replace: track id and recording identity stay, plays stay 47, liked stays, playlist membership stays, notes, genre and provenance rows stay, label becomes Verified Lossless, the old MP3 is in the archive with a matching SHA-256 and the old active path is gone, and the audit rows record replace by `local_user` with timestamps. Undo restores the old file path, checksum and `lossy_source_ceiling` label while plays, liked, playlist and notes stay, the archived old file remains as a record, and an undo audit row is written.
+
+### Storage budget panel
+
+Settings → Storage budget (`GET /api/storage/budget`, `PATCH /api/settings` `storageBudgetGb`): shows library size by every quality label (tracks and GB), archive folder file count and size, fixed projections (FLAC 1000 tracks at about 4 minutes: 20 to 28 GB; MP3 320 1000 tracks: 9.6 GB), the projected FLAC size for the current upgrade queue (current size, projected range and increase), and a user-set warning budget saved in settings. When the exact library bytes pass the budget, a warning says it is a warning only and nothing is blocked; imports, playback and upgrades are never blocked. Budget value is accepted from 0 to 100000 GB with 0.001 GB precision; 0 turns the warning off.
+
+### Calibration numbers and measured limit (unchanged)
+
+- Per-class accuracy: 10/11 = 90.9%. Transcode detection: 7/8 = 87.5%. Non-hard-case: 6/7 = 85.7%. False suspect: 0/3 = 0%. Inconclusive: 3/11 = 27.3%. Controls not suspect: 2/2. MP3 320 detected on this synthetic source.
+- AAC 256 to FLAC stays a **measured miss** (Lossless Container Unverified, consistent, cutoff 21.90 kHz, shelf 0.0 dB/kHz). The higher-resolution experiment matched the baseline numbers with no improvement. Logged as a measured limit and not pursued further; no fixture or threshold was changed.
+
+### Proof counts for Slice 3 turn 3 and close
+
+- Build: pass (`tsc -b` and vite build).
+- Unit: 96/96 pass (7 new tests in `tests/upgrade-helpers.test.ts` for match rules, mismatch blocks, version/remaster routing, fingerprint similarity, GB formatting, warning budget input validation and acquisition/audit labels).
+- Backend: 87/87 pass (6 new tests in `tests/upgrade.test.mjs`: queue ranking and wishlist export, storage budget projections and warn-only behavior, track 47 acceptance with replace and undo, mismatch blocks including version graph and source-in-use refusal, and mid-way failure rollback at every stage). Schema migration expectations updated to v7.
+- E2E: 36/36 checks pass in 100.8 s. The new slice 3 turn 3 check covers the upgrade queue rank and reasons, wishlist CSV download with ISRC/MusicBrainz ID/title/artist and purchase destinations, replace dialog match check, replace and archive with checksum, label becomes Verified Lossless, 47 plays/liked/playlist/notes/genre stay, source duplicate consumed, archive file present, undo restores file and label with audit rows, storage budget panel by label, projections 20 to 28 GB and 9.6 GB, current queue projection, warning budget exceeded warning with Nothing is blocked (library unchanged), turning the warning back off, and cleanup so later library counts are preserved.
+- Screenshots: 83 total at 1440x900 and 375x812, including fresh `upgrade-queue`, `upgrade-replace-dialog` and `storage-budget` at both sizes. Viewed at both sizes: queue shows rank, reasons, plays/liked/playlist and lossy ceiling; replace dialog shows archive path, checksum note, audit who/what/when, undo action and the four flow steps; storage budget panel at 1440 shows library size by label, fixed projections, queue projection, warning budget and the warn-only exceeded message, and at 375 shows summary without overflow. No token visible, no horizontal overflow, no console errors.
+- Calibration numbers and AAC 256 measured miss are above; untouched in turn 3.
+
+### What stays pending on Jatin's Windows machine (Slice 3 close)
+
+- Windows checks in `docs/WINDOWS-PROOF-CHECKLIST.md` §7.9 for upgrade queue, wishlist CSV export, replace check and block (remaster version graph), replace with archive, undo, stats/notes preservation and storage budget panel at 1440x900 and 375x812.
+- Earlier Slice 3 Windows checks stay pending: §7.7 repeat calibration, labels, signal card, missing-tool Unknown; §7.8 badges, album summary, both filters, evidence view.
+- Windows install, migration with real user data, real speakers and live-service repeats remain pending from earlier slices as listed in `docs/PROOF-MATRIX.md`.
+- Slice 4 and Slice 6 were not touched. AAC 256 stays a measured limit. Bit-perfect playback is not claimed.
+
+**Slice 3 is complete on Linux and headless. Pending Windows target proof stays listed above.**
+

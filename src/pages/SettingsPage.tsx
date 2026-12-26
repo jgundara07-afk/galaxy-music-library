@@ -18,7 +18,8 @@ import {
 import { api, ApiError } from '../lib/api';
 import { LIBRARY_KEY, SETTINGS_KEY } from '../lib/queries';
 import { useUiStore } from '../lib/uiStore';
-import type { DoctorReport, EnrichmentStatus, InboxScanReport, SettingsData } from '../lib/types';
+import type { DoctorReport, EnrichmentStatus, InboxScanReport, SettingsData, StorageBudgetData } from '../lib/types';
+import { budgetInputError, formatGb, formatGbRange } from '../lib/upgrade';
 import { AppDialog } from '../components/Dialog';
 import { McpPanel } from '../components/McpPanel';
 import { PageTransition } from '../components/Page';
@@ -59,6 +60,12 @@ export function SettingsPage() {
     staleTime: 10_000,
     retry: false,
   });
+  const storageBudget = useQuery<StorageBudgetData>({
+    queryKey: ['storage-budget'],
+    queryFn: api.storageBudget,
+    staleTime: 10_000,
+    retry: false,
+  });
 
   const [moveOpen, setMoveOpen] = useState(false);
   const [nextPath, setNextPath] = useState('');
@@ -67,11 +74,45 @@ export function SettingsPage() {
   const [inboxPath, setInboxPath] = useState('');
   const [inboxError, setInboxError] = useState<string | null>(null);
   const [inboxReport, setInboxReport] = useState<InboxScanReport | null>(null);
+  const [budgetInput, setBudgetInput] = useState('0');
+  const [budgetError, setBudgetError] = useState<string | null>(null);
 
   useEffect(() => {
     if (settings) setInboxPath(settings.inboxDir);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings?.inboxDir]);
+
+  useEffect(() => {
+    if (settings?.storageBudgetGb !== undefined) setBudgetInput(String(settings.storageBudgetGb));
+  }, [settings?.storageBudgetGb]);
+
+  const budgetMutation = useMutation({
+    mutationFn: (gb: number) => api.updateSettings({ storageBudgetGb: gb }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(SETTINGS_KEY, updated);
+      void queryClient.invalidateQueries({ queryKey: ['storage-budget'] });
+      setBudgetError(null);
+      const gb = updated.storageBudgetGb ?? 0;
+      showToast(
+        gb > 0
+          ? `Warning budget saved at ${gb} GB. This only warns and never blocks imports, playback or upgrades.`
+          : 'Storage warning budget turned off. Nothing is blocked.',
+        'success',
+      );
+    },
+    onError: (err: unknown) => setBudgetError(apiMessage(err, 'The warning budget could not be saved. Enter a number of GB, for example 250.')),
+  });
+
+  const submitBudget = (event: FormEvent) => {
+    event.preventDefault();
+    const problem = budgetInputError(budgetInput);
+    if (problem) {
+      setBudgetError(problem);
+      return;
+    }
+    setBudgetError(null);
+    budgetMutation.mutate(Number(budgetInput.trim()));
+  };
 
   const inboxDirMutation = useMutation({
     mutationFn: (dir: string) => api.updateSettings({ inboxDir: dir }),
@@ -291,6 +332,147 @@ export function SettingsPage() {
               </div>
             </div>
           </div>
+        </section>
+
+
+        {/* Storage budget */}
+        <section className="panel min-w-0 px-5 py-5 sm:px-6" aria-labelledby="storage-budget-heading" data-testid="storage-budget-panel">
+          <div className="flex items-center gap-2 text-glow">
+            <HardDrive size={18} aria-hidden="true" />
+            <h2 className="section-title" id="storage-budget-heading">
+              Storage budget
+            </h2>
+          </div>
+          <p className="mt-1.5 text-[14px] leading-relaxed text-glow">
+            Library size by quality label, fixed projections for a 1000 track library, the projected upgrade size for the current queue, and a warning
+            budget you set. The budget only warns; it never blocks imports, playback or upgrades.
+          </p>
+          {storageBudget.isPending ? (
+            <p className="mt-3 flex items-center gap-2 text-[13px] text-glow" role="status">
+              <LoaderCircle size={15} className="spin" aria-hidden="true" />
+              Reading library sizes and archive folder…
+            </p>
+          ) : storageBudget.isError || !storageBudget.data ? (
+            <p className="mt-3 text-[13px] leading-relaxed text-glow" data-testid="storage-budget-error">
+              The storage budget could not be read. The storage panel above still works.
+            </p>
+          ) : (
+            <div className="mt-3 flex flex-col gap-4">
+              <div className="grid gap-3 sm:grid-cols-3" data-testid="storage-budget-summary">
+                <div className="min-w-0 rounded-[8px] border border-line bg-ground px-3 py-2.5">
+                  <div className="font-mono text-[11px] uppercase tracking-[0.08em] text-glow">Library size</div>
+                  <div className="mt-1 font-mono text-[20px] leading-none text-ink" data-testid="storage-budget-total">
+                    {formatGb(storageBudget.data.gb)}
+                  </div>
+                  <div className="mt-1 text-[12px] text-glow">{storageBudget.data.tracks} tracks</div>
+                </div>
+                <div className="min-w-0 rounded-[8px] border border-line bg-ground px-3 py-2.5">
+                  <div className="font-mono text-[11px] uppercase tracking-[0.08em] text-glow">Archive folder</div>
+                  <div className="mt-1 font-mono text-[20px] leading-none text-ink" data-testid="storage-budget-archive">
+                    {formatGb(storageBudget.data.archive.gb)}
+                  </div>
+                  <div className="mt-1 text-[12px] leading-relaxed text-glow">
+                    {storageBudget.data.archive.files} {storageBudget.data.archive.files === 1 ? 'file' : 'files'} kept. Never a silent delete.
+                  </div>
+                </div>
+                <div className="min-w-0 rounded-[8px] border border-line bg-ground px-3 py-2.5">
+                  <div className="font-mono text-[11px] uppercase tracking-[0.08em] text-glow">Warning budget</div>
+                  <div className="mt-1 font-mono text-[20px] leading-none text-ink" data-testid="storage-budget-budget">
+                    {storageBudget.data.budgetGb > 0 ? formatGb(storageBudget.data.budgetGb) : 'Off'}
+                  </div>
+                  <div className="mt-1 text-[12px] leading-relaxed text-glow">Warn only. Never blocks.</div>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-[14px] font-semibold text-ink">Library size by label</h3>
+                <ul className="mt-2 grid gap-px overflow-hidden rounded-[8px] border border-line bg-line sm:grid-cols-2" data-testid="storage-budget-by-label">
+                  {storageBudget.data.byLabel.map((entry) => (
+                    <li key={entry.label} className="flex items-center justify-between gap-3 bg-ground px-3 py-2" data-testid={`storage-budget-label-${entry.label}`}>
+                      <span className="min-w-0 break-words text-[13px] text-ink">
+                        {entry.labelText}
+                        <span className="ml-2 font-mono text-[11px] text-glow">
+                          {entry.tracks} {entry.tracks === 1 ? 'track' : 'tracks'}
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[12px] text-ink">{formatGb(entry.gb)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div>
+                <h3 className="text-[14px] font-semibold text-ink">Projected sizes</h3>
+                <dl className="mt-2 grid gap-2 text-[12px] leading-relaxed sm:grid-cols-[220px_minmax(0,1fr)] sm:gap-x-4" data-testid="storage-budget-projections">
+                  <dt className="font-mono text-glow">FLAC, 1000 tracks at about 4 minutes</dt>
+                  <dd className="break-words text-ink" data-testid="storage-projection-flac1000">
+                    {formatGbRange(storageBudget.data.projections.flac1000.gbMin, storageBudget.data.projections.flac1000.gbMax)} (estimate 20 to 28 GB).{' '}
+                    {storageBudget.data.projections.flac1000.note}
+                  </dd>
+                  <dt className="font-mono text-glow">MP3 320, 1000 tracks at about 4 minutes</dt>
+                  <dd className="break-words text-ink" data-testid="storage-projection-mp3-320">
+                    {formatGb(storageBudget.data.projections.mp3_320_1000.gb)} (about 9.6 GB). {storageBudget.data.projections.mp3_320_1000.note}
+                  </dd>
+                  <dt className="font-mono text-glow">Current upgrade queue</dt>
+                  <dd className="break-words text-ink" data-testid="storage-projection-queue">
+                    {storageBudget.data.projections.queue.candidates} {storageBudget.data.projections.queue.candidates === 1 ? 'candidate' : 'candidates'} / current{' '}
+                    {formatGb(storageBudget.data.projections.queue.currentGb)} / projected FLAC{' '}
+                    {formatGbRange(storageBudget.data.projections.queue.flacGbMin, storageBudget.data.projections.queue.flacGbMax)} / increase{' '}
+                    {formatGbRange(storageBudget.data.projections.queue.increaseGbMin, storageBudget.data.projections.queue.increaseGbMax)}.
+                  </dd>
+                </dl>
+              </div>
+
+              <form className="border-t border-line pt-4" onSubmit={submitBudget} noValidate data-testid="storage-budget-form">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                  <div className="min-w-0 sm:max-w-[240px] sm:flex-1">
+                    <label className="label" htmlFor="storage-budget-input">
+                      Warning budget in GB
+                    </label>
+                    <input
+                      id="storage-budget-input"
+                      type="number"
+                      min={0}
+                      max={100000}
+                      step={0.01}
+                      className="field font-mono text-[13px]"
+                      value={budgetInput}
+                      onChange={(event) => {
+                        setBudgetInput(event.target.value);
+                        setBudgetError(null);
+                      }}
+                      disabled={budgetMutation.isPending}
+                      data-testid="storage-budget-input"
+                    />
+                  </div>
+                  <button type="submit" className="btn btn-secondary shrink-0" disabled={budgetMutation.isPending} data-testid="storage-budget-save">
+                    {budgetMutation.isPending ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : <HardDrive size={16} aria-hidden="true" />}
+                    Save warning budget
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[12px] leading-relaxed text-glow">
+                  Set 0 to turn the warning off. The budget only shows a warning; it never stops an import, playback or an upgrade.
+                </p>
+                {budgetError ? (
+                  <div className="mt-2 flex items-start gap-2 rounded-[8px] border border-line bg-raised px-3 py-2.5 text-[13px] text-rose" role="alert" data-testid="storage-budget-error-message">
+                    <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                    <span>{budgetError}</span>
+                  </div>
+                ) : null}
+                <div
+                  className={`mt-3 flex items-start gap-2 rounded-[8px] border px-3 py-2.5 text-[13px] leading-relaxed ${
+                    storageBudget.data.budgetExceeded ? 'border-line bg-raised text-rose' : 'border-line bg-ground text-glow'
+                  }`}
+                  role={storageBudget.data.budgetExceeded ? 'alert' : 'status'}
+                  data-testid="storage-budget-warning"
+                  data-exceeded={storageBudget.data.budgetExceeded ? 'true' : 'false'}
+                >
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>{storageBudget.data.budgetWarning}</span>
+                </div>
+              </form>
+            </div>
+          )}
         </section>
 
         {/* Importing */}
