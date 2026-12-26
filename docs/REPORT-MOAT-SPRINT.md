@@ -132,10 +132,12 @@ Tests cover: rules, provenance, enrichment, metadata, import, library, links, pl
 | 4 (turn 3) | `7bcc13b` | Five MCP tools with strict schemas, dry-run safety, not-official marking, README MCP section, Slice 4 close. |
 | 5 (turn 1) | `5fda348` | Final eval50 and quality calibration numbers, `scripts/demo-moat.mjs`, six demo screenshots, Slice 5 turn 1. |
 | 5 (turn 2) | this commit on `main` (after `5fda348`) | Final morning report in requested order, README claims section, proof matrix final rows, secret and label audit, results-table screenshots. Slice 5 closed on Linux; Windows, real model, live sources, real speakers and real-DB migration remain with Jatin. Slice 6 not started. |
+| 6 (turn 1) | `2f472fa` | Rights-safe search/add with wishlist, mobile PWA preview with honest offline state, redesign prototype B toggle with Tidal Teal palette. Accepted. |
+| 6 (turn 2) | this commit on `main` (after `2f472fa`) | Lyrics UI with immersive mode, local taste graph and DJ lite queue with plain reasons and skip/less-like feedback. Items 1–5 of 7 done (about 71%). |
 
 ## 7. Slice 6 — turn 1 of 3 (in progress)
 
-**Status:** turn 1 of 3 done. **3 of 7 items** are addressed in this turn (about 43% of Slice 6 items). Slice 6 is **not complete**. Turn 2 and turn 3 items are listed as not started below. Started after Slice 5 close (`422cf22` on `main`).
+**Status:** turn 1 of 3 done. **3 of 7 items** are addressed in this turn (about 43% of Slice 6 items). Slice 6 is **not complete**. Turn 2 is now done too; see section 8. Turn 3 items are listed as not started below. Started after Slice 5 close (`422cf22` on `main`).
 
 ### Item 1 — Search and add, rights safe
 
@@ -183,3 +185,51 @@ All numbers came from runs in this turn on this working tree before the turn 1 c
 - **Screenshots:** 10 new screenshots, 123 PNG files total in `docs/screenshots/`. New: `1440/375-search-add-rights`, `375-pwa-installed-preview`, `375-pwa-offline`, `1440-redesign-library-current`, `1440-redesign-library-prototype`, `1440-redesign-now-playing-current`, `1440-redesign-now-playing-prototype`, `1440-redesign-library-side-by-side`, `1440-redesign-now-playing-side-by-side`.
 - **Service worker offline reload:** passed in `scripts/screenshots-slice6.mjs` (real `context.setOffline(true)` + reload; cached library count present; offline banner present; no empty state).
 - **E2E:** 38/38 checks pass, wall 129.2 s (129158 ms), script 128.3 s. The first invocation failed before any test because `CHROME_PATH` was not set; the rerun with headless Chrome passed. This is the existing E2E suite rerun after Slice 6 turn 1 changes. Headless measurements from this run: crossfade 28 samples over 1976 ms, equal-power error <= 0.0000; gapless gap 17.2 ms.
+
+
+## 8. Slice 6 — turn 2 of 3 (in progress)
+
+**Status:** turn 2 of 3 done. **5 of 7 items** are addressed across turns 1–2 (about 71% of Slice 6 items). Slice 6 is **not complete**. Turn 3 (mini-player widget, item 6, and YouTube playlist import, item 7) has **not** been started in this turn. Turn 2 started after accepted turn 1 commit `2f472fa` on `main`.
+
+### Item 4 — Lyrics UI with immersive mode
+
+- **Synced lyrics (`.lrc`) timestamps:** hidden by default. A `Show timestamps` / `Hide timestamps` toggle appears for timed lyrics and is remembered as pressed state; when off, no timestamp elements are rendered in the line list. The label says `Synced lyrics (.lrc)` with a note that timestamps are hidden by default and the toggle shows them for editing.
+- **Plain lyrics:** the label is `Plain lyrics — timing is not available`. There is no timestamp toggle, no timed line list and no progress timing bar. In immersive mode plain lyrics show a banner with the same label and plain text only; no fake active line is invented.
+- **Empty lyrics:** the panel says `No lyrics found.` with the real recovery text and `Galaxy never invents lyric lines. This track stays empty until a real source or file has lyrics.` No immersive button is shown when there are no lyrics.
+- **Now Playing full view:** synced lyrics scroll in the existing panel, the active line follows the player clock, and clicking a line seeks to that line's timestamp with the offset applied. Unit tests cover the seek target with positive and negative offsets (never before zero).
+- **Offset kept when the track changes:** the user offset is stored in `localStorage["galaxy.lyrics.offsetMs"]` and is used as the starting offset on every track, while the existing per-track offset API is still called so saved values and E2E restart checks keep working. The UI script sets `+500 ms` on the plain track, changes to First Light and confirms `+500 ms` is still shown and stored.
+- **Immersive mode:** a body portal overlay with a blurred, darkened cover image (a gradient fallback exists for tracks with no cover), a dark scrim, one large active line, dim previous and next lines, and a progress bar that keeps filling across long instrumental gaps. The generated `.lrc` fixture has a 8.9 s gap between 4.6 s and 13.5 s; after an `ArrowRight` seek in the immersive view the bar is filled past 40% and the label reads `Instrumental gap`. The overlay uses fixed dark tokens (`#070b12` background, white active line, `#cbd5e1` neighbours, `#5eead4` accent) so it stays readable above both Cosmic Plum and Tidal Teal. Unit tests assert WCAG AA (>= 4.5:1) for active, neighbour and accent on the background, and main/soft text on both palette grounds.
+- **Reduced motion:** the overlay reads `prefers-reduced-motion`; scripts/tests run with Playwright `reducedMotion: 'reduce'`, assert `data-reduced-motion="true"`, and CSS disables transitions in that mode. Lyric auto-scroll uses `behavior: 'auto'` when reduced motion is on.
+- **Keyboard controls:** `Space` toggles play/pause, `ArrowLeft` / `ArrowRight` seek 5 s back or forward, `ArrowUp` / `ArrowDown` seek to the previous or next line, and `Escape` closes. The script presses each control and asserts the player or overlay changes.
+- **Tests and fixtures:** 5 new unit tests in `src/lib/lyrics.test.ts` cover the shared/clamped offset, click seek, plain versus synced versus empty labels, long-gap progress and AA contrast. All lyric text in the repo, tests and screenshots is original generated fixture text; no copyrighted lyric text was added. No live lyric lookup was run in this turn.
+- **Not claimed:** cover art above the overlay is the real fixture cover; real phone touch gestures and Windows rendering were not checked here.
+
+### Item 5 — Taste graph AI DJ lite
+
+- **Local-only source:** `server/tasteGraph.mjs` reads the local SQLite `plays` table joined to tracks, artists and albums, and explicit DJ feedback stored in the local settings table. Routes: `GET /api/taste/graph`, `GET /api/taste/dj?currentTrackId=`, `POST /api/taste/feedback`, `POST /api/taste/feedback/reset`. Every response states `localOnly: true`, `network: false`, `model: false`, `machineLearning: false`. There is no network request and no model call.
+- **Readable panel:** the new `Taste & DJ` page (under Insights) shows real totals: sessions, counted plays, completed, short skips, listen time, unique tracks/artists/genres. With enough data it shows top artists and top genres with finish percent and real counts, top tracks by real plays, and recent plays with `Finished`, `Skipped` or `Counted play` badges. The 1440 screenshot shows 8 sessions, 6 counted plays, 5 finished (63%), 2 skips, 56 s, and Nova Vale 80% finished (4 of 5 sessions).
+- **Not enough plays yet:** below 5 counted plays the page shows a clear `Not enough plays yet` panel with real counts and no graph shape or bars. The DJ panel shows `Not enough plays yet` and an empty pick list; it does not invent a pick or a reason. Both the 1-play and 0-play cases are tested; the screenshots use a separate 1-play database.
+- **DJ queue:** picks up to 10 next tracks using simple readable rules from the real graph. Each pick has one plain reason line built from real counts, for example `You finish this artist 80% of the time (4 of 5 sessions).` Other picks use real artist/genre percentages or the honest line that the track or artist has not been played yet and is next in the library. No machine-learning claim appears; the panel says `No network. No model call. No machine learning. Reasons use only real counts from this PC.` The `Play DJ queue` button starts playback with the current picks as the queue.
+- **Skip and Less like this:** `Skip` removes that track from the next picks; `Less like this` removes the track, its artist and its genre. Both call the local feedback route, update the graph and DJ queries, show the feedback counts, and visibly reorder/shorten the pick list. The backend test and the UI script both prove the change: after Skip, pick 1 changes and the skipped track is gone; after Less like this, the track, its artist and its genre are absent from the next picks. `Reset DJ feedback` restores the picks.
+- **Tests:** `tests/taste.test.mjs` has 2 backend tests covering the honest not-enough state (1 play and 0 plays), real counts, the 80% artist line, 10 picks, plain reasons with no machine-learning wording, skip/less-like changes and exclusions, and reset.
+- **Honest limits:** tests and screenshots seed play rows through the real `POST /api/plays` route on generated fixture tracks; this is real SQLite data, but it is fixture listening history, not Jatin's real listening history. A short session (`counted=0`) counts as a skip; a session past half-way that was not finished is a counted partial play, not a skip. Finish rate is completed sessions divided by all sessions for that artist or genre. The DJ uses deterministic local rules, not AI or machine learning, and does not learn beyond explicit feedback.
+
+### Not done this turn / blocked
+
+- **Item 6 mini-player widget and item 7 YouTube playlist import:** not started in turn 2; these are turn 3.
+- **Real listening history (pending Jatin):** the taste graph and DJ were proven with seeded fixture plays on Linux. Jatin can repeat on his own listening history on Windows.
+- **Windows UI repeat (pending Jatin):** lyrics panel, immersive mode, Tidal Teal overlay contrast, taste graph and DJ were proven in headless Chrome on Linux only.
+- **Real phone install (still pending from turn 1):** not tested here; Jatin can test on his phone.
+- **Live lyric lookup:** not run in this turn; fixture `.lrc` sidecar and plain-sidecar files were used.
+
+### Counts and build receipt for turn 2
+
+All numbers came from runs in this turn on this working tree before the turn 2 commit:
+
+- **Build:** pass, wall 12.5 s (12524 ms); Vite build 4.41 s; TypeScript clean.
+- **Unit tests:** 109/109 pass, 10 files, wall 2743 ms; Vitest duration 2.07 s. This includes 5 new lyrics tests (12 in `src/lib/lyrics.test.ts`, up from 7).
+- **Backend tests:** 120/120 pass, wall 75.4 s (75361 ms); runner duration 75.22 s. This includes the 2 new `tests/taste.test.mjs` tests (up from 118).
+- **E2E:** 38/38 checks pass, wall 100.8 s (100773 ms), script 100.3 s. Existing lyrics E2E step passed unchanged after the offset and immersive changes.
+- **Screenshots:** 18 new screenshots, 141 PNG files total in `docs/screenshots/`. New at 1440x900: `1440-lyrics-now-playing`, `1440-lyrics-timestamps-on`, `1440-lyrics-immersive-gap`, `1440-lyrics-immersive-gap-prototype`, `1440-lyrics-immersive-plain`, `1440-lyrics-plain`, `1440-lyrics-empty`, `1440-taste-graph`, `1440-taste-dj`, `1440-taste-dj-after-feedback`, `1440-taste-not-enough`, `1440-taste-dj-not-enough`. New at 375x812: `375-lyrics-now-playing`, `375-lyrics-immersive-gap`, `375-taste-graph`, `375-taste-dj`, `375-taste-not-enough`, `375-taste-dj-not-enough`.
+- **Screenshot script checks:** `scripts/screenshots-slice6-t2.mjs` fails on any missing behavior. It passed all assertions: timestamps hidden then toggled; click-to-seek; shared +500 ms offset across track change; keyboard seek/toggle/close; long-gap bar fill; plain no fake active line or timing; empty state; 80% artist row; skip and less-like removing picks in the UI and API; not-enough state with no graph shape or picks.
+- **Secret and label audit:** no token, key or copyrighted lyric text was added in this turn. All screenshots were viewed at both sizes.

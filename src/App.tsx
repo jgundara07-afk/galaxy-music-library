@@ -17,6 +17,7 @@ import { SmartViewPage } from './pages/SmartViewPage';
 import { ArtistPage } from './pages/ArtistPage';
 import { NowPlayingPage } from './pages/NowPlayingPage';
 import { StatsPage } from './pages/StatsPage';
+import { TastePage } from './pages/TastePage';
 import { UpgradePage } from './pages/UpgradePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { flushForPageHide } from './lib/playStats';
@@ -115,6 +116,7 @@ export function App() {
               <Route path="/now-playing" element={<NowPlayingPage />} />
               <Route path="/upgrade" element={<UpgradePage />} />
               <Route path="/stats" element={<StatsPage />} />
+              <Route path="/taste" element={<TastePage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>

@@ -22,6 +22,7 @@ import { analyzeTrackQuality, analyzeTracks, LABEL_TEXT, SOURCE_CEILING_TEXT } f
 import { checkUpgradeMatch, computeStorageBudget, computeUpgradeQueue, listReplacements, replaceTrackAsset, undoReplacement, wishlistCsv } from './upgrade.mjs';
 import { researchInfo, runResearch, runResearchBatch } from './research.mjs';
 import { addSearchWishlist, listSearchWishlist, searchRightsSafe } from './searchAdd.mjs';
+import { buildDjQueue, computeTasteGraph, recordTasteFeedback, resetTasteFeedback } from './tasteGraph.mjs';
 import crypto from 'node:crypto';
 import { VaultWatcher, applyVaultMarkdown, generateVault, readVaultNote, syncVault, vaultStatus } from './vault.mjs';
 import {
@@ -1349,6 +1350,28 @@ export function createGalaxyServer(options = {}) {
         throw new AppError('invalid_direction', 'That move could not be understood.', { recovery: 'Try moving the track again.' });
       }
       sendJson(res, 200, store.moveTrackInPlaylist(id, trackId, body.direction));
+      return;
+    }
+
+    // ---------- taste graph and local DJ lite (Slice 6 item 5) ----------
+    if (pathname === '/api/taste/graph' && method === 'GET') {
+      sendJson(res, 200, computeTasteGraph(store));
+      return;
+    }
+    if (pathname === '/api/taste/dj' && method === 'GET') {
+      const currentTrackId = url.searchParams.get('currentTrackId');
+      sendJson(res, 200, buildDjQueue(store, { currentTrackId: currentTrackId ? Number(currentTrackId) : null }));
+      return;
+    }
+    if (pathname === '/api/taste/feedback' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = recordTasteFeedback(store, body);
+      sendJson(res, 200, { ...result, graph: computeTasteGraph(store), dj: buildDjQueue(store, { currentTrackId: body.currentTrackId || null }) });
+      return;
+    }
+    if (pathname === '/api/taste/feedback/reset' && method === 'POST') {
+      const result = resetTasteFeedback(store);
+      sendJson(res, 200, { ...result, graph: computeTasteGraph(store), dj: buildDjQueue(store) });
       return;
     }
 

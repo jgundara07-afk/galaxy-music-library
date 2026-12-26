@@ -14,6 +14,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sparkles,
   TrendingUp,
   WifiOff,
   X,
@@ -61,7 +62,10 @@ const NAV_GROUPS: Array<{ label: string; items: NavEntry[] }> = [
   },
   {
     label: 'Insights',
-    items: [{ to: '/stats', label: 'Stats', icon: BarChart3 }],
+    items: [
+      { to: '/stats', label: 'Stats', icon: BarChart3 },
+      { to: '/taste', label: 'Taste & DJ', icon: Sparkles },
+    ],
   },
 ];
 

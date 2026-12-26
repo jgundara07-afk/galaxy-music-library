@@ -35,6 +35,9 @@ import type {
   SearchWishlistEntry,
   SearchWishlistResponse,
   SettingsData,
+  TasteGraphData,
+  DjQueueData,
+  TasteFeedbackResponse,
   SmartViewsData,
   StatsData,
   StorageBudgetData,
@@ -185,6 +188,12 @@ export const api = {
   setLyricsOffset: (trackId: number, offsetMs: number) =>
     request<LyricsData>(`/api/tracks/${trackId}/lyrics/offset`, { method: 'POST', body: { offsetMs } }),
   stats: () => request<StatsData>('/api/stats'),
+  tasteGraph: () => request<TasteGraphData>('/api/taste/graph'),
+  tasteDj: (currentTrackId?: number | null) =>
+    request<DjQueueData>(`/api/taste/dj${currentTrackId ? `?currentTrackId=${currentTrackId}` : ''}`),
+  tasteFeedback: (body: { action: 'skip' | 'less_like'; trackId: number; currentTrackId?: number | null }) =>
+    request<TasteFeedbackResponse>('/api/taste/feedback', { method: 'POST', body }),
+  resetTasteFeedback: () => request<TasteFeedbackResponse>('/api/taste/feedback/reset', { method: 'POST', body: {} }),
   clearStats: () => request<{ cleared: number }>('/api/stats', { method: 'DELETE' }),
   settings: () => request<SettingsData>('/api/settings'),
   doctor: () => request<DoctorReport>('/api/doctor'),

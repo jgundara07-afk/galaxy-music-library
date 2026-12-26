@@ -940,3 +940,136 @@ export interface SearchWishlistResponse {
   downloadClaim: false;
   wishlistOnly: true;
 }
+
+
+export interface TasteArtistStat {
+  artist: string;
+  sessions: number;
+  countedPlays: number;
+  completed: number;
+  skipped: number;
+  msPlayed: number;
+  finishRate: number;
+  finishPercent: number;
+}
+
+export interface TasteGenreStat {
+  genre: string;
+  sessions: number;
+  countedPlays: number;
+  completed: number;
+  skipped: number;
+  msPlayed: number;
+  finishRate: number;
+  finishPercent: number;
+}
+
+export interface TasteTrackStat {
+  trackId: number;
+  title: string;
+  artist: string;
+  album: string | null;
+  genre: string | null;
+  sessions: number;
+  countedPlays: number;
+  completed: number;
+  skipped: number;
+  msPlayed: number;
+  lastPlayedAt: string;
+  completionRate: number;
+  completionPercent: number;
+}
+
+export interface TasteRecentPlay {
+  sessionId: string;
+  trackId: number;
+  title: string;
+  artist: string;
+  playedAt: string;
+  msPlayed: number;
+  counted: boolean;
+  completed: boolean;
+  skipped: boolean;
+}
+
+export interface TasteFeedbackSummary {
+  skippedTrackIds: number[];
+  lessLikeTrackIds: number[];
+  lessLikeArtists: string[];
+  lessLikeGenres: string[];
+  counts: {
+    skipped: number;
+    lessLikeTracks: number;
+    lessLikeArtists: number;
+    lessLikeGenres: number;
+  };
+}
+
+export interface TasteGraphData {
+  enoughData: boolean;
+  minPlays: number;
+  message: string | null;
+  localOnly: true;
+  network: false;
+  model: false;
+  machineLearning: false;
+  summary: {
+    sessionCount: number;
+    countedPlays: number;
+    completedCount: number;
+    skippedCount: number;
+    partialCount: number;
+    completionRate: number;
+    completionPercent: number;
+    listeningMs: number;
+    uniqueTracks: number;
+    uniqueArtists: number;
+    uniqueGenres: number;
+  };
+  topArtists: TasteArtistStat[];
+  topGenres: TasteGenreStat[];
+  topTracks: TasteTrackStat[];
+  recent: TasteRecentPlay[];
+  feedback: TasteFeedbackSummary;
+}
+
+export interface DjPick {
+  rank: number;
+  trackId: number;
+  title: string;
+  artist: string;
+  album: string | null;
+  genre: string | null;
+  reason: string;
+  signals: {
+    artistSessions: number;
+    artistCompleted: number;
+    artistFinishPercent: number | null;
+    genreCountedPlays: number;
+    trackCountedPlays: number;
+    trackSkipped: number;
+    liked: boolean;
+  };
+}
+
+export interface DjQueueData {
+  enoughData: boolean;
+  minPlays: number;
+  message: string | null;
+  localOnly: true;
+  network: false;
+  model: false;
+  machineLearning: false;
+  feedback: TasteFeedbackSummary;
+  excludedCount: number;
+  picks: DjPick[];
+  ruleNote: string;
+}
+
+export interface TasteFeedbackResponse {
+  action: 'skip' | 'less_like';
+  trackId: number;
+  feedback: TasteFeedbackSummary;
+  graph: TasteGraphData;
+  dj: DjQueueData;
+}

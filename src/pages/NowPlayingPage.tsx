@@ -292,7 +292,17 @@ export function NowPlayingPage() {
 
       <EqPanel />
 
-      <LyricsPanel trackId={currentTrack.id} trackTitle={currentTrack.title} currentTimeMs={currentTimeMs} isPlaying={isPlaying} onSeek={seek} />
+      <LyricsPanel
+        trackId={currentTrack.id}
+        trackTitle={currentTrack.title}
+        trackArtist={currentTrack.artist}
+        coverUrl={currentTrack.coverUrl}
+        durationMs={totalMs}
+        currentTimeMs={currentTimeMs}
+        isPlaying={isPlaying}
+        onSeek={seek}
+        onTogglePlay={togglePlay}
+      />
 
       <section className="mt-10 border-t border-line pt-7" aria-labelledby="queue-heading">
         <SectionHeading

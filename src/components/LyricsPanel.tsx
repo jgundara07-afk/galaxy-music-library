@@ -1,13 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { LoaderCircle, Minus, Plus, RefreshCw } from 'lucide-react';
+import { Expand, LoaderCircle, Minus, Plus, RefreshCw } from 'lucide-react';
 import { clsx } from 'clsx';
 import { api, ApiError } from '../lib/api';
 import { formatClock } from '../lib/format';
-import { findActiveLyricIndex, formatLyricOffset, lyricDisplayTime, lyricSeekTarget } from '../lib/lyrics';
+import {
+  findActiveLyricIndex,
+  formatLyricOffset,
+  getLyricsKind,
+  lyricDisplayTime,
+  lyricSeekTarget,
+  readStoredLyricOffset,
+  resolveInitialLyricOffset,
+  writeStoredLyricOffset,
+} from '../lib/lyrics';
 import type { LyricsData } from '../lib/types';
 import { useUiStore } from '../lib/uiStore';
 import { SectionHeading } from './States';
+import { ImmersiveLyrics } from './ImmersiveLyrics';
 
 const SOURCE_LABELS: Record<string, string> = {
   embedded: 'Embedded tag',
@@ -19,12 +29,26 @@ const SOURCE_LABELS: Record<string, string> = {
 interface LyricsPanelProps {
   trackId: number;
   trackTitle: string;
+  trackArtist: string;
+  coverUrl: string | null;
+  durationMs: number;
   currentTimeMs: number;
   isPlaying: boolean;
   onSeek: (ms: number) => void;
+  onTogglePlay: () => void;
 }
 
-export function LyricsPanel({ trackId, trackTitle, currentTimeMs, isPlaying, onSeek }: LyricsPanelProps) {
+export function LyricsPanel({
+  trackId,
+  trackTitle,
+  trackArtist,
+  coverUrl,
+  durationMs,
+  currentTimeMs,
+  isPlaying,
+  onSeek,
+  onTogglePlay,
+}: LyricsPanelProps) {
   const queryClient = useQueryClient();
   const showToast = useUiStore((state) => state.showToast);
   const queryKey = useMemo(() => ['lyrics', trackId] as const, [trackId]);
@@ -37,33 +61,47 @@ export function LyricsPanel({ trackId, trackTitle, currentTimeMs, isPlaying, onS
   const data = lyricsQuery.data;
   const lines = data?.synced ?? [];
   const hasLyrics = Boolean(data?.hasLyrics);
-  const [offsetMs, setOffsetMs] = useState(0);
+  const kindInfo = getLyricsKind(data);
+  const [offsetMs, setOffsetMs] = useState(() => readStoredLyricOffset() ?? 0);
+  const [showTimestamps, setShowTimestamps] = useState(false);
+  const [immersiveOpen, setImmersiveOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
 
+  // A user-set shared offset wins across track changes. Before the user sets
+  // one, the track's own saved offset is used.
   useEffect(() => {
-    if (data) setOffsetMs(data.offsetMs || 0);
+    if (!data) return;
+    const stored = readStoredLyricOffset();
+    setOffsetMs(resolveInitialLyricOffset(stored, data.offsetMs || 0));
   }, [data?.trackId, data?.offsetMs]);
 
   useEffect(() => {
     setNotice(null);
+    setShowTimestamps(false);
+    setImmersiveOpen(false);
   }, [trackId]);
 
   const offsetMutation = useMutation({
     mutationFn: (next: number) => api.setLyricsOffset(trackId, next),
     onMutate: (next) => {
       const previous = offsetMs;
-      setOffsetMs(next);
+      const clamped = writeStoredLyricOffset(next);
+      setOffsetMs(clamped);
       return { previous };
     },
     onSuccess: (result) => {
       queryClient.setQueryData(queryKey, result);
-      setOffsetMs(result.offsetMs);
+      const stored = readStoredLyricOffset();
+      setOffsetMs(stored !== null ? stored : result.offsetMs);
       setNotice(null);
     },
     onError: (error, _next, context) => {
-      if (context) setOffsetMs(context.previous);
+      if (context) {
+        writeStoredLyricOffset(context.previous);
+        setOffsetMs(context.previous);
+      }
       showToast(error instanceof ApiError ? error.message : 'The lyrics offset could not be saved.', 'error');
     },
   });
@@ -72,7 +110,8 @@ export function LyricsPanel({ trackId, trackTitle, currentTimeMs, isPlaying, onS
     mutationFn: (online: boolean) => api.resolveLyrics(trackId, online),
     onSuccess: (result) => {
       queryClient.setQueryData(queryKey, result);
-      setOffsetMs(result.offsetMs || 0);
+      const stored = readStoredLyricOffset();
+      if (stored === null) setOffsetMs(result.offsetMs || 0);
       setNotice(result.message || (result.onlineBlocked ? 'Offline mode is on. Galaxy did not search online for lyrics.' : null));
     },
     onError: (error) => {
@@ -81,17 +120,26 @@ export function LyricsPanel({ trackId, trackTitle, currentTimeMs, isPlaying, onS
   });
 
   const activeIndex = useMemo(() => findActiveLyricIndex(lines, currentTimeMs, offsetMs), [lines, currentTimeMs, offsetMs]);
+  const reducedMotion = useMemo(
+    () => (typeof window !== 'undefined' ? Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) : false),
+    [],
+  );
 
   useEffect(() => {
     if (activeIndex < 0 || !isPlaying) return;
     const node = activeLineRef.current;
     if (node && typeof node.scrollIntoView === 'function') {
-      node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      node.scrollIntoView({ block: 'nearest', behavior: reducedMotion ? 'auto' : 'smooth' });
     }
-  }, [activeIndex, isPlaying]);
+  }, [activeIndex, isPlaying, reducedMotion]);
 
   const changeOffset = (deltaMs: number) => {
     const next = Math.max(-60000, Math.min(60000, offsetMs + deltaMs));
+    if (next === offsetMs) return;
+    offsetMutation.mutate(next);
+  };
+
+  const setOffset = (next: number) => {
     if (next === offsetMs) return;
     offsetMutation.mutate(next);
   };
@@ -105,17 +153,30 @@ export function LyricsPanel({ trackId, trackTitle, currentTimeMs, isPlaying, onS
         id="lyrics-heading"
         count={hasLyrics && sourceLabel ? sourceLabel : undefined}
         action={
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => resolveMutation.mutate(hasLyrics ? false : true)}
-            disabled={resolveMutation.isPending || lyricsQuery.isPending}
-            data-testid={hasLyrics ? 'lyrics-refresh' : 'lyrics-search-online'}
-            title={hasLyrics ? 'Look again for an embedded tag, a .lrc file, or LRCLIB' : 'Search LRCLIB for lyrics (needs a connection)'}
-          >
-            {resolveMutation.isPending ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : hasLyrics ? <RefreshCw size={14} aria-hidden="true" /> : null}
-            {hasLyrics ? 'Re-check sources' : 'Search online'}
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-1">
+            {hasLyrics ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setImmersiveOpen(true)}
+                data-testid="lyrics-immersive-open"
+              >
+                <Expand size={14} aria-hidden="true" />
+                Immersive mode
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => resolveMutation.mutate(hasLyrics ? false : true)}
+              disabled={resolveMutation.isPending || lyricsQuery.isPending}
+              data-testid={hasLyrics ? 'lyrics-refresh' : 'lyrics-search-online'}
+              title={hasLyrics ? 'Look again for an embedded tag, a .lrc file, or LRCLIB' : 'Search LRCLIB for lyrics (needs a connection)'}
+            >
+              {resolveMutation.isPending ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : hasLyrics ? <RefreshCw size={14} aria-hidden="true" /> : null}
+              {hasLyrics ? 'Re-check sources' : 'Search online'}
+            </button>
+          </div>
         }
       />
 
@@ -138,9 +199,24 @@ export function LyricsPanel({ trackId, trackTitle, currentTimeMs, isPlaying, onS
           <div data-testid="lyrics-empty">
             <p className="text-[14px] font-medium text-ink">No lyrics found.</p>
             <p className="mt-1 text-[14px] leading-relaxed text-glow">Add a .lrc file beside the track or search online.</p>
+            <p className="mt-1 text-[12px] leading-relaxed text-soft">Galaxy never invents lyric lines. This track stays empty until a real source or file has lyrics.</p>
           </div>
         ) : (
           <>
+            <div className="mb-3 flex flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="lyrics-kind" data-testid="lyrics-kind-label">
+                  {kindInfo.label}
+                </span>
+                {lines.length > 0 ? (
+                  <span className="font-mono text-[11px] text-soft" data-testid="lyrics-line-count">
+                    {lines.length} timed {lines.length === 1 ? 'line' : 'lines'}
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-[12px] leading-relaxed text-soft">{kindInfo.detail}</p>
+            </div>
+
             <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-2 text-[12px] text-glow">
               <span>Offset</span>
               <button
@@ -169,15 +245,27 @@ export function LyricsPanel({ trackId, trackTitle, currentTimeMs, isPlaying, onS
                 500 ms
               </button>
               {offsetMs !== 0 ? (
-                <button type="button" className="btn btn-ghost btn-sm h-8" onClick={() => offsetMutation.mutate(0)} disabled={offsetMutation.isPending} data-testid="lyrics-offset-reset">
+                <button type="button" className="btn btn-ghost btn-sm h-8" onClick={() => setOffset(0)} disabled={offsetMutation.isPending} data-testid="lyrics-offset-reset">
                   Reset
                 </button>
               ) : null}
-              <span className="ml-auto hidden text-glow sm:inline">Click a line to seek there.</span>
+              {lines.length > 0 ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm h-8"
+                  onClick={() => setShowTimestamps((value) => !value)}
+                  aria-pressed={showTimestamps}
+                  data-testid="lyrics-toggle-timestamps"
+                  title="Timestamps are hidden by default. Show them to check or edit timing."
+                >
+                  {showTimestamps ? 'Hide timestamps' : 'Show timestamps'}
+                </button>
+              ) : null}
+              <span className="ml-auto hidden text-glow sm:inline">Click a line to seek there. Offset is kept when the track changes.</span>
             </div>
 
             {lines.length > 0 ? (
-              <div ref={listRef} className="lyrics-scroll" data-testid="lyrics-synced">
+              <div ref={listRef} className={clsx('lyrics-scroll', showTimestamps && 'show-timestamps')} data-testid="lyrics-synced" data-timestamps-visible={showTimestamps ? 'true' : 'false'}>
                 <ol className="flex flex-col gap-0.5">
                   {lines.map((line, index) => {
                     const isActive = index === activeIndex;
@@ -192,7 +280,7 @@ export function LyricsPanel({ trackId, trackTitle, currentTimeMs, isPlaying, onS
                           data-testid={`lyric-line-${index}`}
                           data-time-ms={line.timeMs}
                         >
-                          <span className="lyrics-time font-mono">{formatClock(lyricDisplayTime(line, offsetMs))}</span>
+                          {showTimestamps ? <span className="lyrics-time font-mono">{formatClock(lyricDisplayTime(line, offsetMs))}</span> : null}
                           <span className="lyrics-text">{line.text}</span>
                         </button>
                       </li>
@@ -208,6 +296,24 @@ export function LyricsPanel({ trackId, trackTitle, currentTimeMs, isPlaying, onS
           </>
         )}
       </div>
+
+      {immersiveOpen && hasLyrics && data ? (
+        <ImmersiveLyrics
+          trackTitle={trackTitle}
+          trackArtist={trackArtist}
+          coverUrl={coverUrl}
+          kind={kindInfo.kind === 'plain' ? 'plain' : 'synced'}
+          lines={lines}
+          plain={data.plain}
+          offsetMs={offsetMs}
+          currentTimeMs={currentTimeMs}
+          durationMs={durationMs}
+          isPlaying={isPlaying}
+          onSeek={onSeek}
+          onTogglePlay={onTogglePlay}
+          onClose={() => setImmersiveOpen(false)}
+        />
+      ) : null}
     </section>
   );
 }
