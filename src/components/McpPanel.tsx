@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as RadixSwitch from '@radix-ui/react-switch';
-import { AlertTriangle, Copy, Download, FileText, LoaderCircle, Plug, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Copy, Download, Eye, EyeOff, FileText, LoaderCircle, Plug, RefreshCw } from 'lucide-react';
 import { clsx } from 'clsx';
 import { api, ApiError } from '../lib/api';
 import { SETTINGS_KEY } from '../lib/queries';
@@ -42,6 +42,31 @@ export function McpPanel() {
   const [client, setClient] = useState<'claude' | 'cursor' | 'codex' | 'chatgpt'>('claude');
   const [vaultReport, setVaultReport] = useState<VaultReport | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [tokenVisible, setTokenVisible] = useState(false);
+  const hideTimer = useRef<number | null>(null);
+
+  const clearHideTimer = () => {
+    if (hideTimer.current !== null) {
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+  };
+
+  const hideToken = () => {
+    clearHideTimer();
+    setTokenVisible(false);
+  };
+
+  const revealToken = () => {
+    clearHideTimer();
+    setTokenVisible(true);
+    hideTimer.current = window.setTimeout(() => {
+      hideTimer.current = null;
+      setTokenVisible(false);
+    }, 15000);
+  };
+
+  useEffect(() => clearHideTimer, []);
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: MCP_KEY });
@@ -88,6 +113,7 @@ export function McpPanel() {
   const tokenMutation = useMutation({
     mutationFn: api.regenerateMcpToken,
     onSuccess: () => {
+      hideToken();
       refresh();
       showToast('New MCP token created. Old tokens no longer work.', 'success');
     },
@@ -167,10 +193,27 @@ export function McpPanel() {
             </dd>
             <dt className="font-mono text-glow">Token</dt>
             <dd>
-              <div className="rounded-[8px] border border-line bg-ground px-3 py-2 font-mono text-[12px] leading-relaxed break-all text-ink" data-testid="mcp-token">
-                {status.data.token}
+              <div
+                className="rounded-[8px] border border-line bg-ground px-3 py-2 font-mono text-[12px] leading-relaxed break-all text-ink"
+                data-testid="mcp-token"
+                data-token-visible={tokenVisible ? 'true' : 'false'}
+                aria-label={tokenVisible ? 'MCP token visible' : 'MCP token hidden'}
+              >
+                {tokenVisible ? status.data.token : '••••••••••••••••••••••••••••••••'}
               </div>
+              <p className="mt-1.5 text-[12px] leading-relaxed text-glow">
+                Hidden by default. Reveal shows the token for 15 seconds, then hides it again. Copy works without revealing.
+              </p>
               <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => (tokenVisible ? hideToken() : revealToken())}
+                  data-testid="mcp-reveal-token"
+                >
+                  {tokenVisible ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                  {tokenVisible ? 'Hide token' : 'Reveal token'}
+                </button>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copyText(status.data.token, 'Token')} data-testid="mcp-copy-token">
                   <Copy size={14} aria-hidden="true" />
                   Copy token
@@ -186,6 +229,9 @@ export function McpPanel() {
                   Regenerate token
                 </button>
               </div>
+              <p className="mt-1.5 text-[12px] leading-relaxed text-glow">
+                Regenerate makes a new token and stops the old token at once.
+              </p>
             </dd>
           </dl>
 

@@ -46,7 +46,7 @@ export function buildDoctorReport(store, options = {}) {
   return {
     ok: Boolean(toolEntries.ffmpeg.found && toolEntries.ffprobe.found),
     app: 'Galaxy Music Library',
-    version: options.version || '0.1.0',
+    version: options.version || '0.2.0',
     generatedAt: new Date().toISOString(),
     node: process.version,
     offline: Boolean(options.offline),

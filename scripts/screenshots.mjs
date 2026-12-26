@@ -204,7 +204,7 @@ async function capturePopulated(context, baseUrl, label) {
   await page.waitForTimeout(450);
   await shot(page, `${label}-inbox-settings`);
 
-  // AI and MCP settings: panel top (status, token, permissions, vault) and lower part (clients, audit)
+  // AI and MCP settings: panel top (status, masked token, permissions, vault) and lower part (clients, audit)
   await open(page, baseUrl, '/settings', '[data-testid="mcp-settings"]');
   await page.locator('[data-testid="mcp-settings"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await page.evaluate((offset) => window.scrollBy(0, -offset), isMobile ? 156 : 10);

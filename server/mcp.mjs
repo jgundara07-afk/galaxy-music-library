@@ -12,7 +12,7 @@ import { applyVaultMarkdown, buildVaultPlan, noteMarkdown, readVaultNote, sha256
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROTOCOL_VERSION = '2025-06-18';
-const SERVER_INFO = { name: 'galaxy-music-library', version: '0.1.0' };
+const SERVER_INFO = { name: 'galaxy-music-library', version: '0.2.0' };
 
 function appNotRunning() {
   return new AppError('app_not_running', 'Galaxy Music Library is not open. Open the app, then try the playback command again.', {

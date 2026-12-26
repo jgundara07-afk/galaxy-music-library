@@ -1567,7 +1567,17 @@ async function main() {
     assert.ok(status.token.length >= 32, 'MCP token was generated');
     assert.match(await page.locator('[data-testid="mcp-http-status"]').innerText(), /Listening on http:\/\/127\.0\.0\.1:\d+\/mcp/);
     assert.match(await page.locator('[data-testid="mcp-vault-dir"]').innerText(), /Vault$/);
-    assert.equal((await page.locator('[data-testid="mcp-token"]').innerText()).trim(), status.token);
+    // Token is masked by default; Reveal shows it, Hide masks it again.
+    const maskedToken = (await page.locator('[data-testid="mcp-token"]').innerText()).trim();
+    assert.notEqual(maskedToken, status.token, 'MCP token is masked by default');
+    assert.ok(!maskedToken.includes(status.token.slice(0, 8)), 'masked token shows no part of the token');
+    assert.equal(await page.locator('[data-testid="mcp-token"]').getAttribute('data-token-visible'), 'false');
+    await page.locator('[data-testid="mcp-reveal-token"]').click();
+    assert.equal((await page.locator('[data-testid="mcp-token"]').innerText()).trim(), status.token, 'Reveal token shows the token');
+    assert.equal(await page.locator('[data-testid="mcp-token"]').getAttribute('data-token-visible'), 'true');
+    await page.locator('[data-testid="mcp-reveal-token"]').click();
+    assert.notEqual((await page.locator('[data-testid="mcp-token"]').innerText()).trim(), status.token, 'Hide token masks it again');
+    assert.equal(await page.locator('[data-testid="mcp-token"]').getAttribute('data-token-visible'), 'false');
 
     // Generate one-way from the database through the Settings button.
     await page.locator('[data-testid="vault-generate"]').click();

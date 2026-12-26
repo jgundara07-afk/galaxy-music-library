@@ -1,6 +1,6 @@
 # Galaxy Music Library V2 — Final Report
 
-Date: 2026-12-26. Repository: `galaxy-music-library` (local branch `freebuff/950f4b725014473c8460c341`). Report path in the repo: `docs/REPORT-GALAXY-V2.md`. The vault (`The-Valut`) was not touched because this environment has no credential for it. Copy this file there by hand.
+Date: 2026-12-26. Repository: `galaxy-music-library` (branch `main`, V2 HEAD `8df7c9892c3ec7a3c57c48f283a11fcee78b8b70`, pushed to `origin/main`). Report path in the repo: `docs/REPORT-GALAXY-V2.md`. The vault (`The-Valut`) was not touched by this report. Note: moat sprint slice 0 gives this report a stale-line fix and bumps the app version from 0.1.0 to 0.2.0. The V2 measurements below were taken on 0.1.0. Current proof status is in `docs/PROOF-MATRIX.md`.
 
 ## 1. Status on the fixed scale
 
@@ -35,7 +35,7 @@ Measured numbers from the final E2E run:
 - Gapless gap: **20 ms** between the `ended` and `playing` events in headless Chrome with crossfade 0.
 - Session restore: server restarted on a **different port** (new browser origin). Queue, queue index, shuffle, repeat, volume and resume position came back from SQLite. After that, localStorage was poisoned with a wrong queue and position and the page reloaded: SQLite won again.
 - Vault: **13 notes** generated; one external edit to AI Notes and `ai_tags` applied **once**; second sync **0 applied, 13 unchanged** (hash loop guard); **2 tamper attempts rejected** (changed `file_path`, changed `track_id`), tampered file left untouched; orphan note reported and not deleted; regenerate restored the canonical note with **1 backup**.
-- MCP stdio (standalone child process): **5 response lines** for 6 requests (the notification gets no response); `initialize` → `galaxy-music-library` 0.1.0, protocol `2025-06-18`; `tools/list` = **11 tools**; `resources/list` = **5 resources**; `search_library("light")` = **1 match**; `get_now_playing` = `app_running=true` with live track.
+- MCP stdio (standalone child process): **5 response lines** for 6 requests (the notification gets no response); `initialize` → `galaxy-music-library` 0.1.0 (this V2 run; the moat sprint bumps the version to 0.2.0), protocol `2025-06-18`; `tools/list` = **11 tools**; `resources/list` = **5 resources**; `search_library("light")` = **1 match**; `get_now_playing` = `app_running=true` with live track.
 - MCP HTTP loopback: **401** without a token, **401** with a wrong token, **200** with the local token. `update_track_metadata` denied while write is off; then metadata write with undo-journal rollback; `update_track_markdown` tamper rejected and valid note edit applied; playlist create/delete; `control_playback` play and pause drove the open window; `set_equalizer` preset and custom bands/preamp reached the window and SQLite; **17 audit entries** covered denied write, allowed write, vault tamper, playback denied, playback ok, EQ ok and stdio ok. The token never appears in the audit log.
 - Responsive: no horizontal overflow at 375 px on every route, and at 768 px; 1000-track library virtualized list, search, sort and album grid pass; no browser console errors in the core journey or the 1000-track phase.
 - Backend suite covers: API and security, import pipeline, folder import, metadata and MusicBrainz gate, smart metadata (inbox, review, batch, backup/rollback), search/lyrics/likes/smart views/M3U8/artist/stats, player settings/EQ/crossfade/ReplayGain/session, vault/MCP/stdio/HTTP/config merge, 1000-track library.
@@ -76,7 +76,7 @@ Identity delta list for the final state:
 
 ## 6. Remaining risks and honest limits of this environment
 
-This environment is a Linux cloud VM with Node 24 and headless Chrome. It has no Windows, no Rust toolchain, no physical audio output, no real desktop WebView2 and no credential for GitHub push or the vault. Therefore these items are **not proven here**:
+This environment is a Linux cloud VM with Node 24 and headless Chrome. It has no Windows, no Rust toolchain, no physical audio output and no real desktop WebView2. Therefore these items are **not proven here**. They stay pending Jatin's Windows target run, tracked in `docs/PROOF-MATRIX.md` and `docs/WINDOWS-PROOF-CHECKLIST.md`:
 
 1. **Windows build and installer** — Tauri/Rust compile, NSIS installer, WebView2 runtime and bundled `runtime/` layout were not run here. The code and config exist; the first build may need fixes (see §8).
 2. **Real audio output** — crossfade, EQ and gapless were measured on the headless Chrome WebAudio graph, not on speakers. Real audible artifacts, OS media keys and Windows device switching need Jatin's test.
@@ -85,7 +85,7 @@ This environment is a Linux cloud VM with Node 24 and headless Chrome. It has no
 5. **Vault watcher on Windows** — tested with local file events on Linux; Windows `fs.watch` recursive behavior needs one check.
 6. **Origin change proof** — the different-port proof ran on headless Chrome with localhost. The same SQLite source-of-truth logic applies in a new Tauri origin, but Jatin should confirm on Windows after an app update.
 7. **Code signing** — the installer is not signed; Windows SmartScreen may warn on first run.
-8. **Push and vault** — nothing was pushed (no credential; user said not to retry). `The-Valut` was not touched. Copy this report to the vault by hand.
+8. **Push and vault** — V2 commits are on `origin/main`. The vault (`The-Valut`) was not written by this report; copy it there by hand if needed.
 
 ## 7. What was cut and why
 
@@ -168,7 +168,7 @@ What may need a fix on the first Rust build:
 
 ## 9. Git state
 
-Local commits, newest last (branch `freebuff/950f4b725014473c8460c341`):
+Commits, newest last (branch `main`, pushed to `origin/main`):
 
 ```text
 4e6c54a Publish generic Galaxy Music Library source
@@ -179,16 +179,9 @@ aaa1a4e agent(Freebuff): slice 4 player V2 with WebAudio EQ, equal-power crossfa
 5170d24 agent(Freebuff): slice 5 markdown vault, MCP server, AI and MCP settings, SQLite player session
 ```
 
-A slice 6 commit follows this report: `agent(Freebuff): slice 6 final proof, V2 report, README update`.
+The slice 6 commit is `8df7c9892c3ec7a3c57c48f283a11fcee78b8b70` (`agent(Freebuff): slice 6 final proof, V2 report, README update`) and is on `origin/main`.
 
-Nothing was pushed. Exact push line to run from the repo root after you review:
-
-```powershell
-cd galaxy-music-library
-git push origin main
-```
-
-(If the review branch must be pushed instead: `git push origin freebuff/950f4b725014473c8460c341:main` after merging or fast-forwarding to `main`.)
+These V2 commits are pushed to `main`. Later moat sprint slices commit and push to `main` one slice at a time; see `docs/PROOF-MATRIX.md` for the current commit and proof status.
 
 ## 10. Daily-driver test list for Jatin on Windows
 

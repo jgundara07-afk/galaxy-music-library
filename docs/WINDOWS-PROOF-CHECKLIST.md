@@ -1,0 +1,135 @@
+# Galaxy Windows Proof Checklist (for Jatin)
+
+Purpose: close the target-proof gaps in `docs/PROOF-MATRIX.md`. Buffy's Linux/headless runs do not count for these items. Record each item as PASS or FAIL with date, tester, and the evidence file you captured. Nothing is claimed as proven until this is done.
+
+Run everything in PowerShell as your normal user. Galaxy version for this sprint: **0.2.0**, unsigned.
+
+Evidence helper: after the Windows build, run
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows-proof.ps1
+```
+
+It writes `windows-proof-evidence\<timestamp>\evidence.md` plus the shell log, the doctor JSON, and installer SHA-256 checksums. Attach that folder at acceptance.
+
+---
+
+## 1. Windows Tauri/NSIS clean-profile install
+
+Do this on a fresh Windows user profile (or a new local Windows account) that has never run Galaxy.
+
+1. Build on the build machine:
+   ```powershell
+   git pull origin main
+   npm install
+   npm test
+   npm run build
+   npm run prepare:runtime
+   npm run tauri:build
+   ```
+2. Publish the installer checksum. Run:
+   ```powershell
+   Get-FileHash .\src-tauri\target\release\bundle\nsis\*.exe -Algorithm SHA256 | Format-List
+   ```
+   Copy the path, size, and SHA-256 into the evidence file. If the installer is at `src-tauri\target\release\nsis\x64\nsis-output.exe`, hash that file too and note which one you installed.
+3. Sign in to the fresh profile. Copy the installer to it and run it.
+4. SmartScreen: because the installer is unsigned, Windows may show "Windows protected your PC". Record the exact click path you see: **More info → Run anyway** (or whatever your Windows build shows). If no warning appears, record "no SmartScreen warning seen". Never claim the installer is signed.
+5. Choose the per-user install location, finish the install, and launch Galaxy from the Start menu. Confirm the window opens with the starfield and the library screen loads.
+6. Confirm the bundled runtime works offline: disconnect the network (or turn on airplane mode), launch Galaxy again, and confirm the library screen loads and a local file plays.
+7. Record app data paths. In PowerShell:
+   ```powershell
+   Get-ChildItem "$env:LOCALAPPDATA\GalaxyMusic" | Select-Object Name, Mode, Length
+   ```
+   Expect `galaxy.db`, `Library\`, `Covers\`, `Inbox\`, `Vault\`, `Backups\`, and `tauri-shell.log`.
+8. Capture the shell log: copy `%LOCALAPPDATA%\GalaxyMusic\tauri-shell.log` into the evidence folder. `scripts\windows-proof.ps1` does this for you.
+9. Record: `node server\doctor.mjs` output (the script saves JSON). Confirm version 0.2.0, WAL journal, and required tools found.
+
+Record: PASS/FAIL, date, tester, installer SHA-256, SmartScreen wording, shell log file.
+
+## 1.5 Uninstall / reinstall preserves library
+
+1. Import at least 2 tracks and confirm they appear in Library.
+2. Settings → Apps → Galaxy Music Library → Uninstall. Do not delete `%LOCALAPPDATA%\GalaxyMusic` if asked.
+3. Check that `%LOCALAPPDATA%\GalaxyMusic\galaxy.db` and `Library\` still exist.
+4. Install the same installer again and launch. Confirm the 2 tracks, playlists, and plays are still there.
+5. Play one track to confirm the library path still resolves.
+
+Record: PASS/FAIL, date, tester, screenshot of the restored library.
+
+## 2. Real speakers / headphones
+
+Use real speakers or wired headphones. Volume at a safe level.
+
+1. **EQ presets**: play a track, open Now Playing → EQ. Switch Flat, Bass, Treble. Confirm the sound changes clearly and the curve moves.
+2. **Crossfade**: set crossfade to 2.0 s or 3.0 s. Near the end of a track, press Next. Confirm both tracks blend with no click and no loudness jump.
+3. **Pause mid-fade**: start a 2–3 s crossfade near the end of a track. Press Pause during the blend. Confirm audio stops cleanly, the app does not freeze, and Resume continues without a pop or a stuck fade.
+4. **Skip during fade**: play the fade again and press Next and Previous during it. Confirm the queue and the player state stay correct.
+5. **ReplayGain**: switch Off, Track, Album on tracks with ReplayGain tags. Confirm the volume change matches the tags.
+6. **OS media keys in background**: click another window so Galaxy is in the background. Press the keyboard Play/Pause, Next, Previous keys. Confirm Galaxy responds.
+7. **Device switch**: while a track plays, switch Windows output from speakers to headphones (or Bluetooth). Confirm playback continues and the EQ and volume still apply.
+
+Record each item PASS/FAIL with what you heard and saw. A headless measurement is not a substitute.
+
+## 3. Live services
+
+1. **MusicBrainz**: with network on and offline mode off, open a track in the metadata editor and run a MusicBrainz lookup. Confirm candidates appear and a high-confidence match can be applied.
+2. **Offline mode**: turn offline mode on (or set `GALAXY_OFFLINE=1`) and run the lookup again. Confirm the clear offline message appears and nothing hangs.
+3. **LRCLIB**: open a track with no local `.lrc`, run the online lyrics lookup. Confirm synced lyrics appear, the active line follows playback, click-to-seek works, and the offset buttons shift the lines. Turn offline mode on and confirm the clear offline message.
+4. **One permitted YouTube link**: pick one video you own or have permission to save. In Add Music, tick the permission box, paste the link, import. Confirm the track imports once and a second import of the same link is skipped. Optional script run:
+   ```powershell
+   node scripts\verify-youtube.mjs "https://www.youtube.com/watch?v=<id>"
+   ```
+5. **Rate limit / cache**: repeat a MusicBrainz lookup for the same track a few times quickly. Confirm the app stays usable and shows a clear message if the service rate-limits. Confirm repeated lookups reuse the cache (no error or hang).
+6. Record the exact error text you see for offline mode.
+
+Record: PASS/FAIL per service, date, tester, network used (yes/no).
+
+## 4. Real MCP client (record the proven ChatGPT edit)
+
+Already proven by Jatin on 2026-12-26 01:42 PST: ChatGPT MCP connected to Galaxy and edited the Galaxy app. To complete the proof record, add these details to `docs/PROOF-MATRIX.md` row 0.6 at acceptance:
+
+1. Client path: ChatGPT web with OpenAI Secure MCP Tunnel, or ChatGPT desktop. State which one.
+2. Tools called: for example `search_library`, then `update_track_metadata` with `dry_run: true`, then `dry_run: false`.
+3. Edit applied: track id, field, old value, new value. Screenshot the change in Galaxy.
+4. Audit entry: open Settings → AI and MCP → Recent MCP activity, confirm the call appears, export the log to `galaxy-mcp-audit.json` and attach it.
+5. Rollback: undo the edit from the metadata undo journal or batch backup, confirm the old value returns, screenshot it.
+6. Token hygiene: screenshot Settings → AI and MCP with the token masked. If the token was ever shown in a screenshot before slice 0, click Regenerate token and confirm the old token now gets 401 (optional check).
+
+Claude Desktop and Cursor stay optional. Do not claim they were tested.
+
+## 5. Token mask, reveal, rotate in the Windows app
+
+1. Open Settings → AI and MCP. Confirm the Token box shows 32 mask dots, not the token.
+2. Click Reveal token. Confirm the token appears, the button says Hide token, and it hides itself after about 15 seconds.
+3. Click Copy token while masked. Paste into a scratch file. Confirm it is the real token (length 48 hex) and then delete the scratch file.
+4. Click Regenerate token. Confirm the toast says old tokens no longer work, the box shows masks again, and the old token gets HTTP 401 from `POST http://127.0.0.1:<mcp port>/mcp`.
+5. Confirm no token appears in the audit list, the exported audit JSON, or `tauri-shell.log`.
+
+Record: PASS/FAIL, date, tester, screenshots with the token masked only.
+
+## 6. Windows vault watcher
+
+1. Settings → AI and MCP → Generate vault. Confirm notes exist under `%LOCALAPPDATA%\GalaxyMusic\Vault\Artists\...`.
+2. Turn on Watch folder.
+3. Open one note in Notepad, add a line under `## AI Notes`, save. Wait 3 seconds. Confirm Settings shows the sync applied 1, and Galaxy shows the note text on the track.
+4. Wait another 3 seconds. Confirm the next sync applies 0 (hash loop guard) and the file does not change.
+5. Change `file_path` in a note's frontmatter, save. Confirm the sync reports it rejected and the file is untouched (tamper rejection).
+6. Add a stray `My note.md` in the vault folder. Confirm it is listed as an orphan and is not deleted.
+7. Click Generate vault. Confirm the tampered note is restored and a backup exists under `%LOCALAPPDATA%\GalaxyMusic\Backups\vault\`.
+
+Record: PASS/FAIL, date, tester, evidence file paths.
+
+## 7. Origin-change queue restore on Windows
+
+1. Load 3 tracks, turn shuffle on, repeat all, set volume to about 60%, and pause mid-track (for example at 0:20).
+2. Close Galaxy completely.
+3. Start the server on a different port (for example `node server\index.mjs --port 4400` from the repo, with `GALAXY_DATA_DIR` pointing at your data folder) and open `http://127.0.0.1:4400/` in Edge or Chrome. Or install the updated shell so it opens on a new port.
+4. Confirm the queue, current track, queue index, shuffle, repeat, volume, and position come back from SQLite.
+5. For the stronger check, clear site data for the old origin, reload, and confirm the state still returns.
+6. Also check the built 0.2.0 shell: close and reopen it and confirm the session returns.
+
+Record: PASS/FAIL, date, tester, ports used.
+
+## 8. Bit-perfect (not claimed)
+
+No item here is required for this sprint. Do not claim bit-perfect audio in any demo. A future Windows WASAPI exclusive spike needs its own report.

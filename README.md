@@ -4,8 +4,8 @@ A private, local-first Windows desktop music library for the music you own, plus
 
 ## What it does
 
-- **Add music** — import local audio files or a folder (MP3, M4A/AAC, FLAC, WAV, OGG/Opus, WMA, AIFF; non-MP3 is converted to MP3 by default). Every file is copied into a managed library folder, SHA-256 deduplicated, processed in an all-or-nothing staging step, and interrupted imports are marked `interrupted` on restart. 10 generated tone fixtures with tags and procedural covers live in `fixtures/music/`.
-- **Permitted YouTube links** — one video per import, after ticking an explicit ownership/permission confirmation. Playlists, channels, and non-YouTube links are rejected. The link is normalized to `https://www.youtube.com/watch?v=<id>` (playlist parameters stripped) and downloaded with `yt-dlp --no-playlist` into the same managed pipeline. Re-imports are deduplicated.
+- **Add music** — import local audio files or a folder (MP3, M4A/AAC, FLAC, WAV, OGG/Opus, WMA, AIFF). Lossless formats (FLAC, WAV, AIFF, APE, WV, DSF, DFF, ALAC) are preserved as lossless by default. Conversion to MP3 is opt-in only: turn on `convertToMp3` in Settings, and the original file is still kept. Every file is copied into a managed library folder, SHA-256 deduplicated, processed in an all-or-nothing staging step, and interrupted imports are marked `interrupted` on restart. 10 generated tone fixtures with tags and procedural covers live in `fixtures/music/`.
+- **Permitted YouTube links** — one video per import, after ticking an explicit ownership/permission confirmation. Playlists, channels, and non-YouTube links are rejected. The link is normalized to `https://www.youtube.com/watch?v=<id>` (playlist parameters stripped) and downloaded with `yt-dlp --no-playlist` into the same managed pipeline. Re-imports are deduplicated. Audio from YouTube has a lossy source ceiling. A lossy link is never shown as lossless, and a lossy file is never upgraded to FLAC.
 - **Library** (primary screen) — 56 px rows, live filter by text, chips for All / Needs review / From this PC / From links, and sort by Recently added, Title, Artist, Album, Duration, or Play count. Long lists (over 40 rows) are virtualized with `@tanstack/react-virtual`.
 - **Albums and playlists** — album grid (180 px cards) and album detail with Play all; playlists support create, rename, describe, add, reorder, remove, play, and delete with confirmation.
 - **Search** — `/` or `Ctrl/Cmd+K` from anywhere; grouped Tracks / Albums / Playlists results, accent- and punctuation-insensitive, ranked title-first.
@@ -19,6 +19,10 @@ A private, local-first Windows desktop music library for the music you own, plus
 - **AI and MCP** — a local MCP server over stdio (`server/mcp-stdio.mjs`) and Streamable HTTP on `127.0.0.1` with a bearer token. 11 tools and 5 resources; read-only by default; separate write and playback toggles; an audit log for every call with JSON export; config snippets for Claude Desktop, Cursor, Codex and ChatGPT, plus a safe config merge that backs up the file first. Playback tools run through the open Galaxy window and fail with a clear message when the app is closed.
 - **Settings** — shows data and library locations, the MP3-conversion toggle, the AI and MCP panel, a JSON catalog backup export (catalog, playlists, history — no audio), and a safe move of the managed library folder to another drive.
 - **Galaxy backdrop** — a Canvas starfield with 120 twinkling stars (3–6 s), constellation lines at 0.18 opacity, mouse parallax, an orbital pulse, and album glow. It turns off for `prefers-reduced-motion` and pauses when the window is hidden.
+
+## Moat claims and proof status
+
+The moat sprint adds three claims: complete metadata with provenance, open-model research with citations, and a lossless quality system with honest labels. Each claim has a proof status in [`docs/PROOF-MATRIX.md`](docs/PROOF-MATRIX.md) with claimed, proven where, proven target, date, tester, and evidence. A claim that needs Windows, real speakers, or live services stays pending until Jatin records target proof. No claim of bit-perfect audio is made.
 
 ## Running the app
 
