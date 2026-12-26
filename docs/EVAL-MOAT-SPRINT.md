@@ -1,8 +1,8 @@
 # Galaxy Metadata Eval50 Report (first run, Slice 2)
 
-Generated: 2026-12-26T11:27:39.413Z. Schema v6. Manifest expected values recorded: 2026-12-26T10:00:00.000Z. Manifest SHA-256: `7ceac0e77f295a21094d3698fdb660af41171cdf1943c6f247c17a01b6425c64`.
+Generated: 2026-12-26T14:54:05.599Z. Schema v9. Manifest expected values recorded: 2026-12-26T10:00:00.000Z. Manifest SHA-256: `7ceac0e77f295a21094d3698fdb660af41171cdf1943c6f247c17a01b6425c64`.
 
-Source data in this run is **fixture official-source data** stored in `fixtures/eval50-manifest.json` (labeled fixture, not live network). The model lane is **none**: deterministic rules plus structured official fixtures only. Cost: 0 cents. Elapsed: 334 ms.
+Source data in this run is **fixture official-source data** stored in `fixtures/eval50-manifest.json` (labeled fixture, not live network). The model lane is **none**: deterministic rules plus structured official fixtures only. Cost: 0 cents. Elapsed: 767 ms.
 
 ## Targets vs actual (honest deltas)
 

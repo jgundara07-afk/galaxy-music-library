@@ -324,3 +324,89 @@ Rejections return plain readable errors with no stack trace and no secret: unkno
 - Windows checklist entries in `docs/WINDOWS-PROOF-CHECKLIST.md` for Slice 4 remain pending on that machine; cost caps, privacy allowlist and injection defense stay unchanged and need the same Windows repeat.
 
 Slice 4 is complete on Linux at 100% of the Linux-turn scope, with real local-model behavior and Windows proof pending on Jatin's machine.
+
+## Slice 5 turn 1: demo acceptance on one built app
+
+Status: **Slice 5 turn 1 complete on Linux** (1 of up to 3 turns, about 33% of the slice turn plan). All numbers below come from real runs on the current code in this repo. No eval entry was tuned and no threshold was changed. Slice 6 was not started.
+
+### Final eval50 metadata report (current code, schema v9)
+
+Run: `npm run eval` -> `docs/EVAL-MOAT-SPRINT.json`, `docs/EVAL-MOAT-SPRINT.md`. Generated 2026-12-26T14:54:05.599Z. Manifest SHA-256 `7ceac0e77f295a21094d3698fdb660af41171cdf1943c6f247c17a01b6425c64` (unchanged). Elapsed 767 ms. Source data: fixture official-source data stored in `fixtures/eval50-manifest.json` (labeled fixture, not live network). Model lane: none. Cost: 0 cents.
+
+| Metric | Actual | Target | Result |
+| --- | --- | --- | --- |
+| title accuracy | 50/50 = 100% | >= 98% | PASS |
+| artist accuracy | 50/50 = 100% | >= 98% | PASS |
+| title+artist accuracy | 100/100 = 100% | >= 98% | PASS |
+| display year accuracy | 49/50 = 98% | >= 95% | PASS |
+| version accuracy | 50/50 = 100% | >= 90% | PASS |
+| producer recall | 4/4 = 100% (3 tracks with producer source) | >= 80% | PASS |
+| fabricated fields | 0 | <= 0 | PASS |
+| review rate | 1 queued / 300 evaluated = 0.3% | <= 25% | PASS |
+| provenance coverage | 160/160 = 100% | >= 100% | PASS |
+| duplicate detection | 2/2 expected pairs, 0 false duplicates | 2/2 | PASS |
+
+Failure 5: category `unreleased_leak_dates`, field `displayYear`, expected 2022, actual 2024, note "leaked date sources differ by more than one year; must queue both citations and keep embedded year". This is the known review-queue case, counted as a miss in the table above.
+
+Compare with the earlier turn: no accuracy number dropped. All seven target checks have the same actual values as the earlier report. Only run time changed (334 ms earlier, 767 ms now) and schema is now v9. The per-category table also matches the earlier run (unreleased_leak_dates display year 4/5; all other categories clean).
+
+### Final quality calibration (current code)
+
+Run: `npm run eval:quality` -> `docs/EVAL-QUALITY.json`, `docs/EVAL-QUALITY.md`. Date 2026-12-26, schema v9, elapsed 6684 ms. Tools: ffmpeg 7.0.2-static and ffprobe 7.0.2-static; fpcalc not found (optional, not used). Source: synthetic stereo 12 s 44.1 kHz 16-bit PCM set generated with ffmpeg; no copyrighted audio, no network. Pipeline: real `analyzeTrackQuality` path (ffprobe facts, ffmpeg PCM decode, Welch PSD, label rule).
+
+| Class | Expected | Actual label | Confidence | Cutoff kHz | Shelf dB/kHz | HF floor dB | RMS dBFS | Outcome |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| flac_original | verified_lossless | verified_lossless | consistent | 21.90 | 0.0 | -13.2 | -22.2 | PASS |
+| mp3_128_to_flac | suspect_transcode | suspect_transcode | likely_transcode | 16.76 | 94.9 | -73.5 | -22.7 | DETECTED |
+| mp3_192_to_flac | suspect_transcode | suspect_transcode | likely_transcode | 18.83 | 96.5 | -73.7 | -22.5 | DETECTED |
+| mp3_256_to_flac | suspect_transcode | suspect_transcode | likely_transcode | 19.52 | 96.8 | -74.0 | -22.3 | DETECTED |
+| mp3_320_to_flac (hard case) | suspect_transcode | suspect_transcode | likely_transcode | 20.21 | 96.3 | -74.0 | -22.3 | DETECTED |
+| aac_128_to_flac | suspect_transcode | suspect_transcode | likely_transcode | 17.29 | 101.6 | -73.9 | -22.3 | DETECTED |
+| aac_256_to_flac | suspect_transcode | lossless_container_unverified | consistent | 21.90 | 0.0 | -13.3 | -22.3 | MISS |
+| opus_96_to_flac | suspect_transcode | suspect_transcode | likely_transcode | 20.38 | 63.2 | -73.3 | -22.3 | DETECTED |
+| opus_160_to_flac | suspect_transcode | suspect_transcode | likely_transcode | 20.37 | 63.8 | -73.1 | -22.3 | DETECTED |
+| flac_dark_filtered_control | not_suspect_inconclusive | lossless_container_unverified | inconclusive | 17.57 | 4.4 | -59.7 | -22.4 | INCONCLUSIVE |
+| flac_quiet_control | not_suspect_inconclusive | lossless_container_unverified | inconclusive | 21.90 | 0.0 | -13.2 | -48.2 | INCONCLUSIVE |
+
+Aggregate numbers: per-class accuracy 10/11 = 90.9%; transcode detection 7/8 = 87.5%; non-hard-case transcode detection 6/7 = 85.7%; MP3 320 hard case detected yes; clean verified lossless 100% (1 class); false suspect rate 0/3 = 0%; controls not suspect 2/2; inconclusive 3/11 = 27.3%; provenance rows 11/11; miss `aac_256_to_flac`.
+
+Compare with the earlier turn: no aggregate number dropped. Per-class labels and outcomes are unchanged. Minor per-class measurement drift appears in cutoff/shelf/floor values from the freshly generated synthetic set (for example mp3_128 shelf 95.2 to 94.9 dB/kHz; opus_96 shelf 63.6 to 63.2; dark-filtered cutoff 17.59 to 17.57 kHz). The higher-resolution experiment matched the baseline again and stays disabled; fixtures and thresholds were not changed. AAC 256 stays a measured miss, not hidden.
+
+### Full suite on current code
+
+- Build: pass (`tsc -b` and vite build) in 13.5 s (measured 13524 ms).
+- Unit: 104/104 pass in 2.59 s (10 files; measured 3230 ms wall).
+- Backend: 115/115 pass in 70.0 s (node test runner measured 70012 ms; wall 70202 ms).
+- E2E: 38/38 checks pass in 104.7 s (measured wall 105078 ms), including the 1000-track UI phase and mobile layout.
+- Doctor: pass, 460 ms. Schema v9, Node v24.22.1, ffmpeg and ffprobe found, required tools found. Optional yt-dlp and fpcalc are not found. Model is not found at http://127.0.0.1:11434 (connection refused), so Research and Fingerprinting modes report degraded with their install hints. AcoustID key is not set. Offline: no.
+
+### Demo script: `scripts/demo-moat.mjs` (`npm run demo:moat`)
+
+The command copies the 10-track demo library (`fixtures/music` and `fixtures/manifest.json`) to a temp folder, starts one headless offline app on a temp data directory, and walks the three moats in order. It prints one PASS or FAIL line per moat with evidence and exits non-zero if any claim is false. Actual output on Linux:
+
+```
+PASS moat 1 metadata: applied_fields=14, provenance=14/14 (100%), fabricated_fields=0, completeness_total=262->289, Silver Thread completeness=15->42, Silver Thread album=Soft Signals year=2022, Track 09 album/year stay empty, sources=fixture official source (labeled, not live) + deterministic rule
+PASS moat 2 quality: demo_labels=lossy_source_ceiling:10 (Lossy Source Ceiling), demo_unverified_or_unknown_labels=0/10, calibration_classes=10/11 (90.9%), transcode=7/8 (87.5%), low_mid=6/7 (85.7%), mp3_320_detected=true, false_suspects=0, controls_not_suspect=2/2, inconclusive=3/11 (27.3%), miss=aac_256_to_flac (expected suspect_transcode, got lossless_container_unverified, confidence consistent, cutoff 21902 Hz, shelf 0 dB/kHz), provenance_rows=11/11; real local ffprobe/ffmpeg analysis, no label guessed
+PASS moat 3 research: lane=fixture, fixture=true, model=fixture-transcript, job_id=11, candidates=2 (leaked_date,release_status), review_id=1, review_status=pending, track_row_unchanged=true, provenance_unchanged=true, applied_fields=0, citations_fixture=true; nothing written to the track row
+DEMO PASS: all three moats proved on a copy of the demo library. Fixture data stays labeled; no live model or live network request.
+```
+
+What each moat checks: moat 1 fails if any applied field lacks applied provenance, if any fabricated field appears, or if Silver Thread or Track 09 gets wrong or invented data. Moat 2 fails if ffmpeg/ffprobe is missing, if demo MP3 labels are not all Lossy Source Ceiling, or if the calibration aggregate differs from the published exact numbers (10/11, 7/8, 6/7, 0 false suspects, 3/11 inconclusive, single AAC 256 miss, 11/11 provenance). Moat 3 fails if the lane is not fixture, a candidate is not queued, research applies a field, or the track row or provenance rows change.
+
+### Screenshots for the demo states
+
+Six fresh screenshots at 1440x900 and 375x812, generated by `node scripts/demo-moat.mjs --screenshots` from the demo copy state (total screenshots now 111):
+
+- `1440/375-demo-library-completeness`: Silver Thread metadata completeness 42/100, missing fields, explain field buttons, and the quality card.
+- `1440/375-demo-track-provenance-quality`: Signal and quality card with the Lossy Source Ceiling badge, real quality evidence, and 7 provenance records.
+- `1440/375-demo-research-candidate`: Review queue card for Paper Satellites with fixture label, two candidate fields (leaked date, release status), citations and not-applied wording.
+
+Viewed at both sizes: no token visible, no horizontal overflow, no console errors. The research candidate shows the fixture label honestly.
+
+### Honest limits and what stays blocked
+
+- Eval50 uses fixture official-source data, not the live MusicBrainz/Cover Art Archive/LRCLIB network. The quality calibration uses generated synthetic audio, and demo moat 2 repeats that calibration. Demo moat 1 uses deterministic rules plus one labeled fixture official-source response; demo moat 3 uses the built-in fixture transcript. No live model and no live network request were made in this turn. Fixture and mock data stay labeled.
+- Real local model run with Ollama or llama.cpp and a Qwen-class 7 to 14B model is blocked on this Linux VM: doctor reports no model at http://127.0.0.1:11434 (connection refused). Jatin can prove it on his machine through the Research button, MCP `research_track` and this demo script with a live local lane.
+- Windows repeat is pending for the final eval50 and calibration numbers (ffmpeg and ffprobe needed in tools or PATH), the full suite, doctor, `npm run demo:moat`, and the six demo screenshots at 1440x900 and 375x812. Jatin can prove those on his Windows machine.
+- fpcalc (Chromaprint/AcoustID) and yt-dlp are absent on this VM; doctor reports them clearly. They are optional for these three moats.
+- Slice 5 has turns 2 and 3 remaining (if needed). Slice 6 was not started.

@@ -20,6 +20,7 @@
     "eval:live": "node scripts/eval-live.mjs",
     "eval:live-real": "node scripts/eval-live-real.mjs",
     "eval:quality": "node scripts/eval-quality.mjs",
+    "demo:moat": "node scripts/demo-moat.mjs",
     "db:rollback": "node scripts/rollback-db.mjs",
     "prepare:runtime": "node scripts/prepare-runtime.mjs",
     "tauri": "tauri",
