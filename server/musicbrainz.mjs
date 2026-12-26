@@ -49,6 +49,8 @@ export function mapRecording(recording, score) {
     title: recording.title || '',
     artist,
     album: release?.title || '',
+    releaseId: release?.id || null,
+    releaseStatus: release?.status || null,
     year: yearMatch ? Number(yearMatch[0]) : null,
     releaseGroupId: release?.['release-group']?.id || null,
     coverUrl: release?.['release-group']?.id ? `${COVER_ROOT}/release-group/${release['release-group'].id}/front-500` : null,

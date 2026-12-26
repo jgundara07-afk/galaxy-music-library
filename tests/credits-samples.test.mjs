@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { createGalaxyServer } from '../server/index.mjs';
 import { apiClient, importFixtureSet, tempDir } from './helpers.mjs';
 import { enrichTrack } from '../server/enrichment.mjs';
-import { applyAutoCredits, currentProvenance, explainTrack, recordUserListEdit, revertField } from '../server/provenance.mjs';
+import { applyAutoCredits, applySourceList, currentProvenance, explainTrack, recordUserListEdit, revertField } from '../server/provenance.mjs';
 
 async function boot() {
   const dataDir = tempDir('galaxy-credits-');
@@ -209,6 +209,67 @@ test('auto credits are skipped after a user edit, and rejected auto credits are 
     const appliedCredits = app.store.db.prepare("SELECT * FROM metadata_provenance WHERE track_id = ? AND field = 'credits' AND applied = 1 AND superseded_by IS NULL").all(id);
     assert.equal(appliedCredits.length, 1);
     assert.equal(appliedCredits[0].source_type, 'user_edit');
+  } finally {
+    await app.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('structured source credits write one source-tier provenance row and stay locked after a user edit', async () => {
+  const { app, api, dataDir } = await boot();
+  try {
+    const artistId = app.store.getOrCreateArtist('Traditional');
+    const id = app.store.insertTrack({
+      title: 'Greensleeves',
+      artistId,
+      albumId: null,
+      year: null,
+      durationMs: 200000,
+      filePath: `${dataDir}/Library/greensleeves.mp3`,
+      fileHash: 'credit-src-hash-1',
+      sourceHash: 'credit-src-src-1',
+      format: 'mp3',
+      originalName: 'greensleeves.mp3',
+      sourceType: 'local',
+      albumArtist: 'Traditional',
+    });
+    const candidate = {
+      sourceType: 'musicbrainz',
+      sourceName: 'MusicBrainz',
+      sourceUrl: 'https://musicbrainz.org/release/live-test',
+      evidenceTier: 'structured',
+      confidence: 88,
+      quote: 'MusicBrainz release "Greensleeves" artist relations: Test Producer (producer)',
+      retrievedAt: '2026-12-26T11:00:00.000Z',
+    };
+    const result = applySourceList(app.store, id, 'credits', [{ personName: 'Test Producer', role: 'producer' }], candidate, { note: 'credits from MusicBrainz release relations' });
+    assert.equal(result.applied, true);
+    const extra = app.store.getMetadataExtra(id);
+    assert.equal(extra.credits.length, 1);
+    assert.equal(extra.credits[0].personName, 'Test Producer');
+    assert.equal(extra.credits[0].source, 'musicbrainz');
+    assert.equal(extra.credits[0].provenanceId, result.provenanceId);
+    const prov = currentProvenance(app.store, id, 'credits');
+    assert.equal(prov.sourceType, 'musicbrainz');
+    assert.equal(prov.evidenceTier, 'structured');
+    assert.equal(prov.applied, true);
+    assert.equal(prov.sourceUrl, candidate.sourceUrl);
+    assert.equal(app.store.db.prepare("SELECT COUNT(*) AS n FROM metadata_provenance WHERE track_id = ? AND field = 'credits' AND applied = 1").get(id).n, 1, 'one applied provenance row for the list');
+
+    // A user edit locks the list: a later structured source pass is skipped and writes no row.
+    const posted = await api.post(`/api/tracks/${id}/credits`, { personName: 'User Person', role: 'writer' });
+    assert.equal(posted.status, 200);
+    const skipped = applySourceList(app.store, id, 'credits', [{ personName: 'Other Source', role: 'producer' }], candidate, { note: 'should be skipped' });
+    assert.equal(skipped.applied, false);
+    assert.equal(skipped.skipped, 'user_edit_locked');
+    const after = app.store.getMetadataExtra(id);
+    // The user edit appends to the list; the skipped source pass added nothing.
+    assert.equal(after.credits.length, 2);
+    assert.ok(after.credits.some((entry) => entry.personName === 'Test Producer'));
+    const userCredit = after.credits.find((entry) => entry.personName === 'User Person');
+    assert.equal(userCredit.source, 'user_edit');
+    assert.ok(!after.credits.some((entry) => entry.personName === 'Other Source'));
+    assert.equal(currentProvenance(app.store, id, 'credits').sourceType, 'user_edit');
   } finally {
     await app.close();
     fs.rmSync(dataDir, { recursive: true, force: true });

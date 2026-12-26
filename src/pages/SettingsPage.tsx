@@ -456,9 +456,10 @@ export function SettingsPage() {
           </div>
           {enrichment.data?.livePass ? (
             <div className="mt-3 rounded-[8px] border border-line bg-ground px-3 py-2 text-[12px] leading-relaxed" data-testid="enrichment-live-pass">
-              <span className="font-mono text-glow">Live-source pass</span>{' '}
+              <span className="font-mono text-glow">{enrichment.data.livePass.kind === 'real_titles' ? 'Real-title live pass' : 'Live-source pass'}</span>{' '}
               <span className="text-ink">
-                {enrichment.data.livePass.date || 'undated'} / {enrichment.data.livePass.trackCount ?? 0} fixture tracks / {enrichment.data.livePass.endpoints.join(', ') || 'no endpoints recorded'} / outcome: {enrichment.data.livePass.outcome || 'unknown'}
+                {enrichment.data.livePass.date || 'undated'} / {enrichment.data.livePass.trackCount ?? 0} tracks / {enrichment.data.livePass.endpoints.join(', ') || 'no endpoints recorded'} / outcome: {enrichment.data.livePass.outcome || 'unknown'}
+                {enrichment.data.livePass.kind === 'real_titles' ? ` / live matches that wrote provenance: ${enrichment.data.livePass.liveMatches ?? 0}` : ''}
               </span>
               {enrichment.data.livePass.errors.length > 0 ? (
                 <div className="mt-1 font-mono text-[11px] text-glow" data-testid="enrichment-live-pass-errors">

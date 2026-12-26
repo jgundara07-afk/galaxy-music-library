@@ -444,11 +444,13 @@ export interface EnrichSummary {
 }
 
 export interface LivePassInfo {
+  kind?: string;
   date: string | null;
   trackCount: number | null;
   endpoints: string[];
   outcome: string | null;
   errors: string[];
+  liveMatches?: number;
   reportPath: string;
 }
 

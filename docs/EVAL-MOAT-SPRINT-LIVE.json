@@ -1,5 +1,5 @@
 {
-  "kind": "live bounded pass (read-only public APIs)",
+  "kind": "fixture_tracks",
   "date": "2026-12-26",
   "generatedAt": "2026-12-26T11:02:38.614Z",
   "schemaVersion": 6,
@@ -349,5 +349,1006 @@
       "error": null
     }
   ],
-  "note": "Counts, field names and call results only. No lyric text, no credentials, no audio downloaded. Cover Art Archive made 0 requests because no MusicBrainz result carried a cover URL. Applied fields in this pass came from deterministic rules, not from a live source match. LRCLIB returned 404 for all 25 synthetic fixture tracks."
+  "note": "Counts, field names and call results only. No lyric text, no credentials, no audio downloaded. Cover Art Archive made 0 requests because no MusicBrainz result carried a cover URL. Applied fields in this pass came from deterministic rules, not from a live source match. LRCLIB returned 404 for all 25 synthetic fixture tracks.",
+  "entries": [
+    {
+      "kind": "fixture_tracks",
+      "date": "2026-12-26",
+      "generatedAt": "2026-12-26T11:02:38.614Z",
+      "schemaVersion": 6,
+      "trackCount": 25,
+      "maxTracks": 25,
+      "endpoints": [
+        "MusicBrainz GET https://musicbrainz.org/ws/2/recording/?query=<title artist album>&fmt=json&limit=5",
+        "Cover Art Archive GET https://coverartarchive.org/release-group/<id>/front-500",
+        "LRCLIB GET https://lrclib.net/api/get?track_name=<title>&artist_name=<artist>"
+      ],
+      "limits": {
+        "readOnlyPublicApis": true,
+        "noAudioDownloads": true,
+        "noCredentials": true,
+        "noSpend": true,
+        "minIntervalMs": 1100,
+        "lyricTextStored": false,
+        "modelLane": "none"
+      },
+      "outcome": "completed_with_errors",
+      "elapsedMs": 54192,
+      "tracksWithError": 0,
+      "services": {
+        "MusicBrainz": {
+          "attempted": 25,
+          "succeeded": 10,
+          "notFound": 0,
+          "httpErrors": 15,
+          "networkErrors": 0,
+          "httpStatuses": {
+            "200": 10,
+            "503": 15
+          },
+          "errors": [
+            "MusicBrainz: HTTP 503 Service Temporarily Unavailable at musicbrainz.org/ws/2/recording/"
+          ]
+        },
+        "Cover Art Archive": {
+          "attempted": 0,
+          "succeeded": 0,
+          "notFound": 0,
+          "httpErrors": 0,
+          "networkErrors": 0,
+          "httpStatuses": {},
+          "errors": []
+        },
+        "LRCLIB": {
+          "attempted": 25,
+          "succeeded": 0,
+          "notFound": 25,
+          "httpErrors": 25,
+          "networkErrors": 0,
+          "httpStatuses": {
+            "404": 25
+          },
+          "errors": [
+            "LRCLIB: HTTP 404 Not Found at lrclib.net/api/get"
+          ]
+        }
+      },
+      "errors": [
+        "MusicBrainz: HTTP 503 Service Temporarily Unavailable at musicbrainz.org/ws/2/recording/",
+        "LRCLIB: HTTP 404 Not Found at lrclib.net/api/get"
+      ],
+      "appliedFieldCounts": {
+        "version_type": 25,
+        "release_status": 2,
+        "title": 8,
+        "credits": 4,
+        "artist": 6
+      },
+      "queuedFieldCounts": {},
+      "provenance": {
+        "autofilledFields": 45,
+        "missingRows": [],
+        "missingCount": 0
+      },
+      "perTrack": [
+        {
+          "track": "eval50#1",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#2",
+          "appliedFields": [
+            "version_type",
+            "release_status"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#3",
+          "appliedFields": [
+            "version_type",
+            "release_status"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#4",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#5",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#6",
+          "appliedFields": [
+            "title",
+            "credits",
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#7",
+          "appliedFields": [
+            "title",
+            "credits",
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#8",
+          "appliedFields": [
+            "artist",
+            "credits",
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#9",
+          "appliedFields": [
+            "title",
+            "credits",
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#10",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#11",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#12",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#13",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#14",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#15",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#16",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#17",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#18",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#19",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#20",
+          "appliedFields": [
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#21",
+          "appliedFields": [
+            "title",
+            "artist",
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#22",
+          "appliedFields": [
+            "title",
+            "artist",
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#23",
+          "appliedFields": [
+            "title",
+            "artist",
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#24",
+          "appliedFields": [
+            "title",
+            "artist",
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        },
+        {
+          "track": "eval50#25",
+          "appliedFields": [
+            "title",
+            "artist",
+            "version_type"
+          ],
+          "queuedFields": [],
+          "offline": false,
+          "degraded": false,
+          "error": null
+        }
+      ],
+      "note": "Counts, field names and call results only. No lyric text, no credentials, no audio downloaded. Cover Art Archive made 0 requests because no MusicBrainz result carried a cover URL. Applied fields in this pass came from deterministic rules, not from a live source match. LRCLIB returned 404 for all 25 synthetic fixture tracks."
+    },
+    {
+      "kind": "real_titles",
+      "date": "2026-12-26",
+      "generatedAt": "2026-12-26T11:24:02.475Z",
+      "schemaVersion": 6,
+      "trackCount": 5,
+      "titles": [
+        {
+          "title": "Amazing Grace",
+          "artist": "Traditional",
+          "note": "traditional hymn, public domain"
+        },
+        {
+          "title": "Greensleeves",
+          "artist": "Traditional",
+          "note": "traditional English folk, public domain"
+        },
+        {
+          "title": "Scarborough Fair",
+          "artist": "Traditional",
+          "note": "traditional English ballad, public domain"
+        },
+        {
+          "title": "Swan Lake",
+          "artist": "Pyotr Ilyich Tchaikovsky",
+          "note": "classical ballet score, public domain"
+        },
+        {
+          "title": "Clair de Lune",
+          "artist": "Claude Debussy",
+          "note": "classical piano piece, public domain"
+        }
+      ],
+      "endpoints": [
+        "MusicBrainz GET https://musicbrainz.org/ws/2/recording/?query=<title artist>&fmt=json&limit=5",
+        "MusicBrainz GET https://musicbrainz.org/ws/2/release/<releaseId>?inc=artist-rels+release-groups&fmt=json",
+        "Cover Art Archive GET https://coverartarchive.org/release-group/<releaseGroupId> (JSON, stores cover URL only)"
+      ],
+      "limits": {
+        "readOnlyPublicApis": true,
+        "noAudioDownloads": true,
+        "noCredentials": true,
+        "noSpend": true,
+        "minMusicBrainzIntervalMs": 2000,
+        "retryOnHttp503": {
+          "maxRetries": 2,
+          "backoffMs": [
+            3000,
+            6000
+          ]
+        },
+        "lrclibCalled": false,
+        "lyricTextStored": false,
+        "coverImageDownloaded": false,
+        "modelLane": "none"
+      },
+      "outcome": "completed",
+      "elapsedMs": 22038,
+      "retries": {
+        "totalRetries": 1,
+        "retriesExhausted": 0,
+        "log": [
+          {
+            "label": "release lookup",
+            "url": "musicbrainz.org/ws/2/release/ed854d07-a07a-4b50-a6cf-ebb55e9f336f",
+            "status": 503,
+            "attempt": 1,
+            "backoffMs": 3000
+          }
+        ]
+      },
+      "services": {
+        "MusicBrainz": {
+          "attempted": 11,
+          "succeeded": 10,
+          "httpErrors": 1,
+          "networkErrors": 0,
+          "statuses": {
+            "200": 10,
+            "503": 1
+          },
+          "errors": [],
+          "retries": 1,
+          "retriesSucceeded": 0,
+          "retriesExhausted": 0
+        },
+        "Cover Art Archive": {
+          "attempted": 5,
+          "succeeded": 2,
+          "notFound": 3,
+          "httpErrors": 0,
+          "networkErrors": 0,
+          "statuses": {
+            "200": 2,
+            "404": 3
+          },
+          "errors": []
+        }
+      },
+      "errors": [],
+      "appliedFieldCounts": {
+        "version_type": 5,
+        "album": 5,
+        "musicbrainz_recording_id": 5,
+        "released_date": 5,
+        "release_status": 4,
+        "year": 5
+      },
+      "provenance": {
+        "autofilledFields": 29,
+        "missingRows": [],
+        "missingCount": 0
+      },
+      "liveMatchWroteProvenance": true,
+      "matchedCount": 5,
+      "liveMatchedCount": 5,
+      "matches": [
+        {
+          "inputTitle": "Amazing Grace",
+          "inputArtist": "Traditional",
+          "note": "traditional hymn, public domain",
+          "matched": true,
+          "matchedTitle": "Amazing Grace",
+          "matchedArtist": "[traditional]",
+          "recordingId": "2e86ded8-2c24-4f31-8a50-7db2d986c8d9",
+          "recordingUrl": "https://musicbrainz.org/recording/2e86ded8-2c24-4f31-8a50-7db2d986c8d9",
+          "releaseId": "ed854d07-a07a-4b50-a6cf-ebb55e9f336f",
+          "releaseTitle": "Amazing Grace",
+          "releaseYear": 2007,
+          "score": 100,
+          "coverUrl": null,
+          "coverCheckStatus": 404,
+          "credits": [],
+          "appliedFields": [
+            "version_type",
+            "album",
+            "musicbrainz_recording_id",
+            "released_date",
+            "release_status",
+            "year"
+          ],
+          "liveMatchedFields": [
+            "album",
+            "musicbrainz_recording_id",
+            "released_date",
+            "release_status"
+          ],
+          "liveSourceProvenanceWritten": true,
+          "provenanceRows": [
+            {
+              "field": "version_type",
+              "value": "studio",
+              "sourceType": "deterministic_rule",
+              "sourceName": "Version rule",
+              "sourceUrl": null,
+              "evidenceTier": "structured",
+              "confidence": 80,
+              "quote": "Title/filename tokens: studio",
+              "retrievedAt": "2026-12-26T11:23:40.444Z",
+              "applied": true
+            },
+            {
+              "field": "album",
+              "value": "Amazing Grace",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/2e86ded8-2c24-4f31-8a50-7db2d986c8d9",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"Amazing Grace\" by [traditional] on \"Amazing Grace\" (match 100)",
+              "retrievedAt": "2026-12-26T11:23:46.649Z",
+              "applied": true
+            },
+            {
+              "field": "musicbrainz_recording_id",
+              "value": "2e86ded8-2c24-4f31-8a50-7db2d986c8d9",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/2e86ded8-2c24-4f31-8a50-7db2d986c8d9",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"Amazing Grace\" by [traditional] on \"Amazing Grace\" (match 100)",
+              "retrievedAt": "2026-12-26T11:23:46.649Z",
+              "applied": true
+            },
+            {
+              "field": "released_date",
+              "value": "2007",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/2e86ded8-2c24-4f31-8a50-7db2d986c8d9",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"Amazing Grace\" by [traditional] on \"Amazing Grace\" (match 100)",
+              "retrievedAt": "2026-12-26T11:23:46.649Z",
+              "applied": true
+            },
+            {
+              "field": "release_status",
+              "value": "released",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/2e86ded8-2c24-4f31-8a50-7db2d986c8d9",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz live match \"Amazing Grace\" by [traditional] (score 100), release \"Amazing Grace\"",
+              "retrievedAt": "2026-12-26T11:23:40.437Z",
+              "applied": true
+            },
+            {
+              "field": "year",
+              "value": 2007,
+              "sourceType": "deterministic_rule",
+              "sourceName": "Display year rule (released)",
+              "sourceUrl": null,
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "Display year from released: 2007",
+              "retrievedAt": "2026-12-26T11:23:46.656Z",
+              "applied": true
+            }
+          ],
+          "error": null
+        },
+        {
+          "inputTitle": "Greensleeves",
+          "inputArtist": "Traditional",
+          "note": "traditional English folk, public domain",
+          "matched": true,
+          "matchedTitle": "\"Greensleeves\"",
+          "matchedArtist": "[traditional]",
+          "recordingId": "a16f2282-8e69-43bc-a00d-f2b384ebdc0a",
+          "recordingUrl": "https://musicbrainz.org/recording/a16f2282-8e69-43bc-a00d-f2b384ebdc0a",
+          "releaseId": "dce3d513-8243-4cdd-9b07-41a5fd50c5f1",
+          "releaseTitle": "What Price Glory / Fixed Bayonets / The Desert Rats",
+          "releaseYear": 2009,
+          "score": 100,
+          "coverUrl": "https://coverartarchive.org/release-group/86ac3ed6-5773-450e-9040-64a6c317d41c/front-500",
+          "coverCheckStatus": 200,
+          "credits": [],
+          "appliedFields": [
+            "version_type",
+            "album",
+            "musicbrainz_recording_id",
+            "released_date",
+            "release_status",
+            "year"
+          ],
+          "liveMatchedFields": [
+            "album",
+            "musicbrainz_recording_id",
+            "released_date",
+            "release_status"
+          ],
+          "liveSourceProvenanceWritten": true,
+          "provenanceRows": [
+            {
+              "field": "version_type",
+              "value": "studio",
+              "sourceType": "deterministic_rule",
+              "sourceName": "Version rule",
+              "sourceUrl": null,
+              "evidenceTier": "structured",
+              "confidence": 80,
+              "quote": "Title/filename tokens: studio",
+              "retrievedAt": "2026-12-26T11:23:46.662Z",
+              "applied": true
+            },
+            {
+              "field": "album",
+              "value": "What Price Glory / Fixed Bayonets / The Desert Rats",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/a16f2282-8e69-43bc-a00d-f2b384ebdc0a",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"\"Greensleeves\"\" by [traditional] on \"What Price Glory / Fixed Bayonets / The Desert Rats\" (match 100)",
+              "retrievedAt": "2026-12-26T11:23:50.773Z",
+              "applied": true
+            },
+            {
+              "field": "musicbrainz_recording_id",
+              "value": "a16f2282-8e69-43bc-a00d-f2b384ebdc0a",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/a16f2282-8e69-43bc-a00d-f2b384ebdc0a",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"\"Greensleeves\"\" by [traditional] on \"What Price Glory / Fixed Bayonets / The Desert Rats\" (match 100)",
+              "retrievedAt": "2026-12-26T11:23:50.773Z",
+              "applied": true
+            },
+            {
+              "field": "released_date",
+              "value": "2009",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/a16f2282-8e69-43bc-a00d-f2b384ebdc0a",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"\"Greensleeves\"\" by [traditional] on \"What Price Glory / Fixed Bayonets / The Desert Rats\" (match 100)",
+              "retrievedAt": "2026-12-26T11:23:50.773Z",
+              "applied": true
+            },
+            {
+              "field": "release_status",
+              "value": "released",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/a16f2282-8e69-43bc-a00d-f2b384ebdc0a",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz live match \"\"Greensleeves\"\" by [traditional] (score 100), release \"What Price Glory / Fixed Bayonets / The Desert Rats\", Cover Art Archive https://coverartarchive.org/release-group/86ac3ed6-5773-450e-9040-64a6c317d41c/front-500",
+              "retrievedAt": "2026-12-26T11:23:46.660Z",
+              "applied": true
+            },
+            {
+              "field": "year",
+              "value": 2009,
+              "sourceType": "deterministic_rule",
+              "sourceName": "Display year rule (released)",
+              "sourceUrl": null,
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "Display year from released: 2009",
+              "retrievedAt": "2026-12-26T11:23:50.780Z",
+              "applied": true
+            }
+          ],
+          "error": null
+        },
+        {
+          "inputTitle": "Scarborough Fair",
+          "inputArtist": "Traditional",
+          "note": "traditional English ballad, public domain",
+          "matched": true,
+          "matchedTitle": "Scarborough Fair",
+          "matchedArtist": "[traditional]",
+          "recordingId": "7f0af8c4-cef5-41c6-ba91-89d8554bb72b",
+          "recordingUrl": "https://musicbrainz.org/recording/7f0af8c4-cef5-41c6-ba91-89d8554bb72b",
+          "releaseId": "47ace81e-0f10-44a1-810b-1bf6e92d72fd",
+          "releaseTitle": "Classical Banter",
+          "releaseYear": 2001,
+          "score": 100,
+          "coverUrl": null,
+          "coverCheckStatus": 404,
+          "credits": [],
+          "appliedFields": [
+            "version_type",
+            "album",
+            "musicbrainz_recording_id",
+            "released_date",
+            "release_status",
+            "year"
+          ],
+          "liveMatchedFields": [
+            "album",
+            "musicbrainz_recording_id",
+            "released_date",
+            "release_status"
+          ],
+          "liveSourceProvenanceWritten": true,
+          "provenanceRows": [
+            {
+              "field": "version_type",
+              "value": "studio",
+              "sourceType": "deterministic_rule",
+              "sourceName": "Version rule",
+              "sourceUrl": null,
+              "evidenceTier": "structured",
+              "confidence": 80,
+              "quote": "Title/filename tokens: studio",
+              "retrievedAt": "2026-12-26T11:23:50.785Z",
+              "applied": true
+            },
+            {
+              "field": "album",
+              "value": "Classical Banter",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/7f0af8c4-cef5-41c6-ba91-89d8554bb72b",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"Scarborough Fair\" by [traditional] on \"Classical Banter\" (match 100)",
+              "retrievedAt": "2026-12-26T11:23:54.058Z",
+              "applied": true
+            },
+            {
+              "field": "musicbrainz_recording_id",
+              "value": "7f0af8c4-cef5-41c6-ba91-89d8554bb72b",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/7f0af8c4-cef5-41c6-ba91-89d8554bb72b",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"Scarborough Fair\" by [traditional] on \"Classical Banter\" (match 100)",
+              "retrievedAt": "2026-12-26T11:23:54.058Z",
+              "applied": true
+            },
+            {
+              "field": "released_date",
+              "value": "2001",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/7f0af8c4-cef5-41c6-ba91-89d8554bb72b",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"Scarborough Fair\" by [traditional] on \"Classical Banter\" (match 100)",
+              "retrievedAt": "2026-12-26T11:23:54.058Z",
+              "applied": true
+            },
+            {
+              "field": "release_status",
+              "value": "released",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/7f0af8c4-cef5-41c6-ba91-89d8554bb72b",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz live match \"Scarborough Fair\" by [traditional] (score 100), release \"Classical Banter\"",
+              "retrievedAt": "2026-12-26T11:23:50.783Z",
+              "applied": true
+            },
+            {
+              "field": "year",
+              "value": 2001,
+              "sourceType": "deterministic_rule",
+              "sourceName": "Display year rule (released)",
+              "sourceUrl": null,
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "Display year from released: 2001",
+              "retrievedAt": "2026-12-26T11:23:54.064Z",
+              "applied": true
+            }
+          ],
+          "error": null
+        },
+        {
+          "inputTitle": "Swan Lake",
+          "inputArtist": "Pyotr Ilyich Tchaikovsky",
+          "note": "classical ballet score, public domain",
+          "matched": true,
+          "matchedTitle": "Swan Lake",
+          "matchedArtist": "Pyotr Ilyich Tchaikovsky",
+          "recordingId": "23948567-e07d-4853-aaa7-58d7100e5189",
+          "recordingUrl": "https://musicbrainz.org/recording/23948567-e07d-4853-aaa7-58d7100e5189",
+          "releaseId": "04b6a3e5-0247-4878-af45-2194ce72559d",
+          "releaseTitle": "Classical Interludes With Nature, Volume 2",
+          "releaseYear": 2004,
+          "score": 100,
+          "coverUrl": null,
+          "coverCheckStatus": 404,
+          "credits": [],
+          "appliedFields": [
+            "version_type",
+            "album",
+            "musicbrainz_recording_id",
+            "released_date",
+            "year"
+          ],
+          "liveMatchedFields": [
+            "album",
+            "musicbrainz_recording_id",
+            "released_date"
+          ],
+          "liveSourceProvenanceWritten": true,
+          "provenanceRows": [
+            {
+              "field": "version_type",
+              "value": "studio",
+              "sourceType": "deterministic_rule",
+              "sourceName": "Version rule",
+              "sourceUrl": null,
+              "evidenceTier": "structured",
+              "confidence": 80,
+              "quote": "Title/filename tokens: studio",
+              "retrievedAt": "2026-12-26T11:23:54.072Z",
+              "applied": true
+            },
+            {
+              "field": "album",
+              "value": "Classical Interludes With Nature, Volume 2",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/23948567-e07d-4853-aaa7-58d7100e5189",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"Swan Lake\" by Pyotr Ilyich Tchaikovsky on \"Classical Interludes With Nature, Volume 2\" (match 100)",
+              "retrievedAt": "2026-12-26T11:23:58.008Z",
+              "applied": true
+            },
+            {
+              "field": "musicbrainz_recording_id",
+              "value": "23948567-e07d-4853-aaa7-58d7100e5189",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/23948567-e07d-4853-aaa7-58d7100e5189",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"Swan Lake\" by Pyotr Ilyich Tchaikovsky on \"Classical Interludes With Nature, Volume 2\" (match 100)",
+              "retrievedAt": "2026-12-26T11:23:58.008Z",
+              "applied": true
+            },
+            {
+              "field": "released_date",
+              "value": "2004",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/23948567-e07d-4853-aaa7-58d7100e5189",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"Swan Lake\" by Pyotr Ilyich Tchaikovsky on \"Classical Interludes With Nature, Volume 2\" (match 100)",
+              "retrievedAt": "2026-12-26T11:23:58.008Z",
+              "applied": true
+            },
+            {
+              "field": "year",
+              "value": 2004,
+              "sourceType": "deterministic_rule",
+              "sourceName": "Display year rule (released)",
+              "sourceUrl": null,
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "Display year from released: 2004",
+              "retrievedAt": "2026-12-26T11:23:58.012Z",
+              "applied": true
+            }
+          ],
+          "error": null
+        },
+        {
+          "inputTitle": "Clair de Lune",
+          "inputArtist": "Claude Debussy",
+          "note": "classical piano piece, public domain",
+          "matched": true,
+          "matchedTitle": "Clair de Lune",
+          "matchedArtist": "Claude Debussy",
+          "recordingId": "63219644-766d-4a04-9ad6-92a7cbe172a3",
+          "recordingUrl": "https://musicbrainz.org/recording/63219644-766d-4a04-9ad6-92a7cbe172a3",
+          "releaseId": "98261833-631f-4e74-8d69-16192c6a2470",
+          "releaseTitle": "The Essential Debussy",
+          "releaseYear": 2000,
+          "score": 100,
+          "coverUrl": "https://coverartarchive.org/release-group/60055861-b3bf-4f5a-808e-fcb0b4ff7b2a/front-500",
+          "coverCheckStatus": 200,
+          "credits": [],
+          "appliedFields": [
+            "version_type",
+            "album",
+            "musicbrainz_recording_id",
+            "released_date",
+            "release_status",
+            "year"
+          ],
+          "liveMatchedFields": [
+            "album",
+            "musicbrainz_recording_id",
+            "released_date",
+            "release_status"
+          ],
+          "liveSourceProvenanceWritten": true,
+          "provenanceRows": [
+            {
+              "field": "version_type",
+              "value": "studio",
+              "sourceType": "deterministic_rule",
+              "sourceName": "Version rule",
+              "sourceUrl": null,
+              "evidenceTier": "structured",
+              "confidence": 80,
+              "quote": "Title/filename tokens: studio",
+              "retrievedAt": "2026-12-26T11:23:58.018Z",
+              "applied": true
+            },
+            {
+              "field": "album",
+              "value": "The Essential Debussy",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/63219644-766d-4a04-9ad6-92a7cbe172a3",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"Clair de Lune\" by Claude Debussy on \"The Essential Debussy\" (match 100)",
+              "retrievedAt": "2026-12-26T11:24:02.463Z",
+              "applied": true
+            },
+            {
+              "field": "musicbrainz_recording_id",
+              "value": "63219644-766d-4a04-9ad6-92a7cbe172a3",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/63219644-766d-4a04-9ad6-92a7cbe172a3",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"Clair de Lune\" by Claude Debussy on \"The Essential Debussy\" (match 100)",
+              "retrievedAt": "2026-12-26T11:24:02.463Z",
+              "applied": true
+            },
+            {
+              "field": "released_date",
+              "value": "2000",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/63219644-766d-4a04-9ad6-92a7cbe172a3",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz recording: \"Clair de Lune\" by Claude Debussy on \"The Essential Debussy\" (match 100)",
+              "retrievedAt": "2026-12-26T11:24:02.463Z",
+              "applied": true
+            },
+            {
+              "field": "release_status",
+              "value": "released",
+              "sourceType": "musicbrainz",
+              "sourceName": "MusicBrainz",
+              "sourceUrl": "https://musicbrainz.org/recording/63219644-766d-4a04-9ad6-92a7cbe172a3",
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "MusicBrainz live match \"Clair de Lune\" by Claude Debussy (score 100), release \"The Essential Debussy\", Cover Art Archive https://coverartarchive.org/release-group/60055861-b3bf-4f5a-808e-fcb0b4ff7b2a/front-500",
+              "retrievedAt": "2026-12-26T11:23:58.015Z",
+              "applied": true
+            },
+            {
+              "field": "year",
+              "value": 2000,
+              "sourceType": "deterministic_rule",
+              "sourceName": "Display year rule (released)",
+              "sourceUrl": null,
+              "evidenceTier": "structured",
+              "confidence": 90,
+              "quote": "Display year from released: 2000",
+              "retrievedAt": "2026-12-26T11:24:02.470Z",
+              "applied": true
+            }
+          ],
+          "error": null
+        }
+      ],
+      "note": "Real public-domain/traditional titles, at most 5. Read-only MusicBrainz and Cover Art Archive only. No LRCLIB call. No audio or cover image downloaded. Counts, field names, matching metadata and provenance rows stored; no lyric text exists in this pass.",
+      "transientErrors": [
+        "MusicBrainz: HTTP 503 at musicbrainz.org/ws/2/release/ed854d07-a07a-4b50-a6cf-ebb55e9f336f (release lookup) - retried after 3000 ms"
+      ],
+      "creditsRequested": true,
+      "creditsFound": 0
+    }
+  ]
 }

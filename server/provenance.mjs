@@ -473,6 +473,62 @@ export function applyAutoCredits(store, trackId, entries, candidate, options = {
   return { applied: true, added: fresh.length, provenanceId };
 }
 
+/**
+ * Replaces a list field (credits or samples) with values from a structured source.
+ * Writes one applied provenance row with the source citation and links every row.
+ * Skipped when the user has edited that list.
+ */
+export function applySourceList(store, trackId, field, value, candidate, options = {}) {
+  if (!LIST_FIELDS.includes(field)) throw new AppError('invalid_field', `Not a list field: ${field}`, { status: 400 });
+  if (userEditedFields(store, trackId).has(field)) return { applied: false, skipped: 'user_edit_locked' };
+  const normalised = field === 'credits' ? normalizeCredits(value) : normalizeSamples(value);
+  if (normalised.length === 0) return { applied: false, empty: true };
+  const before = readTrackFieldValue(store, trackId, field) || [];
+  const batchId = options.batchId || `enr-${randomId(6)}`;
+  let provenanceId = null;
+  store.transaction(() => {
+    provenanceId = recordProvenance(store, {
+      trackId,
+      field,
+      value: normalised,
+      sourceType: candidate.sourceType,
+      sourceName: candidate.sourceName,
+      sourceUrl: candidate.sourceUrl || null,
+      evidenceTier: candidate.evidenceTier || 'structured',
+      confidence: options.confidence ?? candidate.confidence,
+      quote: candidate.quote,
+      retrievedAt: candidate.retrievedAt || nowIso(),
+      applied: true,
+      jobId: options.jobId ?? null,
+      note: options.note || null,
+    });
+    supersedePrior(store, trackId, field, provenanceId);
+    store.db.prepare(field === 'credits' ? 'DELETE FROM track_credits WHERE track_id = ?' : 'DELETE FROM track_samples WHERE track_id = ?').run(Number(trackId));
+    if (field === 'credits') {
+      for (const entry of normalised) {
+        store.db
+          .prepare('INSERT INTO track_credits (track_id, person_name, person_key, person_mbid, role, source, confidence, provenance_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(Number(trackId), entry.personName, normalizePersonKey(entry.personName), entry.personMbid || null, entry.role, candidate.sourceType, options.confidence ?? candidate.confidence ?? null, provenanceId, nowIso());
+      }
+    } else {
+      for (const entry of normalised) {
+        store.db
+          .prepare('INSERT INTO track_samples (track_id, sampled_title, sampled_artist, sampled_year, source, confidence, provenance_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(Number(trackId), entry.sampledTitle, entry.sampledArtist, entry.sampledYear, candidate.sourceType, options.confidence ?? candidate.confidence ?? null, provenanceId, nowIso());
+      }
+    }
+    store.addUndoEntry({
+      batchId,
+      trackId,
+      backupPath: null,
+      prior: { fields: { [field]: before }, source: 'enrichment-field' },
+      after: { fields: { [field]: normalised }, source: 'enrichment-field', provenanceId },
+      source: options.undoSource || 'enrichment',
+    });
+  });
+  return { applied: true, provenanceId, value: normalised };
+}
+
 /** User edit of the credits or samples list: user tier, supersedes the previous provenance row, undo row kept. */
 export function recordUserListEdit(store, trackId, field, value, options = {}) {
   if (!LIST_FIELDS.includes(field)) throw new AppError('invalid_field', `Not a list field: ${field}`, { status: 400 });

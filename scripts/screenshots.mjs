@@ -13,7 +13,7 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { createGalaxyServer } from '../server/index.mjs';
 import { FIXTURES, ROOT, apiClient, createFakeYtDlp, fixturePath, importFixtureSet, tempDir } from '../tests/helpers.mjs';
-import { applyFieldWithProvenance, recordRejected } from '../server/provenance.mjs';
+import { applyFieldWithProvenance, applySourceList, recordRejected } from '../server/provenance.mjs';
 
 process.env.GALAXY_OFFLINE = '1';
 
@@ -62,6 +62,8 @@ function generateLinkSource(dir) {
 }
 
 let saved = 0;
+let expectedLibraryCount = 13;
+let liveMatchedTitle = null;
 
 async function shot(page, name) {
   await page.evaluate(() => document.fonts.ready);
@@ -93,7 +95,7 @@ async function capturePopulated(context, baseUrl, label) {
 
   // Library (primary screen)
   await open(page, baseUrl, '/', '[data-testid="library-count"]');
-  await page.waitForFunction(() => document.querySelector('[data-testid="library-count"]')?.textContent === '13 tracks', null, { timeout: 15000 });
+  await page.waitForFunction((expected) => document.querySelector('[data-testid="library-count"]')?.textContent === expected, `${expectedLibraryCount} tracks`, { timeout: 15000 });
   await shot(page, `${label}-library`);
 
   // Review queue (two pending inbox suggestions)
@@ -224,7 +226,7 @@ async function capturePopulated(context, baseUrl, label) {
 
   // Metadata editor open on the low-confidence fixture
   await open(page, baseUrl, '/?filter=review', '[data-testid="library-count"]');
-  await page.waitForFunction(() => /Showing 4 of 13 tracks/.test(document.querySelector('[data-testid="library-count"]')?.textContent || ''), null, { timeout: 15000 });
+  await page.waitForFunction((expected) => new RegExp(`Showing 4 of ${expected} tracks`).test(document.querySelector('[data-testid="library-count"]')?.textContent || ''), expectedLibraryCount, { timeout: 15000 });
   const flagged = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'Track 09' }).first();
   const flaggedId = await flagged.getAttribute('data-track-id');
   await flagged.scrollIntoViewIfNeeded();
@@ -242,7 +244,7 @@ async function capturePopulated(context, baseUrl, label) {
 
   // Explain drawer on an enriched track with a citation and a rejected alternative.
   await open(page, baseUrl, '/', '[data-testid="library-count"]');
-  await page.waitForFunction(() => document.querySelector('[data-testid="library-count"]')?.textContent === '13 tracks', null, { timeout: 15000 });
+  await page.waitForFunction((expected) => document.querySelector('[data-testid="library-count"]')?.textContent === expected, `${expectedLibraryCount} tracks`, { timeout: 15000 });
   const afterglowRow = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'Afterglow' }).first();
   await afterglowRow.scrollIntoViewIfNeeded();
   const afterglowId = await afterglowRow.getAttribute('data-track-id');
@@ -269,6 +271,28 @@ async function capturePopulated(context, baseUrl, label) {
   await page.waitForSelector('[data-testid="explain-drawer"]', { state: 'detached' });
   await page.getByRole('button', { name: 'Cancel' }).click();
   await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
+
+  // Live-matched track from the real-title pass: MusicBrainz provenance rows captured on the live run.
+  if (liveMatchedTitle) {
+    const liveRow = page.locator('[data-testid^="track-row-"]').filter({ hasText: liveMatchedTitle }).first();
+    await liveRow.scrollIntoViewIfNeeded();
+    const liveRowId = await liveRow.getAttribute('data-track-id');
+    await liveRow.locator(`[data-testid="track-menu-${liveRowId}"]`).click();
+    await page.getByRole('menuitem', { name: 'Edit metadata' }).click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]');
+    await page.waitForSelector('[data-testid="explain-field-album"]', { timeout: 10000 });
+    await page.locator('[data-testid="metadata-extra"]').scrollIntoViewIfNeeded();
+    await page.locator('[data-testid="explain-field-album"]').click();
+    await page.waitForSelector('[data-testid="explain-drawer"]');
+    await page.locator('[data-testid="explain-drawer"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await page.evaluate((offset) => window.scrollBy(0, -offset), isMobile ? 156 : 10);
+    await page.waitForTimeout(450);
+    await shot(page, `${label}-live-match`);
+    await page.locator('[data-testid="explain-close"]').click();
+    await page.waitForSelector('[data-testid="explain-drawer"]', { state: 'detached' });
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
+  }
 
   // Batch editor with a preview diff (dialog is cancelled, nothing is written)
   await open(page, baseUrl, '/', '[data-testid="library-count"]');
@@ -379,6 +403,50 @@ async function main() {
   const linkResult = await api.post(`/api/imports/${linkImport.body.id}/link`, { url: 'https://www.youtube.com/watch?v=galaxyDemo1', confirmed: true });
   assert.equal(linkResult.body.status, 'imported');
   await api.post(`/api/imports/${linkImport.body.id}/finish`, {});
+
+  // Seed the demo library with one public-domain track matched by the bounded real-title live pass.
+  // Values and provenance come from docs/EVAL-MOAT-SPRINT-LIVE.json (entries[1], live run on 2026-12-26).
+  try {
+    const liveData = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs', 'EVAL-MOAT-SPRINT-LIVE.json'), 'utf8'));
+    const realEntry = (liveData.entries || []).find((entry) => entry.kind === 'real_titles');
+    const liveMatch = (realEntry?.matches || []).find((match) => match.liveSourceProvenanceWritten);
+    if (liveMatch) {
+      const liveArtistId = app.store.getOrCreateArtist(liveMatch.inputArtist);
+      const liveTrackId = app.store.insertTrack({
+        title: liveMatch.inputTitle,
+        artistId: liveArtistId,
+        albumId: null,
+        year: null,
+        durationMs: 200000,
+        filePath: path.join(dataDir, 'Library', 'live-match-track.mp3'),
+        fileHash: 'shot-live-match-1',
+        sourceHash: 'shot-live-match-src-1',
+        format: 'mp3',
+        originalName: `${liveMatch.inputArtist} - ${liveMatch.inputTitle}.mp3`,
+        sourceType: 'local',
+        albumArtist: liveMatch.inputArtist,
+      });
+      const allowed = ['album', 'musicbrainz_recording_id', 'released_date', 'release_status', 'year', 'version_type', 'credits'];
+      for (const row of liveMatch.provenanceRows || []) {
+        if (!row.applied || !allowed.includes(row.field)) continue;
+        if (row.field === 'credits') {
+          applySourceList(app.store, liveTrackId, 'credits', row.value, { sourceType: row.sourceType, sourceName: row.sourceName || 'MusicBrainz', sourceUrl: row.sourceUrl, evidenceTier: row.evidenceTier, confidence: row.confidence, quote: row.quote, retrievedAt: row.retrievedAt }, { note: 'live pass credits' });
+          continue;
+        }
+        applyFieldWithProvenance(app.store, liveTrackId, {
+          field: row.field,
+          value: row.value,
+          candidate: { sourceType: row.sourceType, sourceName: row.sourceName || (row.sourceType === 'musicbrainz' ? 'MusicBrainz' : 'Display year rule'), sourceUrl: row.sourceUrl, evidenceTier: row.evidenceTier, confidence: row.confidence, quote: row.quote, retrievedAt: row.retrievedAt },
+          confidence: row.confidence,
+          note: row.sourceType === 'musicbrainz' ? 'live match from bounded real-title pass' : 'deterministic rule',
+        });
+      }
+      liveMatchedTitle = liveMatch.inputTitle;
+      expectedLibraryCount = 14;
+    }
+  } catch {
+    // No live data file present: screenshots still work with the 13 fixture tracks.
+  }
 
   const library = (await api.get('/api/library')).body;
   const trackByTitle = (title) => {
@@ -541,7 +609,7 @@ async function main() {
   // Vault notes and one real MCP read call so the AI and MCP settings screens show real data.
   const vaultReport = await api.post('/api/vault/generate', {});
   assert.equal(vaultReport.status, 200);
-  assert.equal(vaultReport.body.written, 13);
+  assert.equal(vaultReport.body.written, expectedLibraryCount);
   const mcpStatus = (await api.get('/api/mcp/status')).body;
   const mcpProbe = await fetch(mcpStatus.http.url, {
     method: 'POST',

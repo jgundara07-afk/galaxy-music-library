@@ -19,6 +19,7 @@ import {
   applyAutoCredits,
   applyFieldWithProvenance,
   applyReviewedCandidate,
+  applySourceList,
   currentProvenance,
   explainTrack,
   recordProvenance,
@@ -524,6 +525,27 @@ async function runOfficial(store, track, ctx) {
   if (mbResult.releaseStatus && !userFields.has('release_status')) {
     const value = String(mbResult.releaseStatus);
     if (RELEASE_STATUSES.includes(value)) applyOrQueue('release_status', value, { ...dateCitationBase, field: 'release_status' }, Number(dateCitationBase.confidence) || 92, {});
+  }
+  // Structured credits from a source provider (for example MusicBrainz release artist relations).
+  if (Array.isArray(mbResult.credits) && mbResult.credits.length > 0 && !userFields.has('credits')) {
+    const creditCitation = mbResult.creditCitation || dateCitationBase;
+    const creditResult = applySourceList(
+      store,
+      track.id,
+      'credits',
+      mbResult.credits,
+      {
+        sourceType: creditCitation.sourceType || dateCitationBase.sourceType || 'musicbrainz',
+        sourceName: creditCitation.source || 'MusicBrainz',
+        sourceUrl: creditCitation.url || null,
+        evidenceTier: 'structured',
+        confidence: Number(creditCitation.confidence) || 88,
+        quote: creditCitation.quote || 'MusicBrainz release artist relations',
+        retrievedAt: nowIso(),
+      },
+      { jobId, batchId, note: 'credits from MusicBrainz release relations' },
+    );
+    if (creditResult.applied) ctx.applied.add('credits');
   }
   if (mbResult.era && !userFields.has('era')) {
     const eraCitation = typeof mbResult.era === 'object' ? { ...dateCitationBase, ...(mbResult.era.citation || {}), field: 'era' } : { ...dateCitationBase, field: 'era' };

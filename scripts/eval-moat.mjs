@@ -318,8 +318,10 @@ try {
   let liveBlock = '';
   try {
     const previous = fs.existsSync(OUT_MD) ? fs.readFileSync(OUT_MD, 'utf8') : '';
-    const match = /<!-- LIVE-PASS:START -->[\s\S]*?<!-- LIVE-PASS:END -->/.exec(previous);
-    if (match) liveBlock = `\n\n${match[0]}`;
+    for (const pattern of [/<!-- LIVE-PASS:START -->[\s\S]*?<!-- LIVE-PASS:END -->/, /<!-- LIVE-REAL:START -->[\s\S]*?<!-- LIVE-REAL:END -->/]) {
+      const match = pattern.exec(previous);
+      if (match) liveBlock += `\n\n${match[0]}`;
+    }
   } catch {
     liveBlock = '';
   }

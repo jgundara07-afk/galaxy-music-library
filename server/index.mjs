@@ -45,12 +45,16 @@ function livePassInfo() {
     const file = path.resolve(__dirname, '..', 'docs', 'EVAL-MOAT-SPRINT-LIVE.json');
     if (!fs.existsSync(file)) return null;
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const entries = Array.isArray(data.entries) && data.entries.length > 0 ? data.entries : [data];
+    const latest = entries[entries.length - 1];
     return {
-      date: data.date || null,
-      trackCount: data.trackCount == null ? null : Number(data.trackCount),
-      endpoints: Array.isArray(data.endpoints) ? data.endpoints : [],
-      outcome: data.outcome || null,
-      errors: Array.isArray(data.errors) ? data.errors.slice(0, 5) : [],
+      kind: latest.kind || 'fixture_tracks',
+      date: latest.date || null,
+      trackCount: latest.trackCount == null ? null : Number(latest.trackCount),
+      endpoints: Array.isArray(latest.endpoints) ? latest.endpoints : [],
+      outcome: latest.outcome || null,
+      errors: Array.isArray(latest.errors) ? latest.errors.slice(0, 5) : [],
+      liveMatches: Array.isArray(latest.matches) ? latest.matches.filter((match) => match.liveSourceProvenanceWritten).length : 0,
       reportPath: 'docs/EVAL-MOAT-SPRINT-LIVE.json',
     };
   } catch {

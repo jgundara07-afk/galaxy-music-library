@@ -18,6 +18,7 @@
     "doctor": "node server/doctor.mjs",
     "eval": "node scripts/eval-moat.mjs",
     "eval:live": "node scripts/eval-live.mjs",
+    "eval:live-real": "node scripts/eval-live-real.mjs",
     "db:rollback": "node scripts/rollback-db.mjs",
     "prepare:runtime": "node scripts/prepare-runtime.mjs",
     "tauri": "tauri",
