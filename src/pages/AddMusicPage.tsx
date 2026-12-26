@@ -311,8 +311,8 @@ export function AddMusicPage() {
               From this PC
             </h2>
             <p className="mt-1.5 text-[14px] leading-relaxed text-glow">
-              MP3, FLAC, WAV, M4A, OGG, Opus, WMA, and AIFF are supported. Non-MP3 files are converted to MP3 by default. Duplicate files are skipped
-              automatically.
+              MP3, FLAC, WAV, M4A, OGG, Opus, WMA, and AIFF are supported. Original formats are kept, so FLAC and WAV stay lossless. If you turn on
+              MP3 conversion in Settings, non-MP3 files become MP3 copies instead. Duplicate files are skipped automatically.
             </p>
           </div>
 

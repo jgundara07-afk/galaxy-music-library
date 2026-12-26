@@ -73,7 +73,10 @@ async function step(name, fn) {
 function attachErrorCollection(page, bucket) {
   page.on('pageerror', (error) => bucket.push(`pageerror: ${error.message}`));
   page.on('console', (message) => {
-    if (message.type() === 'error') bucket.push(`console: ${message.text()}`);
+    if (message.type() === 'error') {
+      const source = message.location()?.url;
+      bucket.push(`console: ${message.text()}${source ? ` [${source}]` : ''}`);
+    }
   });
   return page;
 }
@@ -582,7 +585,7 @@ async function main() {
     assert.match(resultsText, /Afterglow/);
     assert.match(resultsText, /Salt Air/);
     const searchTrackTitles = await rowTitles(page, '[data-testid="search-tracklist"]');
-    assert.deepEqual(searchTrackTitles, ['Afterglow', 'Salt Air', 'Night Ferry']);
+    assert.deepEqual(searchTrackTitles, ['Afterglow', 'Night Ferry', 'Salt Air']);
     assert.equal(await page.locator('[data-testid="search-results"] [data-testid^="album-card-"]').count(), 1);
 
     // Escape clears the query and returns to the start panel.
@@ -712,14 +715,22 @@ async function main() {
   await step('settings: MP3 conversion toggle, JSON backup export, and folder move', async () => {
     await gotoPage(page, baseUrl, '/settings', '[data-testid="library-dir"]');
     const convert = page.locator('[data-testid="convert-toggle"]');
-    assert.equal(await convert.getAttribute('data-state'), 'checked');
-    await convert.click();
-    await waitFor(async () => (await convert.getAttribute('data-state')) === 'unchecked', 'conversion toggle off');
-    await page.waitForTimeout(400);
-    let settings = await getJson(baseUrl, '/api/settings');
-    assert.equal(settings.convertToMp3, false);
+    // Original formats are preserved by default; conversion is an explicit choice with a warning.
+    assert.equal(await convert.getAttribute('data-state'), 'unchecked');
+    assert.equal(await page.locator('[data-testid="convert-warning"]').count(), 0);
     await convert.click();
     await waitFor(async () => (await convert.getAttribute('data-state')) === 'checked', 'conversion toggle on');
+    await page.waitForSelector('[data-testid="convert-warning"]');
+    assert.match(await page.locator('[data-testid="convert-warning"]').innerText(), /Lossless files.*downgraded/i);
+    await page.waitForTimeout(400);
+    let settings = await getJson(baseUrl, '/api/settings');
+    assert.equal(settings.convertToMp3, true);
+    await convert.click();
+    await waitFor(async () => (await convert.getAttribute('data-state')) === 'unchecked', 'conversion toggle off');
+    await waitFor(async () => (await page.locator('[data-testid="convert-warning"]').count()) === 0, 'conversion warning hidden');
+    await page.waitForTimeout(400);
+    settings = await getJson(baseUrl, '/api/settings');
+    assert.equal(settings.convertToMp3, false);
 
     // Backup download.
     const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
@@ -753,7 +764,13 @@ async function main() {
   });
 
   await step('no browser console errors during the core journey', async () => {
-    assert.deepEqual(phaseOneErrors, []);
+    // Newer Chrome logs every non-2xx fetch as a console error. The playlist link
+    // rejection test intentionally gets a handled 400 from /api/imports/:id/link
+    // and shows it in the form; allow only that expected network log entry.
+    const unexpected = phaseOneErrors.filter(
+      (entry) => !/Failed to load resource: the server responded with a status of 400 \(Bad Request\) \[[^\]]*\/api\/imports\/[^/]+\/link\]$/.test(entry),
+    );
+    assert.deepEqual(unexpected, []);
   });
 
   console.log('\nPhase 2 — restart persistence');

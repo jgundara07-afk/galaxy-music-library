@@ -136,7 +136,12 @@ async function capturePopulated(context, baseUrl, label) {
   const firstLight = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'First Light' }).first();
   await firstLight.locator('[data-testid^="track-play-"]').click();
   await page.waitForFunction(() => document.querySelector('[data-testid="player-toggle"]')?.getAttribute('aria-label') === 'Pause', null, { timeout: 15000 });
-  await page.locator('[data-testid="open-queue"]').click();
+  // At 375 px the queue button is hidden; the player artwork button opens Now Playing.
+  if (isMobile) {
+    await page.locator('[data-testid="player-bar"] button[aria-label="Open now playing"]').click();
+  } else {
+    await page.locator('[data-testid="open-queue"]').click();
+  }
   await page.waitForURL('**/now-playing');
   await page.waitForSelector('[data-testid="now-playing-title"]');
   await page

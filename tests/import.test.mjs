@@ -156,6 +156,8 @@ test('a conversion failure leaves no partial track, file, or cover behind', asyn
   });
   const api = apiClient(baseUrl);
   try {
+    // Converting to MP3 is an explicit setting choice, so turn it on for this test.
+    app.store.setSetting('convertToMp3', '1');
     const created = await api.post('/api/imports', { sourceType: 'local', total: 1 });
     const result = await api.post(`/api/imports/${created.body.id}/paths`, { paths: [wavPath] });
     assert.equal(result.body.results[0].status, 'failed');
@@ -166,6 +168,30 @@ test('a conversion failure leaves no partial track, file, or cover behind', asyn
     assert.equal(libraryFiles.length, 0);
     assert.equal(fs.readdirSync(path.join(dataDir, 'Temporary')).length, 0);
     assert.equal(fs.readdirSync(path.join(dataDir, 'Covers')).filter((f) => f.endsWith('.jpg') && f.startsWith('cover-')).length, 0);
+  } finally {
+    await app.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('lossless files are preserved by default and never silently converted to MP3', async () => {
+  const tmp = tempDir('galaxy-preserve-');
+  const wavPath = path.join(tmp, 'tone.wav');
+  const made = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=2', '-ac', '2', '-metadata', 'title=Lossless Tone', '-metadata', 'artist=Format Guard', wavPath], { windowsHide: true });
+  assert.equal(made.status, 0, made.stderr?.toString());
+  const dataDir = path.join(tmp, 'data');
+  const { app, baseUrl } = await startTestServer({ dataDir });
+  const api = apiClient(baseUrl);
+  try {
+    assert.equal((await api.get('/api/settings')).body.convertToMp3, false);
+    const created = await api.post('/api/imports', { sourceType: 'local', total: 1 });
+    const result = await api.post(`/api/imports/${created.body.id}/paths`, { paths: [wavPath] });
+    assert.equal(result.body.results[0].status, 'imported');
+    assert.equal(result.body.results[0].track.format, 'wav');
+    const libraryFiles = fs.readdirSync(path.join(dataDir, 'Library'), { recursive: true }).map(String);
+    assert.ok(libraryFiles.some((f) => f.endsWith('.wav')), 'managed copy keeps the original WAV format');
+    assert.ok(!libraryFiles.some((f) => f.endsWith('.mp3')), 'no MP3 copy is made while conversion is off');
+    assert.ok(fs.existsSync(wavPath), 'source file is untouched');
   } finally {
     await app.close();
     fs.rmSync(tmp, { recursive: true, force: true });

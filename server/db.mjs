@@ -160,7 +160,7 @@ export class GalaxyStore {
   #initSettings() {
     const defaults = {
       libraryDir: path.join(this.dataDir, 'Library'),
-      convertToMp3: '1',
+      convertToMp3: '0',
       autoFixThreshold: '90',
     };
     for (const [key, value] of Object.entries(defaults)) {
@@ -217,7 +217,7 @@ export class GalaxyStore {
       dataDir: this.dataDir,
       databasePath: this.dbPath,
       coversDir: this.coversDir,
-      convertToMp3: this.getSetting('convertToMp3', '1') === '1',
+      convertToMp3: this.getSetting('convertToMp3', '0') === '1',
       autoFixThreshold: Number(this.getSetting('autoFixThreshold', '90')),
     };
   }
@@ -908,7 +908,7 @@ export class GalaxyStore {
       playlistTracks: pluck('SELECT * FROM playlist_tracks ORDER BY playlist_id, position'),
       plays: pluck('SELECT * FROM plays ORDER BY id'),
       settings: {
-        convertToMp3: this.getSetting('convertToMp3', '1') === '1',
+        convertToMp3: this.getSetting('convertToMp3', '0') === '1',
         autoFixThreshold: Number(this.getSetting('autoFixThreshold', '90')),
       },
     };

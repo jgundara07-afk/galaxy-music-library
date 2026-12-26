@@ -1,4 +1,5 @@
 import type {
+  DoctorReport,
   ImportRecord,
   ImportResult,
   LibraryData,
@@ -90,6 +91,7 @@ export const api = {
   stats: () => request<StatsData>('/api/stats'),
   clearStats: () => request<{ cleared: number }>('/api/stats', { method: 'DELETE' }),
   settings: () => request<SettingsData>('/api/settings'),
+  doctor: () => request<DoctorReport>('/api/doctor'),
   updateSettings: (patch: { convertToMp3?: boolean }) => request<SettingsData>('/api/settings', { method: 'PATCH', body: patch }),
   moveLibraryFolder: (path: string) =>
     request<SettingsData & { moved: number }>('/api/settings/library-folder', { method: 'POST', body: { path } }),

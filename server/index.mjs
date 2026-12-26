@@ -11,6 +11,7 @@ import { saveTrackMetadata } from './metadata.mjs';
 import { searchRecordings, fetchCoverBytes } from './musicbrainz.mjs';
 import { randomId, toolReport } from './tools.mjs';
 import { safeUnlink } from './fsUtil.mjs';
+import { buildDoctorReport } from './doctor.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_VERSION = '0.1.0';
@@ -324,6 +325,11 @@ export function createGalaxyServer(options = {}) {
 
     if (pathname === '/api/tools' && method === 'GET') {
       sendJson(res, 200, toolReport());
+      return;
+    }
+
+    if (pathname === '/api/doctor' && method === 'GET') {
+      sendJson(res, 200, buildDoctorReport(store, { version: APP_VERSION, offline: Boolean(options.offline) }));
       return;
     }
 

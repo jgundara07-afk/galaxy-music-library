@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as RadixSwitch from '@radix-ui/react-switch';
 import {
+  Activity,
   AlertTriangle,
   Database,
   Download,
@@ -16,7 +17,7 @@ import {
 import { api, ApiError } from '../lib/api';
 import { LIBRARY_KEY, SETTINGS_KEY } from '../lib/queries';
 import { useUiStore } from '../lib/uiStore';
-import type { SettingsData } from '../lib/types';
+import type { DoctorReport, SettingsData } from '../lib/types';
 import { AppDialog } from '../components/Dialog';
 import { PageTransition } from '../components/Page';
 import { ErrorState, LoadingState } from '../components/States';
@@ -33,6 +34,12 @@ export function SettingsPage() {
     queryKey: SETTINGS_KEY,
     queryFn: api.settings,
     staleTime: 30_000,
+  });
+  const doctor = useQuery<DoctorReport>({
+    queryKey: ['doctor'],
+    queryFn: api.doctor,
+    staleTime: 10_000,
+    retry: false,
   });
 
   const [moveOpen, setMoveOpen] = useState(false);
@@ -238,8 +245,8 @@ export function SettingsPage() {
                 Convert non-MP3 files to MP3
               </label>
               <p className="mt-1 text-[14px] leading-relaxed text-glow">
-                FLAC, WAV, M4A, and other formats are converted to MP3 (320 kbps) on import so every track streams the same way. MP3 files are kept as
-                they are. Turn this off to keep original formats in your library folder.
+                Off by default: MP3, FLAC, WAV, and other files are copied into your library in their original format. Turn this on to make MP3 copies
+                (320 kbps) of non-MP3 files. Your original files are never changed.
               </p>
             </div>
             <RadixSwitch.Root
@@ -253,6 +260,16 @@ export function SettingsPage() {
               <RadixSwitch.Thumb className="switch-thumb" />
             </RadixSwitch.Root>
           </div>
+          {settings.convertToMp3 ? (
+            <div
+              className="mt-3 flex items-start gap-2 rounded-[8px] border border-line bg-raised px-3 py-2.5 text-[14px] text-rose"
+              role="alert"
+              data-testid="convert-warning"
+            >
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span>Lossless files such as FLAC and WAV are downgraded to lossy MP3 copies while this is on. Turn it off to keep original formats.</span>
+            </div>
+          ) : null}
 
           <div className="mt-5 h-px bg-line" />
 
@@ -283,6 +300,52 @@ export function SettingsPage() {
               {exporting ? 'Preparing…' : 'Export backup'}
             </button>
           </div>
+        </section>
+
+        {/* Health */}
+        <section className="panel px-5 py-5 sm:px-6" aria-labelledby="health-heading" data-testid="doctor-section">
+          <div className="flex items-center gap-2 text-glow">
+            <Activity size={18} aria-hidden="true" />
+            <h2 className="section-title" id="health-heading">
+              Health
+            </h2>
+          </div>
+          {doctor.isPending ? (
+            <p className="mt-2 text-[14px] text-glow">Checking the local install…</p>
+          ) : doctor.isError || !doctor.data ? (
+            <p className="mt-2 text-[14px] text-glow">The health check could not be read.</p>
+          ) : (
+            <dl className="mt-3 grid gap-2 text-[12px] sm:grid-cols-[140px_minmax(0,1fr)] sm:gap-x-4">
+              <dt className="font-mono text-glow">Node runtime</dt>
+              <dd className="font-mono text-ink" data-testid="doctor-node">
+                {doctor.data.node}
+              </dd>
+              <dt className="font-mono text-glow">Catalog journal</dt>
+              <dd className="font-mono text-ink" data-testid="doctor-wal">
+                {doctor.data.database.journalMode || 'unknown'}
+                {doctor.data.database.journalMode === 'wal' ? ' (safe concurrent writes)' : ' (WAL not active)'}
+              </dd>
+              {(['ffmpeg', 'ffprobe', 'ytDlp'] as const).map((key) => {
+                const tool = doctor.data.tools[key];
+                return (
+                  <div key={key} className="contents">
+                    <dt className="font-mono text-glow">{key === 'ytDlp' ? 'yt-dlp' : key}</dt>
+                    <dd className="break-all font-mono text-ink" data-testid={`doctor-${key}`}>
+                      {tool.found ? tool.version || tool.path : 'Not found'}
+                    </dd>
+                  </div>
+                );
+              })}
+              <dt className="font-mono text-glow">Inbox folder</dt>
+              <dd className="break-all font-mono text-ink">{doctor.data.folders.inbox.path}</dd>
+              <dt className="font-mono text-glow">Offline mode</dt>
+              <dd className="font-mono text-ink">{doctor.data.offline ? 'On: metadata lookups disabled' : 'Off'}</dd>
+              <dt className="font-mono text-glow">MCP</dt>
+              <dd className="font-mono text-ink">
+                {doctor.data.mcp.stdio} · HTTP {doctor.data.mcp.http}
+              </dd>
+            </dl>
+          )}
         </section>
 
         {/* Privacy */}

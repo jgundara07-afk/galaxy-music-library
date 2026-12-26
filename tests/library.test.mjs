@@ -80,7 +80,7 @@ test('library folder move, settings, backup export, and restart persistence', as
   try {
     await importFixtureSet(app, api);
     const before = (await api.get('/api/settings')).body;
-    assert.equal(before.convertToMp3, true);
+    assert.equal(before.convertToMp3, false);
     assert.equal(before.libraryDir, path.join(dataDir, 'Library'));
     assert.equal(before.autoFixThreshold, 90);
     const oldFile = app.store.getTrackFile(1).file_path;
@@ -104,6 +104,8 @@ test('library folder move, settings, backup export, and restart persistence', as
     const stream = await api.raw('GET', `/api/tracks/${afterMove.tracks[0].id}/audio`, { headers: { Range: 'bytes=0-9' } });
     assert.equal(stream.status, 206);
 
+    const on = await api.patch('/api/settings', { convertToMp3: true });
+    assert.equal(on.body.convertToMp3, true);
     const off = await api.patch('/api/settings', { convertToMp3: false });
     assert.equal(off.body.convertToMp3, false);
     const again = await api.get('/api/settings');

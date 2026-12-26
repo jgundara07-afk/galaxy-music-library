@@ -31,7 +31,11 @@ test('listening stats count real plays only and persist across restart', async (
     const counted = await api.post('/api/plays', { sessionId: 'session-skip-0001', trackId: first.id, msPlayedDelta: 6000 });
     assert.equal(counted.body.counted, true);
     assert.equal(counted.body.msPlayed, 7500);
-    assert.equal(counted.body.thresholdMs, 7000);
+    // The threshold is half the probed duration (min 1 s, max 30 s); ffprobe rounds MP3
+    // duration slightly differently per build, so derive it from the stored duration.
+    const expectedThreshold = Math.min(30000, Math.max(1000, Math.floor(first.durationMs * 0.5)));
+    assert.ok(expectedThreshold >= 7000 && expectedThreshold <= 7100, `threshold ${expectedThreshold} ms`);
+    assert.equal(counted.body.thresholdMs, expectedThreshold);
     let stats = (await api.get('/api/stats')).body;
     assert.equal(stats.summary.totalPlays, 1);
     assert.equal(stats.summary.listeningMs, 7500);

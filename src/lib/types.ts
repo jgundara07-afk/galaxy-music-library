@@ -70,6 +70,26 @@ export interface SettingsData {
   version: string;
 }
 
+export interface DoctorTool {
+  path: string;
+  found: boolean;
+  version: string | null;
+}
+
+export interface DoctorReport {
+  ok: boolean;
+  app: string;
+  version: string;
+  generatedAt: string;
+  node: string;
+  offline: boolean;
+  convertToMp3: boolean;
+  database: { path: string; exists: boolean; journalMode: string | null; busyTimeout: number | null };
+  folders: Record<string, { path: string; exists: boolean }>;
+  tools: { ffmpeg: DoctorTool; ffprobe: DoctorTool; ytDlp: DoctorTool };
+  mcp: { stdio: string; http: string };
+}
+
 export interface ImportRecord {
   id: string;
   sourceType: string;

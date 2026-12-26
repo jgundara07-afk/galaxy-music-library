@@ -143,7 +143,9 @@ export class Importer {
         genre: fields.genre ?? null,
       };
 
-      const convertEnabled = this.store.getSetting('convertToMp3', '1') === '1';
+      // Original formats are preserved by default. Converting a lossless file to MP3
+      // is an explicit setting choice and never happens silently.
+      const convertEnabled = this.store.getSetting('convertToMp3', '0') === '1';
       const convert = convertEnabled && ext !== '.mp3';
       const outExt = convert ? '.mp3' : ext;
       const destinationDir = path.join(this.store.libraryDir, artistFolder(finalTags.artist, finalTags.album));
