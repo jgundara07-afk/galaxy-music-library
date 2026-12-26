@@ -1,0 +1,791 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { pipeline } from 'node:stream/promises';
+import { spawn } from 'node:child_process';
+import { GalaxyStore, platformDataDir } from './db.mjs';
+import { AppError, toErrorPayload } from './errors.mjs';
+import { Importer } from './importer.mjs';
+import { saveTrackMetadata } from './metadata.mjs';
+import { searchRecordings, fetchCoverBytes } from './musicbrainz.mjs';
+import { randomId, toolReport } from './tools.mjs';
+import { safeUnlink } from './fsUtil.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const APP_VERSION = '0.1.0';
+const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.map': 'application/json',
+  '.txt': 'text/plain; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+};
+
+const AUDIO_MIME = {
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.wma': 'audio/x-ms-wma',
+  '.aiff': 'audio/aiff',
+  '.aif': 'audio/aiff',
+};
+
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob:",
+  "font-src 'self' data:",
+  "style-src 'self' 'unsafe-inline'",
+  "script-src 'self'",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+function sendJson(res, status, payload, extraHeaders = {}) {
+  if (res.headersSent) return;
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(body);
+}
+
+async function readJsonBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_JSON_BYTES) {
+      throw new AppError('request_too_large', 'That request was too large.', { status: 413, recovery: 'Try again with a smaller request.' });
+    }
+    chunks.push(chunk);
+  }
+  if (chunks.length === 0) return {};
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+    return parsed;
+  } catch {
+    throw new AppError('invalid_json', 'That request could not be read.', { recovery: 'Try again.' });
+  }
+}
+
+function intParam(value, name) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new AppError('invalid_id', `That ${name} could not be found.`, { status: 404, recovery: 'Go back and try again.' });
+  }
+  return n;
+}
+
+function sendEmpty(res, status = 204) {
+  res.writeHead(status, { 'Cache-Control': 'no-store' });
+  res.end();
+}
+
+function streamFileWithRange(req, res, filePath, contentType) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    throw new AppError('file_missing', 'The audio file for this track could not be found.', {
+      status: 404,
+      recovery: 'The file may have been moved or deleted outside Galaxy Music Library. Remove the track or add the file again.',
+    });
+  }
+  const size = stat.size;
+  const range = req.headers.range;
+  const baseHeaders = {
+    'Content-Type': contentType,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'no-store',
+  };
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+    if (!match || (match[1] === '' && match[2] === '')) {
+      res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${size}` });
+      res.end();
+      return;
+    }
+    let start;
+    let end;
+    if (match[1] === '') {
+      const suffixLength = Number(match[2]);
+      start = Math.max(0, size - suffixLength);
+      end = size - 1;
+    } else {
+      start = Number(match[1]);
+      end = match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1);
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) {
+      res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${size}` });
+      res.end();
+      return;
+    }
+    res.writeHead(206, {
+      ...baseHeaders,
+      'Content-Range': `bytes ${start}-${end}/${size}`,
+      'Content-Length': end - start + 1,
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    const stream = fs.createReadStream(filePath, { start, end });
+    stream.on('error', () => res.destroy());
+    stream.pipe(res);
+    return;
+  }
+  res.writeHead(200, { ...baseHeaders, 'Content-Length': size });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const stream = fs.createReadStream(filePath);
+  stream.on('error', () => res.destroy());
+  stream.pipe(res);
+}
+
+function serveStatic(req, res, distDir, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    sendEmpty(res, 405);
+    return;
+  }
+  if (!fs.existsSync(distDir)) {
+    sendJson(res, 503, {
+      error: {
+        code: 'not_built',
+        message: 'The app interface has not been built yet.',
+        recovery: 'Run npm run build before starting the local server.',
+      },
+    });
+    return;
+  }
+  let relative;
+  try {
+    relative = decodeURIComponent(pathname).replace(/^\/+/, '');
+  } catch {
+    relative = '';
+  }
+  let filePath = path.resolve(distDir, relative || 'index.html');
+  const distRoot = path.resolve(distDir);
+  if (!filePath.startsWith(distRoot + path.sep) && filePath !== distRoot) {
+    sendEmpty(res, 403);
+    return;
+  }
+  let isSpaFallback = false;
+  if (!relative || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    // Missing static assets return 404; app routes fall back to the shell.
+    if (path.extname(relative) && relative !== 'index.html') {
+      sendEmpty(res, 404);
+      return;
+    }
+    filePath = path.join(distRoot, 'index.html');
+    isSpaFallback = true;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  const headers = {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Cache-Control': isSpaFallback || ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+  };
+  if (ext === '.html') headers['Content-Security-Policy'] = CONTENT_SECURITY_POLICY;
+  const size = fs.statSync(filePath).size;
+  headers['Content-Length'] = size;
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const stream = fs.createReadStream(filePath);
+  stream.on('error', () => res.destroy());
+  stream.pipe(res);
+}
+
+function defaultDistDir() {
+  return path.resolve(__dirname, '..', 'dist');
+}
+
+export function createGalaxyServer(options = {}) {
+  const dataDir = path.resolve(options.dataDir || platformDataDir());
+  const apiOnly = Boolean(options.apiOnly);
+  const distDir = path.resolve(options.distDir || defaultDistDir());
+  const store = new GalaxyStore(dataDir);
+  const importerOverrides = { ...(options.importerOverrides || {}) };
+  if (options.offline) {
+    importerOverrides.searchRecordings = async () => [];
+    importerOverrides.fetchCoverBytes = async () => null;
+  }
+  const importer = new Importer(store, importerOverrides);
+  let server = null;
+  let boundPort = null;
+
+  const route = async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const pathname = url.pathname;
+    const method = req.method || 'GET';
+
+    // Local-only guard: reject unexpected Host headers.
+    const hostHeader = String(req.headers.host || '');
+    const hostName = hostHeader.replace(/^\[|\](:\d+)?$/g, '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+    if (hostHeader && !['127.0.0.1', 'localhost', '::1'].includes(hostName)) {
+      sendJson(res, 403, { error: { code: 'forbidden_host', message: 'Requests are only accepted from this PC.', recovery: '' } });
+      return;
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      const origin = req.headers.origin;
+      if (origin) {
+        let originUrl;
+        try {
+          originUrl = new URL(origin);
+        } catch {
+          originUrl = null;
+        }
+        if (!originUrl || originUrl.host !== hostHeader) {
+          sendJson(res, 403, { error: { code: 'forbidden_origin', message: 'That request came from another page.', recovery: '' } });
+          return;
+        }
+      }
+    }
+
+    // ---------- media: covers ----------
+    if (pathname.startsWith('/media/covers/') && (method === 'GET' || method === 'HEAD')) {
+      const file = decodeURIComponent(pathname.slice('/media/covers/'.length));
+      if (!file || file !== path.basename(file) || file.includes('..')) {
+        sendEmpty(res, 404);
+        return;
+      }
+      const filePath = path.join(store.coversDir, file);
+      if (!fs.existsSync(filePath)) {
+        sendEmpty(res, 404);
+        return;
+      }
+      const ext = path.extname(file).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME[ext] || 'image/jpeg',
+        'Content-Length': fs.statSync(filePath).size,
+        'Cache-Control': 'private, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (method === 'HEAD') {
+        res.end();
+        return;
+      }
+      const stream = fs.createReadStream(filePath);
+      stream.on('error', () => res.destroy());
+      stream.pipe(res);
+      return;
+    }
+
+    // ---------- API ----------
+    if (pathname === '/api/health' && method === 'GET') {
+      sendJson(res, 200, {
+        ok: true,
+        app: 'Galaxy Music Library',
+        version: APP_VERSION,
+        dataDir: store.dataDir,
+        offline: Boolean(options.offline),
+        tools: Object.fromEntries(Object.entries(toolReport()).map(([key, value]) => [key, fs.existsSync(value)])),
+      });
+      return;
+    }
+
+    if (pathname === '/api/library' && method === 'GET') {
+      sendJson(res, 200, store.listLibrary());
+      return;
+    }
+
+    if (pathname === '/api/tools' && method === 'GET') {
+      sendJson(res, 200, toolReport());
+      return;
+    }
+
+    // ---------- imports ----------
+    if (pathname === '/api/imports' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const total = Math.max(0, Math.min(5000, Number(body.total) || 0));
+      const sourceType = ['local', 'youtube', 'mixed'].includes(body.sourceType) ? body.sourceType : 'mixed';
+      sendJson(res, 201, store.createImport(sourceType, total));
+      return;
+    }
+
+    let match = /^\/api\/imports\/([^/]+)$/.exec(pathname);
+    if (match && method === 'GET') {
+      const row = store.getImport(decodeURIComponent(match[1]));
+      if (!row) throw new AppError('import_not_found', 'That import could not be found.', { status: 404, recovery: 'Start a new import from Add music.' });
+      sendJson(res, 200, row);
+      return;
+    }
+
+    match = /^\/api\/imports\/([^/]+)\/files$/.exec(pathname);
+    if (match && method === 'POST') {
+      const importId = decodeURIComponent(match[1]);
+      const importRow = store.getImport(importId);
+      if (!importRow) throw new AppError('import_not_found', 'That import could not be found.', { status: 404, recovery: 'Start a new import from Add music.' });
+      if (importRow.status !== 'running') {
+        throw new AppError('import_closed', 'This import has already finished.', { status: 409, recovery: 'Start a new import from Add music.' });
+      }
+      const originalName = (url.searchParams.get('name') || 'upload.mp3').replace(/[\u0000-\u001f]/g, '').slice(0, 260);
+      const ext = path.extname(originalName).toLowerCase();
+      const safeExt = /^\.[a-z0-9]{1,6}$/.test(ext) ? ext : '.bin';
+      const contentLength = Number(req.headers['content-length'] || 0);
+      if (contentLength > MAX_UPLOAD_BYTES) {
+        throw new AppError('file_too_large', 'This file is larger than 1 GB.', { status: 413, recovery: 'Choose a smaller audio file. Nothing was added for this file.' });
+      }
+      const tempPath = path.join(store.tmpDir, `upload-${randomId(8)}${safeExt}`);
+      let received = 0;
+      let aborted = false;
+      req.on('data', (chunk) => {
+        received += chunk.length;
+        if (received > MAX_UPLOAD_BYTES) {
+          aborted = true;
+          req.destroy();
+        }
+      });
+      try {
+        await pipeline(req, fs.createWriteStream(tempPath));
+      } catch (error) {
+        safeUnlink(tempPath);
+        if (aborted) {
+          throw new AppError('file_too_large', 'This file is larger than 1 GB.', { status: 413, recovery: 'Choose a smaller audio file. Nothing was added for this file.' });
+        }
+        throw error;
+      }
+      const result = await importer.importLocal(importId, tempPath, { originalName, temporary: true });
+      sendJson(res, 200, result);
+      return;
+    }
+
+    match = /^\/api\/imports\/([^/]+)\/paths$/.exec(pathname);
+    if (match && method === 'POST') {
+      const importId = decodeURIComponent(match[1]);
+      const importRow = store.getImport(importId);
+      if (!importRow) throw new AppError('import_not_found', 'That import could not be found.', { status: 404, recovery: 'Start a new import from Add music.' });
+      if (importRow.status !== 'running') {
+        throw new AppError('import_closed', 'This import has already finished.', { status: 409, recovery: 'Start a new import from Add music.' });
+      }
+      const body = await readJsonBody(req);
+      const paths = Array.isArray(body.paths) ? body.paths.slice(0, 5000) : [];
+      if (paths.length === 0) {
+        throw new AppError('no_files', 'No files were included in that import.', { recovery: 'Choose at least one audio file and try again.' });
+      }
+      const results = [];
+      for (const p of paths) {
+        if (typeof p !== 'string' || !p.trim()) {
+          results.push({ status: 'failed', originalName: String(p), error: { code: 'invalid_path', message: 'That file path could not be read.', recovery: 'Choose the file again.' } });
+          store.recordImportOutcome(importId, { status: 'failed', needsReview: false });
+          continue;
+        }
+        const full = path.resolve(p);
+        if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+          const result = {
+            status: 'failed',
+            originalName: path.basename(full),
+            error: { code: 'file_not_found', message: 'This file could not be found.', recovery: 'It may have been moved, renamed, or on a drive that is not connected. Choose it again.' },
+          };
+          store.recordImportOutcome(importId, { status: 'failed', needsReview: false });
+          results.push(result);
+          continue;
+        }
+        results.push(await importer.importLocal(importId, full, { originalName: path.basename(full), temporary: false }));
+      }
+      sendJson(res, 200, { results });
+      return;
+    }
+
+    match = /^\/api\/imports\/([^/]+)\/link$/.exec(pathname);
+    if (match && method === 'POST') {
+      const importId = decodeURIComponent(match[1]);
+      const importRow = store.getImport(importId);
+      if (!importRow) throw new AppError('import_not_found', 'That import could not be found.', { status: 404, recovery: 'Start a new import from Add music.' });
+      if (importRow.status !== 'running') {
+        throw new AppError('import_closed', 'This import has already finished.', { status: 409, recovery: 'Start a new import from Add music.' });
+      }
+      const body = await readJsonBody(req);
+      const result = await importer.importLink(importId, body.url, body.confirmed === true);
+      sendJson(res, 200, result);
+      return;
+    }
+
+    match = /^\/api\/imports\/([^/]+)\/finish$/.exec(pathname);
+    if (match && method === 'POST') {
+      const importId = decodeURIComponent(match[1]);
+      const row = store.getImport(importId);
+      if (!row) throw new AppError('import_not_found', 'That import could not be found.', { status: 404, recovery: 'Start a new import from Add music.' });
+      const body = await readJsonBody(req);
+      let status;
+      let error = null;
+      if (body.cancelled === true) {
+        status = 'cancelled';
+        error = 'Stopped before every item was imported.';
+      } else if (row.failed > 0 && row.imported === 0 && row.duplicates === 0) {
+        status = 'failed';
+        error = 'No items were imported.';
+      } else if (row.failed > 0 || row.processed < row.total) {
+        status = 'partial';
+      } else {
+        status = 'completed';
+      }
+      sendJson(res, 200, store.finishImport(importId, status, error));
+      return;
+    }
+
+    // ---------- tracks & metadata ----------
+    match = /^\/api\/tracks\/(\d+)$/.exec(pathname);
+    if (match && method === 'GET') {
+      const track = store.getTrack(intParam(match[1], 'track'));
+      if (!track) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      sendJson(res, 200, track);
+      return;
+    }
+
+    match = /^\/api\/tracks\/(\d+)\/audio$/.exec(pathname);
+    if (match && (method === 'GET' || method === 'HEAD')) {
+      const id = intParam(match[1], 'track');
+      const file = store.getTrackFile(id);
+      if (!file) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      if (parseInt(match[1], 10) !== Number(match[1])) {
+        sendEmpty(res, 404);
+        return;
+      }
+      const ext = path.extname(file.file_path).toLowerCase();
+      streamFileWithRange(req, res, file.file_path, AUDIO_MIME[ext] || 'application/octet-stream');
+      return;
+    }
+
+    match = /^\/api\/tracks\/(\d+)\/metadata$/.exec(pathname);
+    if (match && method === 'PATCH') {
+      const id = intParam(match[1], 'track');
+      const body = await readJsonBody(req);
+      const track = await saveTrackMetadata(store, id, body, options.metadataOverrides || {});
+      sendJson(res, 200, { track });
+      return;
+    }
+
+    match = /^\/api\/tracks\/(\d+)\/metadata\/suggestions$/.exec(pathname);
+    if (match && method === 'GET') {
+      const title = (url.searchParams.get('title') || '').trim();
+      const artist = (url.searchParams.get('artist') || '').trim();
+      const album = (url.searchParams.get('album') || '').trim();
+      if (!title) {
+        sendJson(res, 200, { candidates: [] });
+        return;
+      }
+      const candidates = await importer.deps.searchRecordings({ title, artist, album });
+      sendJson(res, 200, { candidates });
+      return;
+    }
+
+    match = /^\/api\/tracks\/(\d+)$/.exec(pathname);
+    if (match && method === 'DELETE') {
+      const id = intParam(match[1], 'track');
+      const file = store.getTrackFile(id);
+      if (!file) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      try {
+        if (fs.existsSync(file.file_path)) fs.unlinkSync(file.file_path);
+      } catch (error) {
+        if (['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) {
+          throw new AppError('file_in_use', 'The audio file is open in another app.', {
+            status: 409,
+            recovery: 'Stop playback, close any app using the file, then try removing it again.',
+          });
+        }
+        throw error;
+      }
+      const removed = store.deleteTrack(id);
+      if (removed?.cover_file && !store.isCoverReferenced(removed.cover_file)) {
+        safeUnlink(path.join(store.coversDir, removed.cover_file));
+      }
+      // Remove now-empty folders inside the library, but never the library root.
+      try {
+        let dir = path.dirname(file.file_path);
+        while (dir.startsWith(store.libraryDir + path.sep) && fs.readdirSync(dir).length === 0) {
+          fs.rmdirSync(dir);
+          dir = path.dirname(dir);
+        }
+      } catch {
+        // non-critical cleanup
+      }
+      sendJson(res, 200, { removed: true, id });
+      return;
+    }
+
+    if (pathname === '/api/metadata/cover' && method === 'POST') {
+      const body = await readJsonBody(req);
+      let coverUrl;
+      try {
+        coverUrl = new URL(String(body.url || ''));
+      } catch {
+        coverUrl = null;
+      }
+      if (!coverUrl || coverUrl.protocol !== 'https:' || coverUrl.hostname !== 'coverartarchive.org' || !coverUrl.pathname.startsWith('/release-group/')) {
+        throw new AppError('cover_url_not_allowed', 'That cover link is not from Cover Art Archive.', { recovery: 'Pick another match or choose a cover image from this PC.' });
+      }
+      const fetched = await importer.deps.fetchCoverBytes(coverUrl.toString());
+      if (!fetched?.buffer?.length) {
+        throw new AppError('cover_not_found', 'No cover was found for that match.', { status: 404, recovery: 'Choose a cover image from this PC, or pick another match.' });
+      }
+      sendJson(res, 200, { dataBase64: fetched.buffer.toString('base64'), mime: fetched.contentType || 'image/jpeg' });
+      return;
+    }
+
+    // ---------- playlists ----------
+    if (pathname === '/api/playlists' && method === 'GET') {
+      sendJson(res, 200, store.listPlaylists());
+      return;
+    }
+    if (pathname === '/api/playlists' && method === 'POST') {
+      const body = await readJsonBody(req);
+      sendJson(res, 201, store.createPlaylist(body.name, body.description || ''));
+      return;
+    }
+    match = /^\/api\/playlists\/(\d+)$/.exec(pathname);
+    if (match) {
+      const id = intParam(match[1], 'playlist');
+      if (method === 'GET') {
+        const playlist = store.getPlaylist(id);
+        if (!playlist) throw new AppError('playlist_not_found', 'That playlist no longer exists.', { status: 404, recovery: 'Go back to your playlists.' });
+        sendJson(res, 200, playlist);
+        return;
+      }
+      if (method === 'PATCH') {
+        const body = await readJsonBody(req);
+        const playlist = store.updatePlaylist(id, { name: body.name, description: body.description });
+        if (!playlist) throw new AppError('playlist_not_found', 'That playlist no longer exists.', { status: 404, recovery: 'Go back to your playlists.' });
+        sendJson(res, 200, playlist);
+        return;
+      }
+      if (method === 'DELETE') {
+        const deleted = store.deletePlaylist(id);
+        if (!deleted) throw new AppError('playlist_not_found', 'That playlist no longer exists.', { status: 404, recovery: 'Go back to your playlists.' });
+        sendJson(res, 200, { deleted: true, id });
+        return;
+      }
+    }
+    match = /^\/api\/playlists\/(\d+)\/tracks$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = intParam(match[1], 'playlist');
+      const body = await readJsonBody(req);
+      const trackId = Number(body.trackId);
+      if (!Number.isInteger(trackId) || trackId <= 0) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      sendJson(res, 200, store.addTrackToPlaylist(id, trackId));
+      return;
+    }
+    match = /^\/api\/playlists\/(\d+)\/tracks\/(\d+)$/.exec(pathname);
+    if (match && method === 'DELETE') {
+      const id = intParam(match[1], 'playlist');
+      const trackId = intParam(match[2], 'track');
+      sendJson(res, 200, store.removeTrackFromPlaylist(id, trackId));
+      return;
+    }
+    match = /^\/api\/playlists\/(\d+)\/tracks\/(\d+)\/move$/.exec(pathname);
+    if (match && method === 'PATCH') {
+      const id = intParam(match[1], 'playlist');
+      const trackId = intParam(match[2], 'track');
+      const body = await readJsonBody(req);
+      if (!['up', 'down'].includes(body.direction)) {
+        throw new AppError('invalid_direction', 'That move could not be understood.', { recovery: 'Try moving the track again.' });
+      }
+      sendJson(res, 200, store.moveTrackInPlaylist(id, trackId, body.direction));
+      return;
+    }
+
+    // ---------- plays & stats ----------
+    if (pathname === '/api/plays' && method === 'POST') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, store.recordPlay(body));
+      return;
+    }
+    if (pathname === '/api/stats' && method === 'GET') {
+      sendJson(res, 200, store.getStats());
+      return;
+    }
+    if (pathname === '/api/stats' && method === 'DELETE') {
+      sendJson(res, 200, { cleared: store.clearPlays() });
+      return;
+    }
+
+    // ---------- settings & backup ----------
+    if (pathname === '/api/settings' && method === 'GET') {
+      sendJson(res, 200, { ...store.getSettings(), version: APP_VERSION });
+      return;
+    }
+    if (pathname === '/api/settings' && method === 'PATCH') {
+      const body = await readJsonBody(req);
+      if (body.convertToMp3 !== undefined) store.setSetting('convertToMp3', body.convertToMp3 ? '1' : '0');
+      sendJson(res, 200, { ...store.getSettings(), version: APP_VERSION });
+      return;
+    }
+    if (pathname === '/api/settings/library-folder' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const nextPath = String(body.path || '').trim();
+      try {
+        const result = store.relocateLibrary(nextPath);
+        sendJson(res, 200, { ...store.getSettings(), ...result, version: APP_VERSION });
+      } catch (error) {
+        if (error.code === 'invalid_folder') {
+          throw new AppError('invalid_folder', error.message, { recovery: 'Enter a full folder path such as C:\\Music\\Galaxy Library.' });
+        }
+        if (error.code === 'folder_in_use') {
+          throw new AppError('folder_in_use', error.message, { status: 409, recovery: 'Choose an empty folder, or move the existing files out first.' });
+        }
+        if (['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) {
+          throw new AppError('folder_busy', 'One of the music files is open in another app, so the library could not be moved.', {
+            status: 409,
+            recovery: 'Close apps using your music files, then try again. Nothing was moved.',
+          });
+        }
+        throw error;
+      }
+      return;
+    }
+    if (pathname === '/api/system/open-folder' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const target = body.target === 'data' ? store.dataDir : store.libraryDir;
+      fs.mkdirSync(target, { recursive: true });
+      try {
+        const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+        const child = spawn(command, [target], { detached: true, stdio: 'ignore', windowsHide: false });
+        child.unref();
+      } catch {
+        throw new AppError('open_failed', 'The folder could not be opened.', { status: 500, recovery: `Open this folder yourself: ${target}` });
+      }
+      sendJson(res, 200, { opened: true, path: target });
+      return;
+    }
+    if (pathname === '/api/backup' && method === 'GET') {
+      const backup = store.exportBackup();
+      const stamp = new Date().toISOString().slice(0, 10);
+      const body = JSON.stringify(backup, null, 2);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+        'Content-Disposition': `attachment; filename="galaxy-music-backup-${stamp}.json"`,
+        'Cache-Control': 'no-store',
+      });
+      res.end(body);
+      return;
+    }
+
+    if (pathname.startsWith('/api/')) {
+      throw new AppError('not_found', 'That request is not available.', { status: 404, recovery: '' });
+    }
+
+    if (apiOnly) {
+      sendEmpty(res, 404);
+      return;
+    }
+    serveStatic(req, res, distDir, pathname);
+  };
+
+  return {
+    store,
+    importer,
+    get port() {
+      return boundPort;
+    },
+    get url() {
+      return boundPort ? `http://127.0.0.1:${boundPort}` : null;
+    },
+    async start(port = options.port ?? 4317) {
+      server = http.createServer((req, res) => {
+        route(req, res).catch((error) => {
+          const payload = toErrorPayload(error);
+          if (res.headersSent) {
+            try {
+              res.destroy();
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          // Drain unread request bodies so keep-alive connections stay healthy.
+          req.resume();
+          sendJson(res, payload.status, payload.body);
+        });
+      });
+      server.keepAliveTimeout = 5000;
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, '127.0.0.1', () => {
+          server.off('error', reject);
+          resolve();
+        });
+      });
+      boundPort = server.address().port;
+      return boundPort;
+    },
+    async close() {
+      if (server) {
+        await new Promise((resolve) => server.close(() => resolve()));
+        server = null;
+      }
+      store.close();
+    },
+  };
+}
+
+function parsePortArg(argv) {
+  const idx = argv.indexOf('--port');
+  if (idx >= 0 && argv[idx + 1] !== undefined) return Number(argv[idx + 1]);
+  if (process.env.GALAXY_PORT !== undefined) return Number(process.env.GALAXY_PORT);
+  return 4317;
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  const argv = process.argv.slice(2);
+  const apiOnly = argv.includes('--api-only');
+  const port = parsePortArg(argv);
+  const app = createGalaxyServer({ apiOnly, port: Number.isFinite(port) ? port : 4317 });
+  app
+    .start(Number.isFinite(port) ? port : 4317)
+    .then((bound) => {
+      process.stdout.write(`GALAXY_READY ${bound}\n`);
+      if (apiOnly) process.stdout.write(`Galaxy API listening on http://127.0.0.1:${bound}\n`);
+      else process.stdout.write(`Galaxy Music Library running at http://127.0.0.1:${bound}\n`);
+    })
+    .catch((error) => {
+      process.stderr.write(`Galaxy failed to start: ${error.stack || error.message}\n`);
+      process.exit(1);
+    });
+  const shutdown = async () => {
+    try {
+      await app.close();
+    } catch {
+      // ignore
+    }
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  process.on('SIGBREAK', shutdown);
+}

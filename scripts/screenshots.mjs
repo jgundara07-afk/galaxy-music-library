@@ -1,0 +1,322 @@
+/**
+ * Captures the documentation screenshots for Galaxy Music Library.
+ *
+ * Uses a throwaway data directory populated with the generated fixtures, one
+ * allowed-link import (yt-dlp transport stubbed, as in the E2E suite), two
+ * playlists and a handful of counted plays so every screen shows real content.
+ * Screenshots are written to docs/screenshots/ at 1440x900 and 375x812.
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+import { createGalaxyServer } from '../server/index.mjs';
+import { FIXTURES, ROOT, apiClient, createFakeYtDlp, fixturePath, importFixtureSet, tempDir } from '../tests/helpers.mjs';
+
+process.env.GALAXY_OFFLINE = '1';
+
+const OUT_DIR = path.join(ROOT, 'docs', 'screenshots');
+const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].filter(Boolean);
+
+function chromePath() {
+  const found = CHROME_CANDIDATES.find((candidate) => fs.existsSync(candidate));
+  if (!found) throw new Error('No Chrome or Edge executable found. Set CHROME_PATH to generate screenshots.');
+  return found;
+}
+
+function generateLinkSource(dir) {
+  const out = path.join(dir, 'permission-granted.mp3');
+  const cover = path.join(ROOT, 'fixtures', 'music', 'covers', 'tidal-bloom.png');
+  const result = spawnSync(
+    'ffmpeg',
+    [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-f', 'lavfi', '-i', 'sine=frequency=392:duration=13',
+      '-i', cover,
+      '-map', '0:a:0', '-map', '1:v:0', '-c:v', 'mjpeg', '-disposition:v:0', 'attached_pic',
+      '-c:a', 'libmp3lame', '-q:a', '4', '-id3v2_version', '3',
+      '-metadata', 'title=Permission Granted',
+      '-metadata', 'artist=Link Import Demo',
+      '-metadata', 'album=Allowed Links',
+      '-metadata', 'date=2026',
+      '-metadata', 'track=1',
+      '-metadata', 'genre=Ambient',
+      '-metadata:s:v', 'title=Album cover',
+      '-metadata:s:v', 'comment=Cover (front)',
+      out,
+    ],
+    { encoding: 'utf8' },
+  );
+  if (result.status !== 0 || !fs.existsSync(out)) throw new Error(`Could not generate link source with ffmpeg: ${result.stderr || result.error}`);
+  return out;
+}
+
+let saved = 0;
+
+async function shot(page, name) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(550);
+  await page.screenshot({ path: path.join(OUT_DIR, `${name}.png`), animations: 'disabled', caret: 'hide' });
+  saved += 1;
+  console.log(`  saved ${name}.png`);
+}
+
+async function open(page, baseUrl, pathname, selector) {
+  await page.goto(`${baseUrl}${pathname}`, { waitUntil: 'domcontentloaded' });
+  if (selector) await page.waitForSelector(selector, { timeout: 20000 });
+  await page.waitForTimeout(350);
+}
+
+function watchErrors(page, label) {
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(`${label} pageerror: ${error.message}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(`${label} console: ${message.text()}`);
+  });
+  return errors;
+}
+
+async function capturePopulated(context, baseUrl, label) {
+  const page = await context.newPage();
+  const errors = watchErrors(page, label);
+  const isMobile = label === '375';
+
+  // Library (primary screen)
+  await open(page, baseUrl, '/', '[data-testid="library-count"]');
+  await page.waitForFunction(() => document.querySelector('[data-testid="library-count"]')?.textContent === '11 tracks', null, { timeout: 15000 });
+  await shot(page, `${label}-library`);
+
+  // Albums
+  await open(page, baseUrl, '/albums', '[data-testid="album-grid"]');
+  await shot(page, `${label}-albums`);
+
+  // Album detail
+  const orbit = page.locator('[data-testid^="album-card-"]').filter({ hasText: 'Orbit Sketches' }).first();
+  await orbit.scrollIntoViewIfNeeded();
+  await orbit.click();
+  await page.waitForSelector('[data-testid="album-tracklist"]');
+  await page.waitForTimeout(450);
+  await shot(page, `${label}-album`);
+
+  // Playlists
+  await open(page, baseUrl, '/playlists', '[data-testid="playlist-grid"]');
+  await shot(page, `${label}-playlists`);
+
+  // Playlist detail
+  const orbitPlaylist = page.locator('[data-testid^="playlist-card-"]').filter({ hasText: 'Late night orbit' }).first();
+  await orbitPlaylist.scrollIntoViewIfNeeded();
+  await orbitPlaylist.click();
+  await page.waitForSelector('[data-testid="playlist-tracklist"]');
+  await page.waitForTimeout(450);
+  await shot(page, `${label}-playlist`);
+
+  // Search with grouped results
+  await open(page, baseUrl, '/search', '[data-testid="search-input"]');
+  await page.locator('[data-testid="search-input"]').fill('tidal');
+  await page.waitForSelector('[data-testid="search-results"]');
+  await page.waitForFunction(() => /for “tidal”/.test(document.querySelector('[data-testid="search-count"]')?.textContent || ''), null, { timeout: 10000 });
+  await shot(page, `${label}-search`);
+
+  // Add Music (both dropzone and the permitted-link form)
+  await open(page, baseUrl, '/add', '[data-testid="dropzone"]');
+  await page.waitForSelector('[data-testid="youtube-url"]');
+  await shot(page, `${label}-add-music`);
+
+  // Now Playing with a live queue
+  await open(page, baseUrl, '/', '[data-testid="library-count"]');
+  const firstLight = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'First Light' }).first();
+  await firstLight.locator('[data-testid^="track-play-"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="player-toggle"]')?.getAttribute('aria-label') === 'Pause', null, { timeout: 15000 });
+  await page.locator('[data-testid="open-queue"]').click();
+  await page.waitForURL('**/now-playing');
+  await page.waitForSelector('[data-testid="now-playing-title"]');
+  await page
+    .waitForFunction(
+      () => {
+        const text = document.querySelector('[data-testid="player-current-time"]')?.textContent || '0:00';
+        const [minutes, seconds] = text.split(':').map(Number);
+        return (minutes || 0) * 60 + (seconds || 0) >= 3;
+      },
+      null,
+      { timeout: 15000 },
+    )
+    .catch(() => {});
+  await shot(page, `${label}-now-playing`);
+  const nowToggle = page.locator('[data-testid="now-playing-toggle"]');
+  if ((await nowToggle.getAttribute('aria-label')) === 'Pause') await nowToggle.click();
+  await page.waitForTimeout(300);
+
+  // Stats
+  await open(page, baseUrl, '/stats', '[data-testid="stats-content"]');
+  await shot(page, `${label}-stats`);
+
+  // Settings
+  await open(page, baseUrl, '/settings', '[data-testid="library-dir"]');
+  await shot(page, `${label}-settings`);
+
+  // Metadata editor open on the low-confidence fixture
+  await open(page, baseUrl, '/?filter=review', '[data-testid="library-count"]');
+  await page.waitForFunction(() => /Showing 2 of 11 tracks/.test(document.querySelector('[data-testid="library-count"]')?.textContent || ''), null, { timeout: 15000 });
+  const flagged = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'Track 09' }).first();
+  const flaggedId = await flagged.getAttribute('data-track-id');
+  await flagged.scrollIntoViewIfNeeded();
+  await flagged.locator(`[data-testid="track-menu-${flaggedId}"]`).click();
+  await page.getByRole('menuitem', { name: 'Edit metadata' }).click();
+  await page.waitForSelector('[data-testid="metadata-dialog"]');
+  await page.waitForTimeout(500);
+  await shot(page, `${label}-metadata-editor`);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
+
+  if (isMobile) {
+    await open(page, baseUrl, '/', '[data-testid="library-count"]');
+    await page.locator('[data-testid="open-mobile-nav"]').click();
+    const drawer = page.getByRole('dialog', { name: 'Navigation' });
+    await drawer.waitFor({ state: 'visible' });
+    await page.waitForTimeout(450);
+    await shot(page, '375-nav-drawer');
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'hidden' });
+  }
+
+  await page.close();
+  assert.deepEqual(errors, [], `browser errors while capturing ${label}:\n${errors.join('\n')}`);
+}
+
+async function captureEmpty(context, baseUrl, label) {
+  const page = await context.newPage();
+  const errors = watchErrors(page, `${label}-empty`);
+  const cases = [
+    ['empty-library', '/', '[data-testid="library-empty-state"]'],
+    ['empty-albums', '/albums', '[data-testid="albums-empty-state"]'],
+    ['empty-playlists', '/playlists', '[data-testid="playlists-empty-state"]'],
+    ['empty-search', '/search', '[data-testid="search-empty-state"]'],
+    ['empty-now-playing', '/now-playing', '[data-testid="now-playing-empty-state"]'],
+    ['empty-stats', '/stats', '[data-testid="stats-empty-state"]'],
+  ];
+  for (const [name, route, selector] of cases) {
+    if (label === '375' && name !== 'empty-library') continue;
+    await open(page, baseUrl, route, selector);
+    await shot(page, `${label}-${name}`);
+  }
+  await page.close();
+  assert.deepEqual(errors, [], `browser errors while capturing empty states:\n${errors.join('\n')}`);
+}
+
+async function main() {
+  if (!fs.existsSync(path.join(ROOT, 'dist', 'index.html'))) {
+    throw new Error('dist/index.html is missing. Run "npm run build" before capturing screenshots.');
+  }
+  fs.rmSync(OUT_DIR, { recursive: true, force: true });
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+
+  const root = tempDir('galaxy-shots-');
+  const dataDir = path.join(root, 'data');
+  const emptyDir = path.join(root, 'empty');
+  const stubsDir = path.join(root, 'stubs');
+  fs.mkdirSync(stubsDir, { recursive: true });
+  const linkSource = generateLinkSource(stubsDir);
+  const fakeYtdlp = createFakeYtDlp(stubsDir);
+  process.env.GALAXY_YTDLP = fakeYtdlp;
+  process.env.FAKE_YTDLP_SOURCE = linkSource;
+
+  const app = createGalaxyServer({ dataDir, port: 0, offline: true });
+  await app.start(0);
+  const api = apiClient(app.url);
+  const emptyApp = createGalaxyServer({ dataDir: emptyDir, port: 0, offline: true });
+  await emptyApp.start(0);
+
+  console.log('Populating the screenshot library…');
+  const fixtureImport = await importFixtureSet(app, api);
+  assert.equal(fixtureImport.finished.imported, 10);
+  const linkImport = await api.post('/api/imports', { sourceType: 'youtube', total: 1 });
+  const linkResult = await api.post(`/api/imports/${linkImport.body.id}/link`, { url: 'https://www.youtube.com/watch?v=galaxyDemo1', confirmed: true });
+  assert.equal(linkResult.body.status, 'imported');
+  await api.post(`/api/imports/${linkImport.body.id}/finish`, {});
+
+  const library = (await api.get('/api/library')).body;
+  const trackByTitle = (title) => {
+    const found = library.tracks.find((track) => track.title === title);
+    assert.ok(found, `missing fixture track ${title}`);
+    return found;
+  };
+
+  const orbitPlaylist = await api.post('/api/playlists', { name: 'Late night orbit', description: 'Quiet listening after hours' });
+  assert.equal(orbitPlaylist.status, 201);
+  for (const title of ['First Light', 'Afterglow', 'Salt Air', 'Night Ferry', 'Hourglass']) {
+    const added = await api.post(`/api/playlists/${orbitPlaylist.body.id}/tracks`, { trackId: trackByTitle(title).id });
+    assert.ok(added.status === 200 || added.status === 201, `add ${title} to playlist -> ${added.status}`);
+  }
+  const ferryPlaylist = await api.post('/api/playlists', { name: 'Ferry finds', description: 'Songs for the crossing' });
+  assert.equal(ferryPlaylist.status, 201);
+  for (const title of ['Night Ferry', 'Low Gravity']) {
+    await api.post(`/api/playlists/${ferryPlaylist.body.id}/tracks`, { trackId: trackByTitle(title).id });
+  }
+
+  // A small, honest listening history so Stats has real content to render.
+  const seededPlays = [
+    ['shot-first-light-a', 'First Light'],
+    ['shot-afterglow-a', 'Afterglow'],
+    ['shot-salt-air-a', 'Salt Air'],
+    ['shot-first-light-b', 'First Light'],
+    ['shot-night-ferry-a', 'Night Ferry'],
+    ['shot-afterglow-b', 'Afterglow'],
+    ['shot-first-light-c', 'First Light'],
+    ['shot-permission-a', 'Permission Granted'],
+    ['shot-hourglass-a', 'Hourglass'],
+  ];
+  for (const [sessionId, title] of seededPlays) {
+    const result = app.store.recordPlay({ sessionId, trackId: trackByTitle(title).id, msPlayedDelta: 45000, completed: true });
+    assert.equal(result.counted, true);
+  }
+
+  const browser = await chromium.launch({
+    executablePath: chromePath(),
+    headless: true,
+    args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output', '--disable-features=Translate,MediaRouter'],
+  });
+
+  try {
+    console.log('Desktop 1440x900');
+    const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+    await capturePopulated(desktop, app.url, '1440');
+    await captureEmpty(desktop, emptyApp.url, '1440');
+    await desktop.close();
+
+    console.log('Mobile 375x812');
+    const mobile = await browser.newContext({
+      viewport: { width: 375, height: 812 },
+      deviceScaleFactor: 1,
+      isMobile: true,
+      hasTouch: true,
+      reducedMotion: 'reduce',
+    });
+    await capturePopulated(mobile, app.url, '375');
+    await captureEmpty(mobile, emptyApp.url, '375');
+    await mobile.close();
+  } finally {
+    await browser.close().catch(() => {});
+    await app.close().catch(() => {});
+    await emptyApp.close().catch(() => {});
+    delete process.env.GALAXY_YTDLP;
+    delete process.env.FAKE_YTDLP_SOURCE;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
+  console.log(`\nCaptured ${saved} screenshots into docs/screenshots/`);
+}
+
+main().catch((error) => {
+  console.error('\nScreenshot capture failed');
+  console.error(error?.stack || error);
+  process.exit(1);
+});

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Galaxy Music Library">
+  <rect width="64" height="64" rx="14" fill="#120E1E"/>
+  <circle cx="32" cy="32" r="19" fill="none" stroke="#7B2D8E" stroke-width="2.5"/>
+  <ellipse cx="32" cy="32" rx="23" ry="8.5" fill="none" stroke="#C9A7EB" stroke-width="2.5" transform="rotate(-24 32 32)"/>
+  <circle cx="32" cy="32" r="6" fill="#F4F0FF"/>
+  <circle cx="51" cy="21" r="2.8" fill="#C9A7EB"/>
+  <circle cx="14" cy="44" r="2" fill="#A99BC7"/>
+</svg>

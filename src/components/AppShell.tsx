@@ -1,0 +1,285 @@
+import { useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import * as RadixDialog from '@radix-ui/react-dialog';
+import {
+  BarChart3,
+  Disc3,
+  FolderPlus,
+  LibraryBig,
+  ListMusic,
+  Menu,
+  Search,
+  Settings,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { clsx } from 'clsx';
+import { useLibrary, useStatsEvents } from '../lib/queries';
+import { usePlayerStore } from '../lib/playerStore';
+import { MotionConfig } from 'motion/react';
+import { BrandLockup } from './Logo';
+import { PlayerBar } from './PlayerBar';
+import { MetadataEditorDialog } from './MetadataEditorDialog';
+import { RemoveTrackDialog } from './RemoveTrackDialog';
+import { PlaylistDialog } from './PlaylistDialog';
+import { Toaster } from './Toaster';
+import { AppDialog } from './Dialog';
+
+interface NavEntry {
+  to: string;
+  label: string;
+  icon: typeof LibraryBig;
+  end?: boolean;
+}
+
+const NAV_GROUPS: Array<{ label: string; items: NavEntry[] }> = [
+  {
+    label: 'Collection',
+    items: [
+      { to: '/', label: 'Library', icon: LibraryBig, end: true },
+      { to: '/albums', label: 'Albums', icon: Disc3 },
+      { to: '/playlists', label: 'Playlists', icon: ListMusic },
+    ],
+  },
+  {
+    label: 'Add and find',
+    items: [
+      { to: '/add', label: 'Add music', icon: FolderPlus },
+      { to: '/search', label: 'Search', icon: Search },
+    ],
+  },
+  {
+    label: 'Insights',
+    items: [{ to: '/stats', label: 'Stats', icon: BarChart3 }],
+  },
+];
+
+function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+  return (
+    <nav aria-label="Primary" className="flex flex-1 flex-col gap-6">
+      {NAV_GROUPS.map((group) => (
+        <div key={group.label}>
+          <div className="eyebrow mb-2 px-3">{group.label}</div>
+          <ul className="flex flex-col gap-1">
+            {group.items.map((item) => (
+              <li key={item.to}>
+                <NavLink
+                  to={item.to}
+                  end={item.end}
+                  onClick={onNavigate}
+                  className={({ isActive }) => clsx('nav-item', isActive && 'is-active')}
+                >
+                  <item.icon size={18} aria-hidden="true" />
+                  {item.label}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <div className="mt-auto flex flex-col gap-3">
+        <NavLink to="/settings" onClick={onNavigate} className={({ isActive }) => clsx('nav-item', isActive && 'is-active')}>
+          <Settings size={18} aria-hidden="true" />
+          Settings
+        </NavLink>
+        <div className="rounded-[12px] border border-line bg-surface px-3 py-3">
+          <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.08em] text-glow">
+            <ShieldCheck size={15} aria-hidden="true" />
+            Private by design
+          </div>
+          <p className="mt-1.5 text-[12px] leading-relaxed text-glow">
+            Your files and listening history stay on this PC. No account and no cloud sync.
+          </p>
+        </div>
+      </div>
+    </nav>
+  );
+}
+
+function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const rows: Array<{ keys: string[]; label: string }> = [
+    { keys: ['Ctrl', 'K'], label: 'Go to search from anywhere' },
+    { keys: ['/'], label: 'Go to search from anywhere' },
+    { keys: ['Space'], label: 'Play or pause the current track' },
+    { keys: ['M'], label: 'Mute or unmute' },
+    { keys: ['←'], label: 'Seek back 5 seconds' },
+    { keys: ['→'], label: 'Seek forward 5 seconds' },
+    { keys: ['Esc'], label: 'Close a dialog, menu, or clear search' },
+  ];
+  return (
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Keyboard shortcuts"
+      description="Shortcuts work when you are not typing in a field."
+      testId="shortcuts-dialog"
+    >
+      <ul className="flex flex-col divide-y divide-line">
+        {rows.map((row) => (
+          <li key={row.label} className="flex items-center justify-between gap-4 py-2.5">
+            <span className="text-[14px] text-ink">{row.label}</span>
+            <span className="flex shrink-0 items-center gap-1">
+              {row.keys.map((key) => (
+                <kbd key={key}>{key}</kbd>
+              ))}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </AppDialog>
+  );
+}
+
+export function AppShell() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  const { data: library } = useLibrary();
+  const setResolver = usePlayerStore((state) => state.setResolver);
+  const reconcileQueue = usePlayerStore((state) => state.reconcileQueue);
+  useStatsEvents();
+
+  // Keep the player pointed at the freshest library snapshot.
+  useEffect(() => {
+    if (!library) return;
+    const map = new Map(library.tracks.map((track) => [track.id, track]));
+    setResolver((id) => map.get(id));
+    reconcileQueue(new Set(map.keys()));
+  }, [library, setResolver, reconcileQueue]);
+
+  useEffect(() => () => setResolver(null), [setResolver]);
+
+  useEffect(() => {
+    setSheetOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const isTypingTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+
+    const focusSearch = () => {
+      const input = document.getElementById('search-input') as HTMLInputElement | null;
+      if (location.pathname === '/search' && input) {
+        input.focus();
+        input.select();
+        return;
+      }
+      navigate('/search');
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const typing = isTypingTarget(event.target);
+      const key = event.key;
+
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && key.toLowerCase() === 'k') {
+        event.preventDefault();
+        focusSearch();
+        return;
+      }
+      if (key === '/' && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        focusSearch();
+        return;
+      }
+      if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (key === '?') {
+        if (target?.closest('[role="dialog"]')) return;
+        event.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+      if (target?.closest('[role="dialog"], [role="menu"]')) return;
+
+      const player = usePlayerStore.getState();
+      if (key === ' ') {
+        if (target?.closest('button, a, [role="button"], [role="menuitem"], [role="slider"]')) return;
+        event.preventDefault();
+        if (player.currentTrackId !== null || player.queue.length > 0) player.togglePlay();
+        return;
+      }
+      if (key === 'm' || key === 'M') {
+        event.preventDefault();
+        player.toggleMute();
+        return;
+      }
+      if (key === 'ArrowRight') {
+        if (player.currentTrackId === null) return;
+        event.preventDefault();
+        player.seek(player.currentTimeMs + 5000);
+        return;
+      }
+      if (key === 'ArrowLeft') {
+        if (player.currentTrackId === null) return;
+        event.preventDefault();
+        player.seek(player.currentTimeMs - 5000);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [location.pathname, navigate]);
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen">
+        <aside className="sidebar" aria-label="Sidebar">
+          <NavLink to="/" className="mb-8 rounded-[8px] px-1 py-1" aria-label="Galaxy Music Library home">
+            <BrandLockup />
+          </NavLink>
+          <NavLinks />
+        </aside>
+
+        <header className="mobile-header">
+          <NavLink to="/" className="rounded-[8px]" aria-label="Galaxy Music Library home">
+            <BrandLockup compact />
+          </NavLink>
+          <RadixDialog.Root open={sheetOpen} onOpenChange={setSheetOpen}>
+            <RadixDialog.Trigger asChild>
+              <button type="button" className="icon-btn" aria-label="Open navigation menu" data-testid="open-mobile-nav">
+                <Menu size={20} aria-hidden="true" />
+              </button>
+            </RadixDialog.Trigger>
+            <RadixDialog.Portal>
+              <RadixDialog.Overlay className="dialog-overlay" />
+              <RadixDialog.Content className="sheet-content" aria-describedby={undefined}>
+                <div className="mb-6 flex items-center justify-between gap-2">
+                  <RadixDialog.Title className="sr-only">Navigation</RadixDialog.Title>
+                  <BrandLockup compact />
+                  <RadixDialog.Close asChild>
+                    <button type="button" className="icon-btn" aria-label="Close navigation menu">
+                      <X size={18} aria-hidden="true" />
+                    </button>
+                  </RadixDialog.Close>
+                </div>
+                <NavLinks onNavigate={() => setSheetOpen(false)} />
+              </RadixDialog.Content>
+            </RadixDialog.Portal>
+          </RadixDialog.Root>
+        </header>
+
+        <div className="app-shell">
+          <main id="main-content" className="app-content" tabIndex={-1}>
+            <div className="app-content-inner">
+              <Outlet />
+            </div>
+          </main>
+        </div>
+
+        <PlayerBar />
+        <MetadataEditorDialog />
+        <RemoveTrackDialog />
+        <PlaylistDialog />
+        <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+        <Toaster />
+      </div>
+    </MotionConfig>
+  );
+}

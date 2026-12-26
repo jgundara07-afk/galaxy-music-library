@@ -1,0 +1,922 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { slugify } from './text.mjs';
+import { moveFileSync, safeUnlink } from './fsUtil.mjs';
+import { AppError } from './errors.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export function platformDataDir() {
+  if (process.env.GALAXY_DATA_DIR) return path.resolve(process.env.GALAXY_DATA_DIR);
+  if (process.platform === 'win32') {
+    const base = process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || process.cwd(), 'AppData', 'Local');
+    return path.join(base, 'GalaxyMusic');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(process.env.HOME || process.cwd(), 'Library', 'Application Support', 'GalaxyMusic');
+  }
+  return path.join(process.env.XDG_DATA_HOME || path.join(process.env.HOME || process.cwd(), '.local', 'share'), 'galaxy-music');
+}
+
+export function findProjectToolsDir() {
+  const candidates = [
+    process.env.GALAXY_TOOLS_DIR,
+    path.resolve(__dirname, '..', 'tools', 'bin'),
+    path.resolve(__dirname, '..', 'tools'),
+    path.resolve(__dirname, '..', '..', 'tools', 'bin'),
+    path.resolve(process.cwd(), 'tools', 'bin'),
+    path.resolve(process.cwd(), 'tools'),
+  ].filter(Boolean);
+  return candidates.find((dir) => fs.existsSync(path.join(dir, 'yt-dlp.exe')) || fs.existsSync(path.join(dir, 'yt-dlp'))) || candidates[0];
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS artists (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  name_key TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS albums (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  title_key TEXT NOT NULL,
+  artist_id INTEGER NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+  year INTEGER,
+  cover_file TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(title_key, artist_id)
+);
+
+CREATE TABLE IF NOT EXISTS tracks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  artist_id INTEGER NOT NULL REFERENCES artists(id),
+  album_id INTEGER REFERENCES albums(id) ON DELETE SET NULL,
+  track_number INTEGER,
+  disc_number INTEGER,
+  year INTEGER,
+  genre TEXT,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  file_path TEXT NOT NULL UNIQUE,
+  file_hash TEXT NOT NULL UNIQUE,
+  source_hash TEXT NOT NULL,
+  format TEXT NOT NULL DEFAULT 'mp3',
+  bitrate INTEGER,
+  sample_rate INTEGER,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  cover_file TEXT,
+  metadata_confidence INTEGER NOT NULL DEFAULT 0,
+  needs_review INTEGER NOT NULL DEFAULT 0,
+  source_type TEXT NOT NULL DEFAULT 'local',
+  source_url TEXT,
+  original_name TEXT,
+  added_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist_id);
+CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id);
+CREATE INDEX IF NOT EXISTS idx_tracks_source_hash ON tracks(source_hash);
+
+CREATE TABLE IF NOT EXISTS playlists (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+  playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (playlist_id, track_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_playlist_tracks_order ON playlist_tracks(playlist_id, position);
+
+CREATE TABLE IF NOT EXISTS plays (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL UNIQUE,
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  ms_played INTEGER NOT NULL DEFAULT 0,
+  completed INTEGER NOT NULL DEFAULT 0,
+  counted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_plays_track ON plays(track_id);
+CREATE INDEX IF NOT EXISTS idx_plays_counted ON plays(counted, started_at);
+
+CREATE TABLE IF NOT EXISTS imports (
+  id TEXT PRIMARY KEY,
+  source_type TEXT NOT NULL,
+  status TEXT NOT NULL,
+  total INTEGER NOT NULL DEFAULT 0,
+  processed INTEGER NOT NULL DEFAULT 0,
+  imported INTEGER NOT NULL DEFAULT 0,
+  duplicates INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  needs_review INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  error TEXT
+);
+`;
+
+const nowIso = () => new Date().toISOString();
+
+export class GalaxyStore {
+  constructor(dataDir = platformDataDir()) {
+    this.dataDir = path.resolve(dataDir);
+    this.libraryDir = this.dataDir; // replaced after settings load
+    this.coversDir = path.join(this.dataDir, 'Covers');
+    this.tmpDir = path.join(this.dataDir, 'Temporary');
+    this.dbPath = path.join(this.dataDir, 'galaxy.db');
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    fs.mkdirSync(this.coversDir, { recursive: true });
+    fs.mkdirSync(this.tmpDir, { recursive: true });
+    this.db = new DatabaseSync(this.dbPath);
+    this.db.exec('PRAGMA journal_mode = WAL');
+    this.db.exec('PRAGMA foreign_keys = ON');
+    this.db.exec('PRAGMA busy_timeout = 5000');
+    this.db.exec(SCHEMA);
+    this.#initSettings();
+    this.markStaleImports();
+  }
+
+  #initSettings() {
+    const defaults = {
+      libraryDir: path.join(this.dataDir, 'Library'),
+      convertToMp3: '1',
+      autoFixThreshold: '90',
+    };
+    for (const [key, value] of Object.entries(defaults)) {
+      this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(key, value);
+    }
+    this.libraryDir = path.resolve(this.getSetting('libraryDir'));
+    fs.mkdirSync(this.libraryDir, { recursive: true });
+  }
+
+  close() {
+    try {
+      this.db.close();
+    } catch {
+      // already closed
+    }
+  }
+
+  transaction(fn) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore rollback failure
+      }
+      throw error;
+    }
+  }
+
+  // ---------- settings ----------
+
+  getSetting(key, fallback = null) {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+    return row ? row.value : fallback;
+  }
+
+  setSetting(key, value) {
+    this.db
+      .prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run(key, String(value));
+    if (key === 'libraryDir') {
+      this.libraryDir = path.resolve(String(value));
+      fs.mkdirSync(this.libraryDir, { recursive: true });
+    }
+  }
+
+  getSettings() {
+    return {
+      libraryDir: this.libraryDir,
+      dataDir: this.dataDir,
+      databasePath: this.dbPath,
+      coversDir: this.coversDir,
+      convertToMp3: this.getSetting('convertToMp3', '1') === '1',
+      autoFixThreshold: Number(this.getSetting('autoFixThreshold', '90')),
+    };
+  }
+
+  relocateLibrary(nextDir) {
+    const target = path.resolve(nextDir);
+    const current = this.libraryDir;
+    if (!path.isAbsolute(nextDir)) {
+      throw new AppError('invalid_folder', 'Enter a full folder path, such as C:\\Music\\Galaxy Library.', {
+        recovery: 'Enter a full folder path such as C:\\Music\\Galaxy Library.',
+      });
+    }
+    if (target.toLowerCase() === current.toLowerCase()) {
+      return { libraryDir: current, moved: 0 };
+    }
+    if (target.startsWith(current + path.sep)) {
+      throw new AppError('invalid_folder', 'Choose a folder outside the current library folder.', {
+        recovery: 'Pick a folder that is not inside the current library folder.',
+      });
+    }
+    const tracks = this.db.prepare('SELECT id, file_path, updated_at FROM tracks').all();
+    const moves = [];
+    for (const track of tracks) {
+      const rel = path.relative(current, track.file_path);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
+      const destination = path.join(target, rel);
+      if (fs.existsSync(destination)) {
+        throw new AppError('folder_in_use', 'That folder already has a file with the same name. Choose an empty folder for the new library.', {
+          status: 409,
+          recovery: 'Choose an empty folder, or move the existing files out first.',
+        });
+      }
+      moves.push({ id: track.id, from: track.file_path, to: destination });
+    }
+    fs.mkdirSync(target, { recursive: true });
+    const moved = [];
+    try {
+      for (const move of moves) {
+        if (!fs.existsSync(move.from)) continue;
+        moveFileSync(move.from, move.to);
+        moved.push(move);
+      }
+      this.transaction(() => {
+        const stmt = this.db.prepare('UPDATE tracks SET file_path = ?, updated_at = ? WHERE id = ?');
+        for (const move of moved) stmt.run(move.to, nowIso(), move.id);
+        this.db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(target, 'libraryDir');
+      });
+    } catch (error) {
+      for (const move of moved.reverse()) {
+        try {
+          if (fs.existsSync(move.to) && !fs.existsSync(move.from)) {
+            moveFileSync(move.to, move.from);
+          }
+        } catch {
+          // best-effort rollback
+        }
+      }
+      throw error;
+    }
+    this.libraryDir = target;
+    return { libraryDir: target, moved: moved.length };
+  }
+
+  // ---------- mapping ----------
+
+  #coverUrl(coverFile, version = '') {
+    if (!coverFile) return null;
+    const base = `/media/covers/${encodeURIComponent(coverFile)}`;
+    return version ? `${base}?v=${encodeURIComponent(version)}` : base;
+  }
+
+  #mapTrack(row) {
+    const coverFile = row.cover_file || row.album_cover_file || null;
+    return {
+      id: Number(row.id),
+      title: row.title,
+      artistId: Number(row.artist_id),
+      artist: row.artist_name,
+      albumId: row.album_id == null ? null : Number(row.album_id),
+      album: row.album_title || null,
+      albumArtist: row.album_artist_name || row.artist_name,
+      trackNumber: row.track_number == null ? null : Number(row.track_number),
+      discNumber: row.disc_number == null ? null : Number(row.disc_number),
+      year: row.year == null ? null : Number(row.year),
+      genre: row.genre || null,
+      durationMs: Number(row.duration_ms),
+      format: row.format,
+      bitrate: row.bitrate == null ? null : Number(row.bitrate),
+      sampleRate: row.sample_rate == null ? null : Number(row.sample_rate),
+      sizeBytes: Number(row.size_bytes),
+      coverUrl: this.#coverUrl(coverFile, row.cover_file ? row.updated_at : row.album_cover_updated_at || ''),
+      metadataConfidence: Number(row.metadata_confidence),
+      needsReview: Boolean(row.needs_review),
+      sourceType: row.source_type,
+      sourceUrl: row.source_url || null,
+      originalName: row.original_name || null,
+      addedAt: row.added_at,
+      updatedAt: row.updated_at,
+      streamUrl: `/api/tracks/${Number(row.id)}/audio?v=${encodeURIComponent(row.updated_at)}`,
+    };
+  }
+
+  #trackSelect(where = '') {
+    return `
+      SELECT t.*, ar.name AS artist_name,
+             al.title AS album_title, al.cover_file AS album_cover_file,
+             al.updated_at AS album_cover_updated_at,
+             (SELECT ar2.name FROM artists ar2 WHERE ar2.id = al.artist_id) AS album_artist_name
+      FROM tracks t
+      JOIN artists ar ON ar.id = t.artist_id
+      LEFT JOIN albums al ON al.id = t.album_id
+      ${where}
+    `;
+  }
+
+  listTracks() {
+    const rows = this.db.prepare(`${this.#trackSelect()} ORDER BY t.added_at DESC, t.id DESC`).all();
+    return rows.map((row) => this.#mapTrack(row));
+  }
+
+  getTrack(id) {
+    const row = this.db.prepare(`${this.#trackSelect('WHERE t.id = ?')}`).get(Number(id));
+    return row ? this.#mapTrack(row) : null;
+  }
+
+  getTrackFile(id) {
+    const row = this.db.prepare('SELECT * FROM tracks WHERE id = ?').get(Number(id));
+    if (!row) return null;
+    return { ...row, id: Number(row.id), file_path: row.file_path };
+  }
+
+  listArtists() {
+    const rows = this.db
+      .prepare(
+        `SELECT ar.id, ar.name, COUNT(t.id) AS track_count
+         FROM artists ar LEFT JOIN tracks t ON t.artist_id = ar.id
+         GROUP BY ar.id HAVING track_count > 0 ORDER BY ar.name COLLATE NOCASE`,
+      )
+      .all();
+    return rows.map((r) => ({ id: Number(r.id), name: r.name, trackCount: Number(r.track_count) }));
+  }
+
+  listAlbums() {
+    const rows = this.db
+      .prepare(
+        `SELECT al.id, al.title, al.artist_id, al.year, al.created_at,
+                ar.name AS artist_name,
+                COALESCE(al.cover_file,
+                  (SELECT t.cover_file FROM tracks t WHERE t.album_id = al.id AND t.cover_file IS NOT NULL
+                   ORDER BY COALESCE(t.disc_number, 1), COALESCE(t.track_number, 999), t.id LIMIT 1)
+                ) AS cover_file,
+                (SELECT t.updated_at FROM tracks t WHERE t.album_id = al.id AND t.cover_file IS NOT NULL
+                  ORDER BY t.updated_at DESC LIMIT 1) AS cover_updated_at,
+                COUNT(t.id) AS track_count,
+                COALESCE(SUM(t.duration_ms), 0) AS total_duration_ms
+         FROM albums al
+         JOIN artists ar ON ar.id = al.artist_id
+         JOIN tracks t ON t.album_id = al.id
+         GROUP BY al.id
+         ORDER BY al.title COLLATE NOCASE`,
+      )
+      .all();
+    return rows.map((row) => ({
+      id: Number(row.id),
+      title: row.title,
+      artistId: Number(row.artist_id),
+      artist: row.artist_name,
+      year: row.year == null ? null : Number(row.year),
+      coverUrl: this.#coverUrl(row.cover_file, row.cover_updated_at || row.created_at),
+      trackCount: Number(row.track_count),
+      totalDurationMs: Number(row.total_duration_ms),
+      addedAt: row.created_at,
+    }));
+  }
+
+  listPlaylists() {
+    const playlists = this.db.prepare('SELECT * FROM playlists ORDER BY updated_at DESC, id DESC').all();
+    const stmt = this.db.prepare('SELECT track_id FROM playlist_tracks WHERE playlist_id = ? ORDER BY position, added_at');
+    return playlists.map((p) => ({
+      id: Number(p.id),
+      name: p.name,
+      description: p.description || '',
+      trackIds: stmt.all(p.id).map((r) => Number(r.track_id)),
+      createdAt: p.created_at,
+      updatedAt: p.updated_at,
+    }));
+  }
+
+  listLibrary() {
+    return {
+      tracks: this.listTracks(),
+      albums: this.listAlbums(),
+      artists: this.listArtists(),
+      playlists: this.listPlaylists(),
+    };
+  }
+
+  // ---------- library mutation helpers ----------
+
+  getOrCreateArtist(name) {
+    const clean = (name || '').trim() || 'Unknown artist';
+    const key = clean.toLocaleLowerCase();
+    const existing = this.db.prepare('SELECT id FROM artists WHERE name_key = ?').get(key);
+    if (existing) return Number(existing.id);
+    const info = this.db.prepare('INSERT INTO artists (name, name_key, created_at) VALUES (?, ?, ?)').run(clean, key, nowIso());
+    return Number(info.lastInsertRowid);
+  }
+
+  getOrCreateAlbum(title, artistId, year = null) {
+    const clean = (title || '').trim();
+    if (!clean) return null;
+    const key = clean.toLocaleLowerCase();
+    const existing = this.db.prepare('SELECT id FROM albums WHERE title_key = ? AND artist_id = ?').get(key, artistId);
+    if (existing) {
+      if (year) {
+        this.db.prepare('UPDATE albums SET year = COALESCE(year, ?) WHERE id = ?').run(year, existing.id);
+      }
+      return Number(existing.id);
+    }
+    const ts = nowIso();
+    const info = this.db
+      .prepare('INSERT INTO albums (title, title_key, artist_id, year, cover_file, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?)')
+      .run(clean, key, artistId, year || null, ts, ts);
+    return Number(info.lastInsertRowid);
+  }
+
+  findTrackByHash(hash) {
+    const row = this.db
+      .prepare(`${this.#trackSelect('WHERE t.file_hash = ? OR t.source_hash = ? LIMIT 1')}`)
+      .get(hash, hash);
+    return row ? this.#mapTrack(row) : null;
+  }
+
+  insertTrack(record) {
+    const info = this.db
+      .prepare(
+        `INSERT INTO tracks (
+          title, artist_id, album_id, track_number, disc_number, year, genre,
+          duration_ms, file_path, file_hash, source_hash, format, bitrate, sample_rate,
+          size_bytes, cover_file, metadata_confidence, needs_review, source_type,
+          source_url, original_name, added_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        record.title,
+        record.artistId,
+        record.albumId,
+        record.trackNumber ?? null,
+        record.discNumber ?? null,
+        record.year ?? null,
+        record.genre ?? null,
+        record.durationMs ?? 0,
+        record.filePath,
+        record.fileHash,
+        record.sourceHash,
+        record.format || 'mp3',
+        record.bitrate ?? null,
+        record.sampleRate ?? null,
+        record.sizeBytes ?? 0,
+        record.coverFile ?? null,
+        record.metadataConfidence ?? 0,
+        record.needsReview ? 1 : 0,
+        record.sourceType || 'local',
+        record.sourceUrl ?? null,
+        record.originalName ?? null,
+        record.addedAt || nowIso(),
+        record.updatedAt || nowIso(),
+      );
+    const id = Number(info.lastInsertRowid);
+    if (record.coverFile && record.albumId) {
+      this.db.prepare('UPDATE albums SET cover_file = COALESCE(cover_file, ?) WHERE id = ?').run(record.coverFile, record.albumId);
+    }
+    return id;
+  }
+
+  cleanupOrphans() {
+    this.db.exec('DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks WHERE album_id IS NOT NULL)');
+    this.db.exec(
+      'DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM tracks) AND id NOT IN (SELECT DISTINCT artist_id FROM albums)',
+    );
+  }
+
+  updateTrackMetadata(trackId, fields) {
+    return this.transaction(() => {
+      const existing = this.db.prepare('SELECT * FROM tracks WHERE id = ?').get(Number(trackId));
+      if (!existing) {
+        const err = new Error('That track is no longer in your library.');
+        err.code = 'track_not_found';
+        throw err;
+      }
+      const artistId = fields.artist !== undefined ? this.getOrCreateArtist(fields.artist) : existing.artist_id;
+      let albumId = existing.album_id;
+      if (fields.album !== undefined) {
+        const albumTitle = (fields.album || '').trim();
+        albumId = albumTitle ? this.getOrCreateAlbum(albumTitle, artistId, fields.year ?? existing.year ?? null) : null;
+      } else if (fields.albumId !== undefined) {
+        albumId = fields.albumId;
+      }
+      const coverFile = fields.coverFile === undefined ? existing.cover_file : fields.coverFile;
+      const title = fields.title !== undefined ? String(fields.title).trim() || existing.title : existing.title;
+      const year = fields.year === undefined ? existing.year : fields.year;
+      const genre = fields.genre === undefined ? existing.genre : fields.genre;
+      const trackNumber = fields.trackNumber === undefined ? existing.track_number : fields.trackNumber;
+      const confidence = fields.confidence === undefined ? 100 : fields.confidence;
+      const needsReview = fields.needsReview === undefined ? confidence < 90 : fields.needsReview;
+      const ts = nowIso();
+      this.db
+        .prepare(
+          `UPDATE tracks SET title = ?, artist_id = ?, album_id = ?, track_number = ?, year = ?, genre = ?,
+             cover_file = ?, metadata_confidence = ?, needs_review = ?, updated_at = ? WHERE id = ?`,
+        )
+        .run(title, artistId, albumId, trackNumber ?? null, year ?? null, genre ?? null, coverFile ?? null, confidence, needsReview ? 1 : 0, ts, Number(trackId));
+      if (albumId) {
+        if (fields.coverFile) {
+          this.db.prepare('UPDATE albums SET cover_file = ?, updated_at = ? WHERE id = ?').run(fields.coverFile, ts, albumId);
+        } else if (fields.coverFile === null && existing.cover_file) {
+          this.db.prepare('UPDATE albums SET cover_file = NULL WHERE id = ? AND cover_file = ?').run(albumId, existing.cover_file);
+        }
+        if (year) this.db.prepare('UPDATE albums SET year = COALESCE(year, ?) WHERE id = ?').run(year, albumId);
+      }
+      this.cleanupOrphans();
+      return Number(trackId);
+    });
+  }
+
+  updateTrackAfterRetag(trackId, { fileHash, sizeBytes, bitrate }) {
+    this.db
+      .prepare('UPDATE tracks SET file_hash = ?, size_bytes = ?, bitrate = COALESCE(?, bitrate), updated_at = ? WHERE id = ?')
+      .run(fileHash, sizeBytes, bitrate ?? null, nowIso(), Number(trackId));
+  }
+
+  isCoverReferenced(coverFile) {
+    if (!coverFile) return false;
+    const track = this.db.prepare('SELECT 1 AS found FROM tracks WHERE cover_file = ? LIMIT 1').get(coverFile);
+    const album = this.db.prepare('SELECT 1 AS found FROM albums WHERE cover_file = ? LIMIT 1').get(coverFile);
+    return Boolean(track || album);
+  }
+
+  deleteTrack(trackId) {
+    return this.transaction(() => {
+      const row = this.db.prepare('SELECT * FROM tracks WHERE id = ?').get(Number(trackId));
+      if (!row) return null;
+      this.db.prepare('DELETE FROM tracks WHERE id = ?').run(Number(trackId));
+      this.cleanupOrphans();
+      return { ...row, id: Number(row.id) };
+    });
+  }
+
+  // ---------- playlists ----------
+
+  getPlaylist(id) {
+    const p = this.db.prepare('SELECT * FROM playlists WHERE id = ?').get(Number(id));
+    if (!p) return null;
+    const trackIds = this.db
+      .prepare('SELECT track_id FROM playlist_tracks WHERE playlist_id = ? ORDER BY position, added_at')
+      .all(p.id)
+      .map((r) => Number(r.track_id));
+    return { id: Number(p.id), name: p.name, description: p.description || '', trackIds, createdAt: p.created_at, updatedAt: p.updated_at };
+  }
+
+  createPlaylist(name, description = '') {
+    const clean = String(name || '').trim();
+    if (!clean) {
+      throw new AppError('invalid_name', 'Give the playlist a name.', { recovery: 'Type a name for the playlist, then save again.' });
+    }
+    if (clean.length > 80) {
+      throw new AppError('invalid_name', 'Keep the playlist name under 80 characters.', { recovery: 'Shorten the playlist name, then save again.' });
+    }
+    const ts = nowIso();
+    const info = this.db
+      .prepare('INSERT INTO playlists (name, description, created_at, updated_at) VALUES (?, ?, ?, ?)')
+      .run(clean, String(description || '').trim().slice(0, 300), ts, ts);
+    return this.getPlaylist(Number(info.lastInsertRowid));
+  }
+
+  updatePlaylist(id, { name, description }) {
+    const existing = this.db.prepare('SELECT * FROM playlists WHERE id = ?').get(Number(id));
+    if (!existing) return null;
+    let cleanName = existing.name;
+    if (name !== undefined) {
+      cleanName = String(name).trim();
+      if (!cleanName) {
+        throw new AppError('invalid_name', 'Give the playlist a name.', { recovery: 'Type a name for the playlist, then save again.' });
+      }
+      if (cleanName.length > 80) {
+        throw new AppError('invalid_name', 'Keep the playlist name under 80 characters.', { recovery: 'Shorten the playlist name, then save again.' });
+      }
+    }
+    const cleanDescription = description === undefined ? existing.description : String(description).trim().slice(0, 300);
+    this.db.prepare('UPDATE playlists SET name = ?, description = ?, updated_at = ? WHERE id = ?').run(cleanName, cleanDescription, nowIso(), Number(id));
+    return this.getPlaylist(id);
+  }
+
+  deletePlaylist(id) {
+    const info = this.db.prepare('DELETE FROM playlists WHERE id = ?').run(Number(id));
+    return info.changes > 0;
+  }
+
+  addTrackToPlaylist(playlistId, trackId) {
+    return this.transaction(() => {
+      const playlist = this.db.prepare('SELECT id FROM playlists WHERE id = ?').get(Number(playlistId));
+      if (!playlist) {
+        throw new AppError('playlist_not_found', 'That playlist no longer exists.', { status: 404, recovery: 'Go back to your playlists and try again.' });
+      }
+      const track = this.db.prepare('SELECT id FROM tracks WHERE id = ?').get(Number(trackId));
+      if (!track) {
+        throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      }
+      const existing = this.db.prepare('SELECT 1 AS found FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?').get(Number(playlistId), Number(trackId));
+      if (existing) return { added: false, playlist: this.getPlaylist(playlistId) };
+      const next = this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS pos FROM playlist_tracks WHERE playlist_id = ?').get(Number(playlistId));
+      this.db
+        .prepare('INSERT INTO playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)')
+        .run(Number(playlistId), Number(trackId), Number(next.pos), nowIso());
+      this.db.prepare('UPDATE playlists SET updated_at = ? WHERE id = ?').run(nowIso(), Number(playlistId));
+      return { added: true, playlist: this.getPlaylist(playlistId) };
+    });
+  }
+
+  removeTrackFromPlaylist(playlistId, trackId) {
+    return this.transaction(() => {
+      const row = this.db.prepare('SELECT position FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?').get(Number(playlistId), Number(trackId));
+      if (!row) return { removed: false, playlist: this.getPlaylist(playlistId) };
+      this.db.prepare('DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?').run(Number(playlistId), Number(trackId));
+      this.db.prepare('UPDATE playlist_tracks SET position = position - 1 WHERE playlist_id = ? AND position > ?').run(Number(playlistId), Number(row.position));
+      this.db.prepare('UPDATE playlists SET updated_at = ? WHERE id = ?').run(nowIso(), Number(playlistId));
+      return { removed: true, playlist: this.getPlaylist(playlistId) };
+    });
+  }
+
+  moveTrackInPlaylist(playlistId, trackId, direction) {
+    return this.transaction(() => {
+      const row = this.db.prepare('SELECT position FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?').get(Number(playlistId), Number(trackId));
+      if (!row) return { moved: false, playlist: this.getPlaylist(playlistId) };
+      const pos = Number(row.position);
+      const target = direction === 'up' ? pos - 1 : pos + 1;
+      const other = this.db.prepare('SELECT track_id FROM playlist_tracks WHERE playlist_id = ? AND position = ?').get(Number(playlistId), target);
+      if (!other) return { moved: false, playlist: this.getPlaylist(playlistId) };
+      this.db.prepare('UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND track_id = ?').run(target, Number(playlistId), Number(trackId));
+      this.db.prepare('UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND track_id = ?').run(pos, Number(playlistId), Number(other.track_id));
+      this.db.prepare('UPDATE playlists SET updated_at = ? WHERE id = ?').run(nowIso(), Number(playlistId));
+      return { moved: true, playlist: this.getPlaylist(playlistId) };
+    });
+  }
+
+  // ---------- plays & stats ----------
+
+  recordPlay({ sessionId, trackId, msPlayedDelta = 0, completed = false }) {
+    const sid = String(sessionId || '').trim();
+    if (sid.length < 8 || sid.length > 80) {
+      throw new AppError('invalid_play', 'That listening update could not be read.', { recovery: 'Playback will try again on the next update.' });
+    }
+    const delta = Math.max(0, Math.min(600000, Math.round(Number(msPlayedDelta) || 0)));
+    const track = this.db.prepare('SELECT id, duration_ms FROM tracks WHERE id = ?').get(Number(trackId));
+    if (!track) {
+      throw new AppError('track_not_found', 'That track is no longer in your library.', { recovery: 'Pick another track from the library.' });
+    }
+    const existing = this.db.prepare('SELECT * FROM plays WHERE session_id = ?').get(sid);
+    const ts = nowIso();
+    const previousMs = existing ? Number(existing.ms_played) : 0;
+    const totalMs = previousMs + delta;
+    const wasCompleted = existing ? Boolean(existing.completed) : false;
+    const isCompleted = wasCompleted || Boolean(completed);
+    const duration = Number(track.duration_ms) || 0;
+    const threshold = duration > 0 ? Math.min(30000, Math.max(1000, Math.floor(duration * 0.5))) : 30000;
+    const counted = isCompleted || totalMs >= threshold ? 1 : 0;
+    if (existing) {
+      this.db
+        .prepare('UPDATE plays SET ms_played = ?, completed = ?, counted = ?, updated_at = ? WHERE session_id = ?')
+        .run(totalMs, isCompleted ? 1 : 0, counted, ts, sid);
+    } else {
+      this.db
+        .prepare(
+          'INSERT INTO plays (session_id, track_id, started_at, updated_at, ms_played, completed, counted) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(sid, Number(trackId), ts, ts, totalMs, isCompleted ? 1 : 0, counted);
+    }
+    return { sessionId: sid, counted: Boolean(counted), msPlayed: totalMs, completed: isCompleted, thresholdMs: threshold };
+  }
+
+  getStats(now = new Date()) {
+    const allCounted = this.db
+      .prepare(
+        `SELECT p.session_id, p.track_id, p.started_at, p.ms_played, p.completed,
+                t.title, t.duration_ms, ar.name AS artist_name, t.cover_file, al.title AS album_title,
+                al.cover_file AS album_cover_file, t.updated_at
+         FROM plays p
+         JOIN tracks t ON t.id = p.track_id
+         JOIN artists ar ON ar.id = t.artist_id
+         LEFT JOIN albums al ON al.id = t.album_id
+         WHERE p.counted = 1
+         ORDER BY p.started_at DESC`,
+      )
+      .all();
+    const totalPlays = allCounted.length;
+    const totalMs = allCounted.reduce((sum, row) => sum + Number(row.ms_played), 0);
+    const uniqueTracks = new Set(allCounted.map((row) => Number(row.track_id))).size;
+
+    const topTracksMap = new Map();
+    const topArtistsMap = new Map();
+    const topAlbumsMap = new Map();
+    for (const row of allCounted) {
+      const tid = Number(row.track_id);
+      const trackEntry = topTracksMap.get(tid) || {
+        trackId: tid,
+        title: row.title,
+        artist: row.artist_name,
+        album: row.album_title || null,
+        coverUrl: this.#coverUrl(row.cover_file || row.album_cover_file, row.updated_at),
+        plays: 0,
+        msPlayed: 0,
+      };
+      trackEntry.plays += 1;
+      trackEntry.msPlayed += Number(row.ms_played);
+      topTracksMap.set(tid, trackEntry);
+
+      const artistEntry = topArtistsMap.get(row.artist_name) || { artist: row.artist_name, plays: 0, msPlayed: 0 };
+      artistEntry.plays += 1;
+      artistEntry.msPlayed += Number(row.ms_played);
+      topArtistsMap.set(row.artist_name, artistEntry);
+
+      if (row.album_title) {
+        const key = `${row.artist_name}\u0000${row.album_title}`;
+        const albumEntry = topAlbumsMap.get(key) || { album: row.album_title, artist: row.artist_name, plays: 0, msPlayed: 0 };
+        albumEntry.plays += 1;
+        albumEntry.msPlayed += Number(row.ms_played);
+        topAlbumsMap.set(key, albumEntry);
+      }
+    }
+    const byPlays = (a, b) => b.plays - a.plays || b.msPlayed - a.msPlayed;
+    const topTracks = [...topTracksMap.values()].sort(byPlays).slice(0, 5);
+    const topArtists = [...topArtistsMap.values()].sort(byPlays).slice(0, 5);
+    const topAlbums = [...topAlbumsMap.values()].sort(byPlays).slice(0, 5);
+
+    const dayKey = (date) => {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    };
+    const dailyMap = new Map();
+    for (let i = 13; i >= 0; i -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      dailyMap.set(dayKey(d), 0);
+    }
+    for (const row of allCounted) {
+      const started = new Date(row.started_at);
+      const key = dayKey(started);
+      if (dailyMap.has(key)) dailyMap.set(key, dailyMap.get(key) + 1);
+    }
+
+    const recent = allCounted.slice(0, 8).map((row) => ({
+      trackId: Number(row.track_id),
+      title: row.title,
+      artist: row.artist_name,
+      playedAt: row.started_at,
+      msPlayed: Number(row.ms_played),
+    }));
+
+    return {
+      summary: {
+        totalPlays,
+        listeningMs: totalMs,
+        uniqueTracks,
+        topArtist: topArtists[0]?.artist || null,
+      },
+      topTracks,
+      topArtists,
+      topAlbums,
+      daily: [...dailyMap.entries()].map(([date, plays]) => ({ date, plays })),
+      recent,
+    };
+  }
+
+  clearPlays() {
+    const info = this.db.prepare('DELETE FROM plays').run();
+    return Number(info.changes);
+  }
+
+  // ---------- imports ----------
+
+  createImport(sourceType, total = 0) {
+    const id = crypto.randomUUID();
+    this.db
+      .prepare('INSERT INTO imports (id, source_type, status, total, started_at) VALUES (?, ?, ?, ?, ?)')
+      .run(id, sourceType, 'running', total, nowIso());
+    return this.getImport(id);
+  }
+
+  getImport(id) {
+    const row = this.db.prepare('SELECT * FROM imports WHERE id = ?').get(id);
+    if (!row) return null;
+    return {
+      id: row.id,
+      sourceType: row.source_type,
+      status: row.status,
+      total: Number(row.total),
+      processed: Number(row.processed),
+      imported: Number(row.imported),
+      duplicates: Number(row.duplicates),
+      failed: Number(row.failed),
+      needsReview: Number(row.needs_review),
+      startedAt: row.started_at,
+      finishedAt: row.finished_at,
+      error: row.error || null,
+    };
+  }
+
+  recordImportOutcome(importId, outcome) {
+    this.db
+      .prepare(
+        `UPDATE imports SET
+           processed = processed + 1,
+           imported = imported + ?,
+           duplicates = duplicates + ?,
+           failed = failed + ?,
+           needs_review = needs_review + ?
+         WHERE id = ?`,
+      )
+      .run(
+        outcome.status === 'imported' ? 1 : 0,
+        outcome.status === 'duplicate' ? 1 : 0,
+        outcome.status === 'failed' ? 1 : 0,
+        outcome.status === 'imported' && outcome.needsReview ? 1 : 0,
+        importId,
+      );
+    return this.getImport(importId);
+  }
+
+  finishImport(importId, status, error = null) {
+    this.db.prepare('UPDATE imports SET status = ?, finished_at = ?, error = ? WHERE id = ?').run(status, nowIso(), error, importId);
+    return this.getImport(importId);
+  }
+
+  markStaleImports() {
+    this.db.prepare("UPDATE imports SET status = 'interrupted', finished_at = ?, error = 'The app closed before this import finished.' WHERE status = 'running'").run(nowIso());
+  }
+
+  // ---------- backup ----------
+
+  exportBackup() {
+    const pluck = (sql) => this.db.prepare(sql).all();
+    const tracks = this.db.prepare('SELECT * FROM tracks ORDER BY id').all().map((row) => {
+      const rel = path.relative(this.libraryDir, row.file_path);
+      return {
+        id: Number(row.id),
+        title: row.title,
+        artistId: Number(row.artist_id),
+        albumId: row.album_id == null ? null : Number(row.album_id),
+        trackNumber: row.track_number,
+        discNumber: row.disc_number,
+        year: row.year,
+        genre: row.genre,
+        durationMs: Number(row.duration_ms),
+        format: row.format,
+        bitrate: row.bitrate,
+        sampleRate: row.sample_rate,
+        sizeBytes: Number(row.size_bytes),
+        fileHash: row.file_hash,
+        sourceHash: row.source_hash,
+        relativePath: rel.startsWith('..') ? null : rel.split(path.sep).join('/'),
+        coverFile: row.cover_file,
+        metadataConfidence: Number(row.metadata_confidence),
+        needsReview: Boolean(row.needs_review),
+        sourceType: row.source_type,
+        sourceUrl: row.source_url,
+        originalName: row.original_name,
+        addedAt: row.added_at,
+        updatedAt: row.updated_at,
+      };
+    });
+    const playlists = pluck('SELECT * FROM playlists ORDER BY id').map((p) => ({
+      id: Number(p.id),
+      name: p.name,
+      description: p.description,
+      createdAt: p.created_at,
+      updatedAt: p.updated_at,
+    }));
+    return {
+      format: 'galaxy-music-library-backup',
+      version: 1,
+      exportedAt: nowIso(),
+      note: 'Catalog, playlists, and listening history. Audio files are not included.',
+      artists: pluck('SELECT * FROM artists ORDER BY id'),
+      albums: pluck('SELECT * FROM albums ORDER BY id'),
+      tracks,
+      playlists,
+      playlistTracks: pluck('SELECT * FROM playlist_tracks ORDER BY playlist_id, position'),
+      plays: pluck('SELECT * FROM plays ORDER BY id'),
+      settings: {
+        convertToMp3: this.getSetting('convertToMp3', '1') === '1',
+        autoFixThreshold: Number(this.getSetting('autoFixThreshold', '90')),
+      },
+    };
+  }
+}
+
+export function artistFolder(artist, album) {
+  const a = slugify(artist || 'Unknown artist') || 'Unknown artist';
+  const b = slugify(album || 'Singles') || 'Singles';
+  return path.join(a, b);
+}

@@ -1,0 +1,959 @@
+/**
+ * End-to-end verification for Galaxy Music Library.
+ *
+ * Boots the real local server (built frontend in dist/, real SQLite store, real
+ * ffmpeg/ffprobe) and drives the UI in headless Chrome through the acceptance
+ * journey:
+ *   1. empty states and navigation
+ *   2. import the 10 generated fixture MP3s via the Add Music screen
+ *   3. import one allowed YouTube link (yt-dlp transport stubbed for determinism)
+ *   4. dedupe on re-import, library search / filter / sort
+ *   5. real audio playback, keyboard shortcuts, queue, listening stats
+ *   6. playlist CRUD, reorder, search, metadata fixes
+ *   7. stats content, settings (format toggle, backup export, folder move)
+ *   8. restart persistence and history clearing
+ *   9. 375px responsive checks
+ *  10. 1000-track library in the UI (virtualized list, search / sort timing)
+ *
+ * A real yt-dlp network import is NOT part of this script because YouTube
+ * availability changes over time; see docs/ACCEPTANCE.md for that result.
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+import { createGalaxyServer } from '../server/index.mjs';
+import { GalaxyStore } from '../server/db.mjs';
+import { FIXTURES, ROOT, createFakeYtDlp, fixturePath, tempDir } from '../tests/helpers.mjs';
+
+process.env.GALAXY_OFFLINE = '1';
+
+const results = [];
+const scalePageErrors = [];
+let browser;
+let currentPage;
+
+function chromePath() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ].filter(Boolean);
+  const found = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!found) throw new Error('No Chrome or Edge executable found. Set CHROME_PATH to run the E2E checks.');
+  return found;
+}
+
+async function step(name, fn) {
+  const started = performance.now();
+  try {
+    await fn();
+    const ms = Math.round(performance.now() - started);
+    results.push({ name, ok: true, ms });
+    console.log(`  PASS  ${name}  (${ms} ms)`);
+  } catch (error) {
+    const ms = Math.round(performance.now() - started);
+    results.push({ name, ok: false, ms, error });
+    console.error(`  FAIL  ${name}  (${ms} ms)`);
+    console.error(`        ${error.message.split('\n').join('\n        ')}`);
+    if (currentPage && !currentPage.isClosed()) {
+      const shot = path.join(process.env.TEMP || ROOT, `galaxy-e2e-failure-${results.length}.png`);
+      await currentPage.screenshot({ path: shot, fullPage: false }).catch(() => {});
+      console.error(`        screenshot: ${shot}`);
+    }
+    throw error;
+  }
+}
+
+function attachErrorCollection(page, bucket) {
+  page.on('pageerror', (error) => bucket.push(`pageerror: ${error.message}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error') bucket.push(`console: ${message.text()}`);
+  });
+  return page;
+}
+
+async function waitFor(check, label, timeout = 10000, interval = 100) {
+  const deadline = Date.now() + timeout;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const value = await check();
+      if (value) return value;
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, interval));
+  }
+  throw new Error(`Timed out waiting for: ${label}${lastError ? ` (${lastError.message})` : ''}`);
+}
+
+async function getJson(baseUrl, pathname) {
+  const response = await fetch(`${baseUrl}${pathname}`);
+  assert.equal(response.status, 200, `GET ${pathname} -> ${response.status}`);
+  return response.json();
+}
+
+function parseClock(text) {
+  const [minutes, seconds] = String(text).trim().split(':').map(Number);
+  return (minutes || 0) * 60 + (seconds || 0);
+}
+
+async function rowTitles(page, selector = '[data-testid^="track-row-"]') {
+  return page.locator(`${selector} .track-title-btn`).allInnerTexts();
+}
+
+function trackRow(page, title, root = '') {
+  return page.locator(`${root} [data-testid^="track-row-"]`.trim()).filter({ hasText: title });
+}
+
+async function openRowMenu(page, title, root = '') {
+  const row = trackRow(page, title, root).first();
+  await row.waitFor({ state: 'visible' });
+  const id = await row.getAttribute('data-track-id');
+  await row.locator(`[data-testid="track-menu-${id}"]`).click();
+  await page.getByRole('menu').waitFor({ state: 'visible' });
+}
+
+async function chooseMenuItem(page, name) {
+  await page.getByRole('menuitem', { name }).click();
+  await page.getByRole('menu').waitFor({ state: 'hidden' }).catch(() => {});
+}
+
+async function gotoPage(page, baseUrl, pathname, selector = '[data-testid="player-bar"]') {
+  await page.goto(`${baseUrl}${pathname}`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector(selector, { timeout: 15000 });
+}
+
+function generateLinkSource(dir) {
+  const out = path.join(dir, 'permission-granted.mp3');
+  const cover = path.join(ROOT, 'fixtures', 'music', 'covers', 'tidal-bloom.png');
+  const result = spawnSync(
+    'ffmpeg',
+    [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-f', 'lavfi', '-i', 'sine=frequency=392:duration=13',
+      '-i', cover,
+      '-map', '0:a:0', '-map', '1:v:0', '-c:v', 'mjpeg', '-disposition:v:0', 'attached_pic',
+      '-c:a', 'libmp3lame', '-q:a', '4', '-id3v2_version', '3',
+      '-metadata', 'title=Permission Granted',
+      '-metadata', 'artist=Link Import Demo',
+      '-metadata', 'album=Allowed Links',
+      '-metadata', 'date=2026',
+      '-metadata', 'track=1',
+      '-metadata', 'genre=Ambient',
+      '-metadata:s:v', 'title=Album cover',
+      '-metadata:s:v', 'comment=Cover (front)',
+      out,
+    ],
+    { encoding: 'utf8' },
+  );
+  if (result.status !== 0 || !fs.existsSync(out)) {
+    throw new Error(`Could not generate the link-import source audio with ffmpeg: ${result.stderr || result.error}`);
+  }
+  return out;
+}
+
+function seedThousandTracks(dataDir) {
+  const store = new GalaxyStore(dataDir);
+  const now = new Date().toISOString();
+  store.transaction(() => {
+    for (let i = 0; i < 1000; i += 1) {
+      const albumNumber = Math.floor(i / 10);
+      const artist = `Artist ${String(Math.floor(albumNumber / 3)).padStart(2, '0')}`;
+      const album = `Record ${String(albumNumber).padStart(3, '0')}`;
+      const artistId = store.getOrCreateArtist(artist);
+      const albumId = store.getOrCreateAlbum(album, artistId, 2000 + (i % 25));
+      store.insertTrack({
+        title: `Track ${String(i + 1).padStart(4, '0')} ${i % 7 === 0 ? 'Aurora' : 'Drift'}`,
+        artistId,
+        albumId,
+        trackNumber: (i % 10) + 1,
+        year: 2000 + (i % 25),
+        genre: i % 2 ? 'Ambient' : 'Electronic',
+        durationMs: 150000 + (i % 90) * 1000,
+        filePath: path.join(dataDir, 'Library', `${i}.mp3`),
+        fileHash: `file-hash-${i}`,
+        sourceHash: `source-hash-${i}`,
+        format: 'mp3',
+        sizeBytes: 1000,
+        metadataConfidence: 100,
+        needsReview: false,
+        sourceType: 'local',
+        addedAt: now,
+        updatedAt: now,
+      });
+    }
+  });
+  store.close();
+}
+
+async function main() {
+  const startedAt = Date.now();
+  if (!fs.existsSync(path.join(ROOT, 'dist', 'index.html'))) {
+    throw new Error('dist/index.html is missing. Run "npm run build" before the E2E checks.');
+  }
+
+  const root = tempDir('galaxy-e2e-');
+  const dataDir = path.join(root, 'data');
+  const stubsDir = fs.mkdtempSync(path.join(process.env.TEMP || root, 'galaxy-e2e-stubs-'));
+  const linkSource = generateLinkSource(stubsDir);
+  const fakeYtdlp = createFakeYtDlp(stubsDir);
+  const recordFile = path.join(stubsDir, 'ytdlp-args.json');
+  process.env.GALAXY_YTDLP = fakeYtdlp;
+  process.env.FAKE_YTDLP_SOURCE = linkSource;
+  process.env.FAKE_YTDLP_RECORD = recordFile;
+
+  let app = createGalaxyServer({ dataDir, port: 0, offline: true });
+  await app.start(0);
+  let baseUrl = app.url;
+
+  browser = await chromium.launch({
+    executablePath: chromePath(),
+    headless: true,
+    // --disable-audio-output keeps media playback on a deterministic fake clock in
+    // headless Chrome (a real output device adds ~2 s of startup latency on some machines).
+    args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output', '--disable-features=Translate,MediaRouter'],
+  });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+  const page = await context.newPage();
+  currentPage = page;
+  const phaseOneErrors = [];
+  attachErrorCollection(page, phaseOneErrors);
+
+  const fixtureFiles = FIXTURES.map((_, index) => fixturePath(index));
+
+  console.log('\nPhase 1 — core acceptance journey (real server, built UI, headless Chrome)');
+
+  await step('empty states and navigation across every screen', async () => {
+    await gotoPage(page, baseUrl, '/');
+    assert.equal(await page.locator('[data-testid="library-empty-state"]').isVisible(), true);
+    await gotoPage(page, baseUrl, '/albums');
+    await page.waitForSelector('[data-testid="albums-empty-state"]');
+    await gotoPage(page, baseUrl, '/playlists');
+    await page.waitForSelector('[data-testid="playlists-empty-state"]');
+    await gotoPage(page, baseUrl, '/search');
+    await page.waitForSelector('[data-testid="search-empty-state"]');
+    await gotoPage(page, baseUrl, '/now-playing');
+    await page.waitForSelector('[data-testid="now-playing-empty-state"]');
+    await gotoPage(page, baseUrl, '/stats');
+    await page.waitForSelector('[data-testid="stats-empty-state"]');
+    await gotoPage(page, baseUrl, '/add');
+    assert.equal((await page.locator('[data-testid="page-title"]').innerText()).trim(), 'Add music');
+    await gotoPage(page, baseUrl, '/settings', '[data-testid="library-dir"]');
+    assert.match(await page.locator('[data-testid="library-dir"]').innerText(), /Library/);
+    await gotoPage(page, baseUrl, '/does-not-exist');
+    await page.waitForSelector('[data-testid="not-found-state"]');
+    // "/" jumps to Search and focuses the input.
+    await gotoPage(page, baseUrl, '/');
+    await page.locator('[data-testid="page-title"]').click();
+    await page.keyboard.press('/');
+    await page.waitForURL('**/search');
+    await page.waitForSelector('[data-testid="search-input"]');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-testid')), 'search-input');
+  });
+
+  await step('import 10 fixture MP3s through the Add Music screen', async () => {
+    await gotoPage(page, baseUrl, '/add');
+    await page.locator('[data-testid="file-input"]').setInputFiles(fixtureFiles);
+    await page.waitForSelector('[data-testid="import-summary"]', { timeout: 120000 });
+    const summary = page.locator('[data-testid="import-summary"]');
+    assert.equal(await summary.getAttribute('data-status'), 'completed');
+    const items = page.locator('[data-testid="import-item"]');
+    assert.equal(await items.count(), 10);
+    assert.equal(await page.locator('[data-testid="import-item"][data-status="imported"]').count(), 10);
+    const text = await summary.innerText();
+    assert.match(text, /10 imported, 0 already in your library, 0 not imported/);
+    // The imported rows are isProcessed server-side exactly once and persisted (not a client-only illusion).
+    const imported = await getJson(baseUrl, '/api/library');
+    assert.equal(imported.tracks.length, 10);
+    assert.equal(imported.albums.length, 3);
+    assert.equal(imported.tracks.filter((track) => track.needsReview).length, 2);
+    for (const track of imported.tracks) {
+      const head = await fetch(`${baseUrl}/api/tracks/${track.id}/audio`, { headers: { Range: 'bytes=0-63' } });
+      assert.equal(head.status, 206, `streamable audio for ${track.title}`);
+      assert.equal(head.headers.get('content-type'), 'audio/mpeg');
+      await head.arrayBuffer();
+    }
+
+    await page.getByRole('link', { name: /Review flagged tracks/i }).click();
+    await page.waitForURL('**/?filter=review');
+    await page.waitForSelector('[data-testid="library-count"]');
+    assert.match(await page.locator('[data-testid="library-count"]').innerText(), /Showing 2 of 10 tracks/);
+    assert.deepEqual((await rowTitles(page)).sort(), ['Silver Thread', 'Track 09']);
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '10 tracks', 'library count 10');
+    assert.equal(await page.locator('[data-testid^="track-row-"]').count(), 10);
+  });
+
+  await step('import one allowed YouTube link (single video, consent required, stub transport)', async () => {
+    await gotoPage(page, baseUrl, '/add');
+    const urlInput = page.locator('[data-testid="youtube-url"]');
+    const confirm = page.locator('[data-testid="link-confirm"]');
+    const submit = page.locator('[data-testid="import-link"]');
+    assert.equal(await submit.isDisabled(), true, 'import button starts disabled');
+    const linkUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ&index=3';
+    await urlInput.fill(linkUrl);
+    assert.equal(await submit.isDisabled(), true, 'consent is required before importing a link');
+    await confirm.click();
+    assert.equal(await confirm.getAttribute('data-state'), 'checked');
+    assert.equal(await submit.isEnabled(), true);
+    await submit.click();
+    await page.waitForSelector('[data-testid="link-result"]', { timeout: 60000 });
+    assert.equal(await page.locator('[data-testid="link-result"]').getAttribute('data-status'), 'imported');
+    const resultText = await page.locator('[data-testid="link-result"]').innerText();
+    assert.match(resultText, /Imported “Permission Granted”/);
+    assert.match(resultText, /Link Import Demo/);
+    // Permission resets and the URL clears after a successful import.
+    await waitFor(async () => (await urlInput.inputValue()) === '', 'URL cleared after import');
+    assert.equal(await confirm.getAttribute('data-state'), 'unchecked');
+    // yt-dlp was asked for the canonical single-video URL only.
+    const args = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
+    assert.ok(args.includes('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'canonical single-video URL passed to yt-dlp');
+    assert.ok(!args.some((argument) => argument.includes('list=')), 'playlist parameters are stripped');
+    assert.ok(args.includes('--no-playlist'));
+
+    // Re-importing the same link is caught as a duplicate.
+    await urlInput.fill('https://youtu.be/dQw4w9WgXcQ');
+    await confirm.click();
+    await submit.click();
+    await waitFor(async () => (await page.locator('[data-testid="link-result"]').getAttribute('data-status')) === 'duplicate', 'duplicate link result');
+    assert.match(await page.locator('[data-testid="link-result"]').innerText(), /Already in your library/);
+
+    // Playlist URLs are rejected with a specific message and leave the form usable.
+    await urlInput.fill('https://www.youtube.com/playlist?list=PL1234567890');
+    if ((await confirm.getAttribute('data-state')) !== 'checked') await confirm.click();
+    await submit.click();
+    await page.waitForSelector('[data-testid="link-error"]');
+    assert.match(await page.locator('[data-testid="link-error"]').innerText(), /single YouTube video|playlist/i);
+
+    await gotoPage(page, baseUrl, '/');
+    await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '11 tracks', '11 tracks after link import');
+    assert.equal(await trackRow(page, 'Permission Granted').count(), 1);
+    assert.match(await trackRow(page, 'Permission Granted').innerText(), /Link/);
+    assert.equal(await page.locator('[data-testid="filter-links"] .chip-count').innerText(), '1');
+  });
+
+  await step('duplicate local file is skipped without adding a second copy', async () => {
+    await gotoPage(page, baseUrl, '/add');
+    await page.locator('[data-testid="file-input"]').setInputFiles([fixtureFiles[0]]);
+    await page.waitForSelector('[data-testid="import-summary"]', { timeout: 60000 });
+    const summary = page.locator('[data-testid="import-summary"]');
+    assert.equal(await summary.getAttribute('data-status'), 'completed');
+    assert.match(await summary.innerText(), /0 imported, 1 already in your library, 0 not imported/);
+    assert.equal(await page.locator('[data-testid="import-item"][data-status="duplicate"]').count(), 1);
+    const library = await getJson(baseUrl, '/api/library');
+    assert.equal(library.tracks.length, 11);
+  });
+
+  await step('library filter, sort, and search work against the real catalog', async () => {
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    assert.equal(await page.locator('[data-testid="library-count"]').innerText(), '11 tracks');
+
+    const filterInput = page.locator('[data-testid="library-filter-input"]');
+    await filterInput.fill('silver');
+    await waitFor(async () => /Showing 1 of 11 tracks/.test(await page.locator('[data-testid="library-count"]').innerText()), 'filtered to Silver Thread');
+    assert.deepEqual(await rowTitles(page), ['Silver Thread']);
+    await page.getByRole('button', { name: 'Clear track filter' }).click();
+    await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '11 tracks', 'filter cleared');
+
+    await page.locator('[data-testid="filter-review"]').click();
+    await waitFor(async () => /Showing 2 of 11 tracks/.test(await page.locator('[data-testid="library-count"]').innerText()), 'review filter');
+    await page.locator('[data-testid="filter-links"]').click();
+    await waitFor(async () => /Showing 1 of 11 tracks/.test(await page.locator('[data-testid="library-count"]').innerText()), 'links filter');
+    assert.deepEqual(await rowTitles(page), ['Permission Granted']);
+    await page.locator('[data-testid="filter-all"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '11 tracks', 'all filter');
+    await page.waitForURL((url) => !url.searchParams.has('filter'));
+
+    const sort = page.locator('[data-testid="library-sort"]');
+    await sort.selectOption('title');
+    await page.waitForURL('**/?sort=title');
+    await waitFor(async () => {
+      const titles = await rowTitles(page);
+      const sorted = [...titles].sort((a, b) => a.localeCompare(b));
+      return titles.length === 11 && JSON.stringify(titles) === JSON.stringify(sorted);
+    }, 'title sort ascending');
+    const titleSorted = await rowTitles(page);
+    assert.equal(titleSorted[0], 'Afterglow');
+
+    await sort.selectOption('artist');
+    await page.waitForURL('**/?sort=artist');
+    await waitFor(async () => {
+      const artists = await page.locator('[data-testid^="track-row-"] [role="cell"] span.truncate.text-\\[12px\\]').allInnerTexts();
+      const sorted = [...artists].sort((a, b) => a.localeCompare(b));
+      return artists.length === 11 && JSON.stringify(artists) === JSON.stringify(sorted);
+    }, 'artist sort ascending');
+
+    await sort.selectOption('duration');
+    await page.waitForURL('**/?sort=duration');
+    await waitFor(async () => {
+      const clocks = await page.locator('[data-testid^="track-row-"] .track-duration').allInnerTexts();
+      const seconds = clocks.map(parseClock);
+      return seconds.length === 11 && seconds.every((value, index) => index === 0 || seconds[index - 1] >= value);
+    }, 'duration sort longest first');
+
+    await sort.selectOption('recent');
+    await page.waitForURL((url) => !url.searchParams.has('sort'));
+    // Typing in the library filter narrows the list and reads a real result count.
+    await filterInput.fill('mira sol');
+    await waitFor(async () => /Showing 3 of 11 tracks/.test(await page.locator('[data-testid="library-count"]').innerText()), 'artist text filter');
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '11 tracks', 'filters cleared again');
+  });
+
+  await step('playback, keyboard shortcuts, queue, and counted listening stats', async () => {
+    await page.locator('[data-testid="page-title"]').click();
+    const firstLight = trackRow(page, 'First Light');
+    await firstLight.locator('[data-testid^="track-play-"]').click();
+    const toggle = page.locator('[data-testid="player-toggle"]');
+    await waitFor(async () => (await toggle.getAttribute('aria-label')) === 'Pause', 'audio playing', 8000);
+    assert.match(await firstLight.getAttribute('class'), /is-current/);
+    assert.equal(parseClock(await page.locator('[data-testid="player-duration"]').innerText()), 14);
+    await waitFor(async () => parseClock(await page.locator('[data-testid="player-current-time"]').innerText()) >= 2, 'playhead advances', 12000);
+    assert.match(await page.locator('[data-testid="player-bar"]').innerText(), /First Light/);
+
+    // Space pauses and resumes when focus is not in a field or button.
+    await page.locator('[data-testid="page-title"]').click();
+    await page.keyboard.press('Space');
+    await waitFor(async () => (await toggle.getAttribute('aria-label')) === 'Play', 'Space pauses');
+    const pausedAt = await page.locator('[data-testid="player-current-time"]').innerText();
+    await page.waitForTimeout(700);
+    assert.equal(await page.locator('[data-testid="player-current-time"]').innerText(), pausedAt, 'playhead holds while paused');
+    await page.keyboard.press('Space');
+    await waitFor(async () => (await toggle.getAttribute('aria-label')) === 'Pause', 'Space resumes');
+
+    // M mutes and unmutes.
+    await page.keyboard.press('m');
+    await waitFor(async () => (await page.getByRole('button', { name: 'Unmute' }).count()) > 0, 'M mutes');
+    await page.keyboard.press('m');
+    await waitFor(async () => (await page.getByRole('button', { name: 'Mute' }).count()) > 0, 'M unmutes');
+
+    // Arrow keys seek ±5 s (clamped at the start).
+    await page.keyboard.press('ArrowLeft');
+    await waitFor(async () => parseClock(await page.locator('[data-testid="player-current-time"]').innerText()) === 0, 'ArrowLeft seeks back');
+    await page.keyboard.press('ArrowRight');
+    await waitFor(async () => parseClock(await page.locator('[data-testid="player-current-time"]').innerText()) >= 4, 'ArrowRight seeks forward');
+
+    // Listen past the counting threshold (min(30 s, half of 14 s) = 7 s of real playback
+    // time, accumulated across the pause/resume above), then pause.
+    await waitFor(async () => parseClock(await page.locator('[data-testid="player-current-time"]').innerText()) >= 11, 'listened past the counting threshold', 30000);
+    await page.locator('[data-testid="page-title"]').click();
+    await page.keyboard.press('Space');
+    await waitFor(async () => (await toggle.getAttribute('aria-label')) === 'Play', 'paused after listening');
+    const stats = await waitFor(async () => {
+      const payload = await getJson(baseUrl, '/api/stats');
+      return payload.summary.totalPlays === 1 ? payload : null;
+    }, 'stats counted the play after pause', 8000);
+    assert.equal(stats.topTracks[0].title, 'First Light');
+    assert.ok(stats.summary.listeningMs >= 7000, `listening time ${stats.summary.listeningMs} ms`);
+
+    // Queue: add one track to the end, queue another to play next.
+    await openRowMenu(page, 'Afterglow');
+    await chooseMenuItem(page, 'Add to queue');
+    await openRowMenu(page, 'Salt Air');
+    await chooseMenuItem(page, 'Play next');
+    await page.locator('[data-testid="open-queue"]').click();
+    await page.waitForURL('**/now-playing');
+    assert.equal(await page.locator('[data-testid="now-playing-title"]').innerText(), 'First Light');
+    assert.equal(await page.locator('[data-testid="queue-list"] [data-testid^="queue-item-"]').count(), 13);
+
+    // Next plays the "Play next" track.
+    await page.getByRole('button', { name: 'Next track' }).first().click();
+    await waitFor(async () => (await page.locator('[data-testid="now-playing-title"]').innerText()) === 'Salt Air', 'Next plays queued track', 8000);
+    await waitFor(async () => (await page.locator('[data-testid="now-playing-toggle"]').getAttribute('aria-label')) === 'Pause', 'queued track is playing', 8000);
+    await page.waitForTimeout(500);
+    await page.locator('[data-testid="now-playing-toggle"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="now-playing-toggle"]').getAttribute('aria-label')) === 'Play', 'paused on Now Playing');
+    // "Play next" inserted a Salt Air entry immediately after First Light (queue index 11),
+    // ahead of the copy that was already in the library queue.
+    const currentQueueItem = page.locator('[data-testid="queue-item-11"]');
+    assert.equal(await currentQueueItem.getAttribute('aria-current'), 'true');
+    assert.match(await currentQueueItem.innerText(), /Salt Air[\s\S]*Now playing/);
+
+    // Remove one queue entry, then clear the rest.
+    await page.getByRole('button', { name: /^Remove .* from queue$/ }).first().click();
+    await waitFor(async () => (await page.locator('[data-testid="queue-list"] [data-testid^="queue-item-"]').count()) === 12, 'queue item removed');
+    await page.locator('[data-testid="clear-queue"]').click();
+    await page.waitForSelector('[data-testid="now-playing-empty-state"]');
+    assert.equal(await page.locator('[data-testid="queue-list"]').count(), 0);
+  });
+
+  await step('playlist create, add, reorder, remove, edit, play, and delete', async () => {
+    await gotoPage(page, baseUrl, '/playlists');
+    await page.waitForSelector('[data-testid="playlists-empty-state"]');
+    await page.locator('[data-testid="new-playlist"]').click();
+    await page.waitForSelector('[data-testid="playlist-dialog"]');
+    await page.locator('#playlist-name').fill('Late night orbit');
+    await page.locator('#playlist-description').fill('Quiet listening after hours');
+    await page.locator('[data-testid="save-playlist"]').click();
+    await page.waitForURL(/\/playlists\/\d+$/);
+    // A new playlist is empty, so the track table is replaced by the add-tracks panel.
+    await page.waitForSelector('[data-testid="add-track-search"]');
+    assert.equal(await page.locator('[data-testid="page-title"]').innerText(), 'Late night orbit');
+    assert.equal(await page.locator('[data-testid="playlist-tracklist"]').count(), 0);
+
+    const addSearch = page.locator('[data-testid="add-track-search"]');
+    await addSearch.fill('afterglow');
+    await page.locator('[data-testid="add-track-results"] button').first().click();
+    await waitFor(async () => (await rowTitles(page, '[data-testid="playlist-tracklist"]')).includes('Afterglow'), 'Afterglow added');
+    await addSearch.fill('first light');
+    await page.locator('[data-testid="add-track-results"] button').first().click();
+    await waitFor(async () => (await rowTitles(page, '[data-testid="playlist-tracklist"]')).length === 2, 'First Light added');
+    assert.deepEqual(await rowTitles(page, '[data-testid="playlist-tracklist"]'), ['Afterglow', 'First Light']);
+
+    // Reorder: move First Light up.
+    await openRowMenu(page, 'First Light', '[data-testid="playlist-tracklist"]');
+    await chooseMenuItem(page, 'Move up');
+    await waitFor(async () => {
+      const titles = await rowTitles(page, '[data-testid="playlist-tracklist"]');
+      return JSON.stringify(titles) === JSON.stringify(['First Light', 'Afterglow']);
+    }, 'playlist reordered');
+
+    // Remove Afterglow from the playlist (track stays in the library).
+    await openRowMenu(page, 'Afterglow', '[data-testid="playlist-tracklist"]');
+    await chooseMenuItem(page, 'Remove from playlist');
+    await waitFor(async () => {
+      const titles = await rowTitles(page, '[data-testid="playlist-tracklist"]');
+      return JSON.stringify(titles) === JSON.stringify(['First Light']);
+    }, 'Afterglow removed from playlist');
+
+    // Edit name and description.
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.waitForSelector('[data-testid="playlist-dialog"]');
+    await page.locator('#playlist-name').fill('Night orbit');
+    await page.locator('#playlist-description').fill('Slower songs for late hours');
+    await page.locator('[data-testid="save-playlist"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="page-title"]').innerText()) === 'Night orbit', 'playlist renamed');
+
+    // Play the playlist and pause.
+    await page.locator('[data-testid="play-playlist"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="player-toggle"]').getAttribute('aria-label')) === 'Pause', 'playlist playing', 8000);
+    assert.match(await page.locator('[data-testid="player-bar"]').innerText(), /First Light/);
+    await page.locator('[data-testid="player-toggle"]').click();
+
+    // Delete with confirmation.
+    await page.locator('[data-testid="delete-playlist"]').click();
+    await page.waitForSelector('[data-testid="delete-playlist-dialog"]');
+    await page.locator('[data-testid="confirm-delete-playlist"]').click();
+    await page.waitForURL('**/playlists');
+    await page.waitForSelector('[data-testid="playlists-empty-state"]');
+    const library = await getJson(baseUrl, '/api/library');
+    assert.equal(library.tracks.length, 11);
+    assert.equal(library.playlists.length, 0);
+  });
+
+  await step('create a playlist from a track row menu and find it with search', async () => {
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    await openRowMenu(page, 'Night Ferry');
+    await chooseMenuItem(page, 'New playlist…');
+    await page.waitForSelector('[data-testid="playlist-dialog"]');
+    await page.locator('#playlist-name').fill('Ferry finds');
+    await page.locator('[data-testid="save-playlist"]').click();
+    await page.waitForSelector('[data-testid="playlist-dialog"]', { state: 'hidden' });
+    await gotoPage(page, baseUrl, '/playlists');
+    await page.waitForSelector('[data-testid="playlist-grid"]');
+    const card = page.locator('[data-testid^="playlist-card-"]').filter({ hasText: 'Ferry finds' });
+    await card.waitFor();
+    assert.match(await card.innerText(), /1 track/);
+  });
+
+  await step('global search: Ctrl+K, grouped results, playlists, empty results, Escape', async () => {
+    await gotoPage(page, baseUrl, '/stats');
+    await page.waitForSelector('[data-testid="stats-content"]');
+    await page.keyboard.press('Control+k');
+    await page.waitForURL('**/search');
+    const input = page.locator('[data-testid="search-input"]');
+    await waitFor(async () => (await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))) === 'search-input', 'Ctrl+K focuses search');
+
+    await input.fill('tidal');
+    await page.waitForSelector('[data-testid="search-results"]');
+    await waitFor(async () => /for “tidal”/.test(await page.locator('[data-testid="search-count"]').innerText()), 'search results counted');
+    const resultsText = await page.locator('[data-testid="search-results"]').innerText();
+    assert.match(resultsText, /Tracks/);
+    assert.match(resultsText, /Albums/);
+    assert.match(resultsText, /Afterglow/);
+    assert.match(resultsText, /Salt Air/);
+    const searchTrackTitles = await rowTitles(page, '[data-testid="search-tracklist"]');
+    assert.deepEqual(searchTrackTitles, ['Afterglow', 'Salt Air', 'Night Ferry']);
+    assert.equal(await page.locator('[data-testid="search-results"] [data-testid^="album-card-"]').count(), 1);
+
+    // Escape clears the query and returns to the start panel.
+    await input.press('Escape');
+    await waitFor(async () => (await input.inputValue()) === '', 'Escape clears search');
+
+    await input.fill('ferry finds');
+    await page.waitForSelector('[data-testid="search-results"]');
+    await waitFor(async () => /Ferry finds/.test(await page.locator('[data-testid="search-results"]').innerText()), 'playlist found in search');
+
+    await input.fill('soft signals');
+    await waitFor(async () => (await page.locator('[data-testid="search-results"] [data-testid^="album-card-"]').count()) === 1, 'album result for soft signals');
+    assert.match(await page.locator('[data-testid="search-results"]').innerText(), /Soft Signals/);
+
+    await input.fill('zzzzqqq');
+    await page.waitForSelector('[data-testid="search-no-results"]');
+    assert.match(await page.locator('[data-testid="search-no-results"]').innerText(), /Nothing matched/);
+    await page.locator('[data-testid="search-clear"]').click();
+    await waitFor(async () => (await input.inputValue()) === '', 'clear button empties search');
+  });
+
+  await step('metadata editor fixes flagged tracks, validates input, and updates albums', async () => {
+    // Inline validation on the full library: a title is required.
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '11 tracks', 'full library before validation');
+    await openRowMenu(page, 'First Light');
+    await chooseMenuItem(page, 'Edit metadata');
+    await page.waitForSelector('[data-testid="metadata-dialog"]');
+    await page.locator('[data-testid="meta-title"]').fill('');
+    await page.locator('[data-testid="save-metadata"]').click();
+    await page.waitForSelector('[data-testid="metadata-error"]');
+    assert.match(await page.locator('[data-testid="metadata-error"]').innerText(), /Add a title before saving/);
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
+
+    // Fix Silver Thread: add album, track number, year, genre, and cover art.
+    await gotoPage(page, baseUrl, '/?filter=review');
+    await page.waitForSelector('[data-testid="library-count"]');
+    await waitFor(async () => /Showing 2 of 11 tracks/.test(await page.locator('[data-testid="library-count"]').innerText()), 'review list shows two tracks');
+    await openRowMenu(page, 'Silver Thread');
+    await chooseMenuItem(page, 'Edit metadata');
+    await page.waitForSelector('[data-testid="metadata-dialog"]');
+    assert.match(await page.locator('[data-testid="metadata-dialog"]').innerText(), /Needs review/);
+    assert.equal(await page.locator('[data-testid="meta-title"]').inputValue(), 'Silver Thread');
+    assert.equal(await page.locator('[data-testid="meta-artist"]').inputValue(), 'The Lantern Set');
+    await page.locator('[data-testid="meta-album"]').fill('Night Atlas');
+    await page.locator('[data-testid="meta-track"]').fill('10');
+    await page.locator('[data-testid="meta-year"]').fill('2023');
+    await page.locator('[data-testid="meta-genre"]').fill('Ambient');
+    await page.locator('[data-testid="cover-file-input"]').setInputFiles(path.join(ROOT, 'fixtures', 'music', 'covers', 'tidal-bloom.png'));
+    await waitFor(async () => (await page.locator('[data-testid="metadata-dialog"] img').first().getAttribute('src') || '').startsWith('data:image'), 'cover preview shown');
+    await page.locator('[data-testid="save-metadata"]').click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden', timeout: 20000 });
+    await waitFor(async () => /Showing 1 of 11 tracks/.test(await page.locator('[data-testid="library-count"]').innerText()), 'Silvers Thread left the review queue');
+
+    // Fix Track 09: title, artist, album, track, year, genre.
+    await openRowMenu(page, 'Track 09');
+    await chooseMenuItem(page, 'Edit metadata');
+    await page.waitForSelector('[data-testid="metadata-dialog"]');
+    await page.locator('[data-testid="meta-title"]').fill('Drift Signal');
+    await page.locator('[data-testid="meta-artist"]').fill('Nova Vale');
+    await page.locator('[data-testid="meta-album"]').fill('Orbit Sketches');
+    await page.locator('[data-testid="meta-track"]').fill('9');
+    await page.locator('[data-testid="meta-year"]').fill('2024');
+    await page.locator('[data-testid="meta-genre"]').fill('Ambient');
+    await page.locator('[data-testid="save-metadata"]').click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden', timeout: 20000 });
+
+    // No review flags remain.
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '11 tracks', 'library shows 11 tracks after metadata fixes');
+    await trackRow(page, 'Drift Signal').first().waitFor({ state: 'visible' });
+    assert.equal(await page.locator('[data-testid="filter-review"] .chip-count').innerText(), '0');
+    assert.equal(await page.locator('.review-callout').count(), 0);
+    assert.equal(await page.locator('[data-testid^="track-row-"] .badge').filter({ hasText: 'Review' }).count(), 0);
+    assert.equal(await trackRow(page, 'Drift Signal').count(), 1);
+    assert.equal(await trackRow(page, 'Silver Thread').count(), 1);
+
+    const library = await getJson(baseUrl, '/api/library');
+    const silver = library.tracks.find((track) => track.title === 'Silver Thread');
+    assert.equal(silver.album, 'Night Atlas');
+    assert.equal(silver.trackNumber, 10);
+    assert.equal(silver.year, 2023);
+    assert.equal(silver.genre, 'Ambient');
+    assert.equal(silver.coverUrl !== null, true);
+    assert.equal(silver.needsReview, false);
+    assert.equal(silver.metadataConfidence, 100);
+    const drift = library.tracks.find((track) => track.title === 'Drift Signal');
+    assert.equal(drift.artist, 'Nova Vale');
+    assert.equal(drift.album, 'Orbit Sketches');
+    assert.equal(drift.needsReview, false);
+    assert.equal(library.tracks.length, 11);
+
+    // The new album appears in Albums and groups the track.
+    await gotoPage(page, baseUrl, '/albums');
+    await page.waitForSelector('[data-testid="album-grid"]');
+    const nightAtlas = page.locator('[data-testid^="album-card-"]').filter({ hasText: 'Night Atlas' });
+    await nightAtlas.waitFor();
+    assert.match(await nightAtlas.innerText(), /The Lantern Set/);
+    assert.match(await nightAtlas.innerText(), /1 track/);
+    await nightAtlas.click();
+    await page.waitForURL('**/albums/*');
+    await page.waitForSelector('[data-testid="album-tracklist"]');
+    assert.deepEqual(await rowTitles(page, '[data-testid="album-tracklist"]'), ['Silver Thread']);
+    await page.locator('[data-testid="play-album"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="player-toggle"]').getAttribute('aria-label')) === 'Pause', 'album plays', 8000);
+    await page.locator('[data-testid="player-toggle"]').click();
+    await gotoPage(page, baseUrl, '/albums');
+    await page.locator('[data-testid^="album-card-"]').filter({ hasText: 'Orbit Sketches' }).click();
+    await page.waitForSelector('[data-testid="album-tracklist"]');
+    await waitFor(async () => (await rowTitles(page, '[data-testid="album-tracklist"]')).length === 4, 'Orbit Sketches now has 4 tracks');
+  });
+
+  await step('stats page shows real listening data with a 14-day chart', async () => {
+    await gotoPage(page, baseUrl, '/stats');
+    await page.waitForSelector('[data-testid="stats-content"]');
+    const total = Number(await page.locator('[data-testid="stat-total-plays"]').innerText());
+    assert.ok(total >= 1, `expected at least one counted play, saw ${total}`);
+    assert.notEqual((await page.locator('[data-testid="stat-listening-time"]').innerText()).trim(), '');
+    assert.match(await page.locator('[data-testid="top-tracks"]').innerText(), /First Light/);
+    assert.equal(await page.locator('[data-testid="daily-chart"] > div').count(), 14);
+    assert.ok((await page.locator('[data-testid="recent-plays"] li').count()) >= 1);
+  });
+
+  await step('settings: MP3 conversion toggle, JSON backup export, and folder move', async () => {
+    await gotoPage(page, baseUrl, '/settings', '[data-testid="library-dir"]');
+    const convert = page.locator('[data-testid="convert-toggle"]');
+    assert.equal(await convert.getAttribute('data-state'), 'checked');
+    await convert.click();
+    await waitFor(async () => (await convert.getAttribute('data-state')) === 'unchecked', 'conversion toggle off');
+    await page.waitForTimeout(400);
+    let settings = await getJson(baseUrl, '/api/settings');
+    assert.equal(settings.convertToMp3, false);
+    await convert.click();
+    await waitFor(async () => (await convert.getAttribute('data-state')) === 'checked', 'conversion toggle on');
+
+    // Backup download.
+    const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
+    await page.locator('[data-testid="export-backup"]').click();
+    const download = await downloadPromise;
+    assert.match(download.suggestedFilename(), /^galaxy-music-backup-\d{4}-\d{2}-\d{2}\.json$/);
+    const backupPath = path.join(root, 'backup.json');
+    await download.saveAs(backupPath);
+    const backup = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
+    assert.equal(backup.format, 'galaxy-music-library-backup');
+    assert.equal(backup.tracks.length, 11);
+    assert.ok(backup.albums.some((album) => album.title === 'Night Atlas'));
+    assert.ok(backup.playlists.some((playlist) => playlist.name === 'Ferry finds'));
+    assert.ok(backup.plays.length >= 1);
+
+    // Move the managed library folder.
+    const nextLibrary = path.join(root, 'Moved Music', 'Galaxy Library');
+    await page.locator('[data-testid="open-change-folder"]').click();
+    await page.waitForSelector('[data-testid="move-folder-dialog"]');
+    await page.locator('[data-testid="new-library-path"]').fill(nextLibrary);
+    await page.locator('[data-testid="confirm-move-folder"]').click();
+    await page.waitForSelector('[data-testid="move-folder-dialog"]', { state: 'hidden', timeout: 20000 });
+    await waitFor(async () => (await page.locator('[data-testid="library-dir"]').innerText()).replace(/\s+/g, ' ').includes('Moved Music'), 'library dir updated in UI');
+    settings = await getJson(baseUrl, '/api/settings');
+    assert.equal(settings.libraryDir, nextLibrary);
+    const movedLibrary = await getJson(baseUrl, '/api/library');
+    assert.equal(movedLibrary.tracks.length, 11);
+    const audio = await fetch(`${baseUrl}/api/tracks/${movedLibrary.tracks[0].id}/audio`, { headers: { Range: 'bytes=0-99' } });
+    assert.equal(audio.status, 206);
+    assert.ok(fs.existsSync(nextLibrary));
+  });
+
+  await step('no browser console errors during the core journey', async () => {
+    assert.deepEqual(phaseOneErrors, []);
+  });
+
+  console.log('\nPhase 2 — restart persistence');
+
+  await step('library, playlists, metadata edits, settings, and stats survive a server restart', async () => {
+    const beforeStats = await getJson(baseUrl, '/api/stats');
+    await app.close();
+    app = createGalaxyServer({ dataDir, port: 0, offline: true });
+    await app.start(0);
+    baseUrl = app.url;
+    await page.goto(baseUrl + '/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="library-count"]', { timeout: 15000 });
+    await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '11 tracks', 'library persisted');
+    assert.equal(await trackRow(page, 'Drift Signal').count(), 1);
+    assert.equal(await trackRow(page, 'Silver Thread').count(), 1);
+
+    await gotoPage(page, baseUrl, '/albums');
+    await page.waitForSelector('[data-testid="album-grid"]');
+    assert.equal(await page.locator('[data-testid^="album-card-"]').filter({ hasText: 'Night Atlas' }).count(), 1);
+
+    await gotoPage(page, baseUrl, '/playlists');
+    await page.waitForSelector('[data-testid="playlist-grid"]');
+    assert.equal(await page.locator('[data-testid^="playlist-card-"]').filter({ hasText: 'Ferry finds' }).count(), 1);
+
+    await gotoPage(page, baseUrl, '/stats');
+    await page.waitForSelector('[data-testid="stats-content"]');
+    assert.equal(Number(await page.locator('[data-testid="stat-total-plays"]').innerText()), beforeStats.summary.totalPlays);
+    const afterStats = await getJson(baseUrl, '/api/stats');
+    assert.equal(afterStats.summary.totalPlays, beforeStats.summary.totalPlays);
+    assert.equal(afterStats.summary.listeningMs, beforeStats.summary.listeningMs);
+
+    await gotoPage(page, baseUrl, '/settings', '[data-testid="library-dir"]');
+    assert.ok((await page.locator('[data-testid="library-dir"]').innerText()).includes('Moved Music'));
+  });
+
+  await step('clear listening history from Stats with confirmation', async () => {
+    await gotoPage(page, baseUrl, '/stats');
+    await page.waitForSelector('[data-testid="stats-content"]');
+    await page.locator('[data-testid="open-clear-stats"]').click();
+    await page.waitForSelector('[data-testid="clear-stats-dialog"]');
+    await page.locator('[data-testid="confirm-clear-stats"]').click();
+    await page.waitForSelector('[data-testid="stats-empty-state"]', { timeout: 10000 });
+    const stats = await getJson(baseUrl, '/api/stats');
+    assert.equal(stats.summary.totalPlays, 0);
+    assert.equal(stats.summary.listeningMs, 0);
+    const library = await getJson(baseUrl, '/api/library');
+    assert.equal(library.tracks.length, 11);
+  });
+
+  console.log('\nPhase 3 — responsive checks at 375 px');
+
+  await step('mobile layout: no horizontal overflow, drawer navigation, and player stickiness', async () => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const routes = ['/', '/albums', '/playlists', '/search', '/add', '/now-playing', '/stats', '/settings'];
+    for (const route of routes) {
+      await gotoPage(page, baseUrl, route);
+      await page.waitForTimeout(450);
+      const metrics = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        sidebarDisplay: getComputedStyle(document.querySelector('aside.sidebar')).display,
+        headerDisplay: getComputedStyle(document.querySelector('header.mobile-header')).display,
+      }));
+      assert.ok(metrics.scrollWidth <= metrics.innerWidth + 1, `${route} overflows horizontally: ${metrics.scrollWidth} > ${metrics.innerWidth}`);
+      assert.equal(metrics.sidebarDisplay, 'none', 'desktop sidebar is hidden at 375');
+      assert.notEqual(metrics.headerDisplay, 'none', 'mobile header is visible at 375');
+      assert.equal(await page.locator('[data-testid="player-bar"]').isVisible(), true, 'player bar visible on mobile');
+    }
+    // Drawer navigation.
+    await gotoPage(page, baseUrl, '/');
+    await page.locator('[data-testid="open-mobile-nav"]').click();
+    await page.getByRole('dialog', { name: 'Navigation' }).waitFor({ state: 'visible' });
+    await page.getByRole('dialog', { name: 'Navigation' }).getByRole('link', { name: 'Albums' }).click();
+    await page.waitForURL('**/albums');
+    await page.waitForSelector('[data-testid="album-grid"]');
+    await page.getByRole('dialog', { name: 'Navigation' }).waitFor({ state: 'hidden' });
+    // Library list at 375: rows fit and the track can be played.
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(overflow <= 1, `library rows overflow at 375: ${overflow}px`);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  await step('screenshots-only smoke: 768 px tablet has no horizontal overflow', async () => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    for (const route of ['/', '/albums', '/add', '/stats', '/settings']) {
+      await gotoPage(page, baseUrl, route);
+      await page.waitForTimeout(400);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert.ok(overflow <= 1, `${route} overflows horizontally at 768: ${overflow}px`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  console.log('\nPhase 4 — 1000-track library in the UI');
+
+  const scaleDataDir = tempDir('galaxy-e2e-scale-');
+  let scaleApp;
+  let scalePage;
+  try {
+    seedThousandTracks(scaleDataDir);
+    scaleApp = createGalaxyServer({ dataDir: scaleDataDir, port: 0, offline: true });
+    await scaleApp.start(0);
+    const scaleUrl = scaleApp.url;
+    scalePage = attachErrorCollection(await context.newPage(), scalePageErrors);
+
+    await step('1000 tracks: virtualized list, fast search, sort, and album grid', async () => {
+      const started = performance.now();
+      await scalePage.goto(`${scaleUrl}/`, { waitUntil: 'domcontentloaded' });
+      await scalePage.waitForSelector('[data-testid="library-count"]', { timeout: 15000 });
+      await waitFor(async () => (await scalePage.locator('[data-testid="library-count"]').innerText()) === '1000 tracks', '1000 tracks listed', 15000);
+      await scalePage.waitForSelector('[data-testid="library-tracklist-scroll"]');
+      const loadMs = performance.now() - started;
+      assert.ok(loadMs < 6000, `1000-track library took ${Math.round(loadMs)} ms to render`);
+
+      const rendered = await scalePage.locator('[data-testid^="track-row-"]').count();
+      assert.ok(rendered >= 8 && rendered < 80, `virtualized window rendered ${rendered} rows (expected a window, not 1000)`);
+      assert.equal(await scalePage.locator('[data-testid="library-tracklist"]').getAttribute('aria-rowcount'), '1001');
+
+      // Search narrows instantly while typing.
+      const filter = scalePage.locator('[data-testid="library-filter-input"]');
+      const searchStarted = performance.now();
+      await filter.fill('aurora');
+      await waitFor(async () => /Showing 143 of 1000 tracks/.test(await scalePage.locator('[data-testid="library-count"]').innerText()), 'aurora filter count', 5000);
+      const searchMs = performance.now() - searchStarted;
+      assert.ok(searchMs < 2500, `filtering 1000 tracks took ${Math.round(searchMs)} ms`);
+      const auroraRows = await scalePage.locator('[data-testid^="track-row-"]').count();
+      assert.ok(auroraRows >= 8 && auroraRows < 80, 'filtered list is still virtualized');
+      await scalePage.getByRole('button', { name: 'Clear filters' }).click();
+      await waitFor(async () => (await scalePage.locator('[data-testid="library-count"]').innerText()) === '1000 tracks', 'filter cleared at 1000');
+
+      // Sorting by title puts Track 0001 first.
+      const sort = scalePage.locator('[data-testid="library-sort"]');
+      const sortStarted = performance.now();
+      await sort.selectOption('title');
+      await waitFor(async () => {
+        const titles = await rowTitles(scalePage);
+        return titles.length > 0 && titles[0] === 'Track 0001 Aurora';
+      }, 'title sort on 1000 tracks', 5000);
+      const sortMs = performance.now() - sortStarted;
+      assert.ok(sortMs < 2500, `sorting 1000 tracks took ${Math.round(sortMs)} ms`);
+
+      // Scroll the virtualized list to the end: the last track renders.
+      const scroller = scalePage.locator('[data-testid="library-tracklist-scroll"]');
+      await scroller.evaluate((element) => {
+        element.scrollTop = element.scrollHeight;
+      });
+      await waitFor(async () => (await scalePage.locator('[data-testid="track-row-1000"]').count()) === 1, 'last track renders after scroll', 5000);
+      const bottomTitle = await scalePage.locator('[data-testid="track-row-1000"] .track-title-btn').innerText();
+      assert.equal(bottomTitle, 'Track 1000 Drift');
+      const renderedAtBottom = await scalePage.locator('[data-testid^="track-row-"]').count();
+      assert.ok(renderedAtBottom < 80, 'virtualized list still windows its rows at the bottom');
+
+      // Albums: 100 cards, no errors.
+      await gotoPage(scalePage, scaleUrl, '/albums');
+      await scalePage.waitForSelector('[data-testid="album-grid"]');
+      assert.equal(await scalePage.locator('[data-testid^="album-card-"]').count(), 100);
+
+      // Search page on 1000 tracks: searching "aurora" returns 143 tracks quickly.
+      await gotoPage(scalePage, scaleUrl, '/search');
+      const searchInput = scalePage.locator('[data-testid="search-input"]');
+      const pageSearchStarted = performance.now();
+      await searchInput.fill('aurora');
+      await scalePage.waitForSelector('[data-testid="search-results"]', { timeout: 8000 });
+      await waitFor(async () => /143 results for “aurora”/.test(await scalePage.locator('[data-testid="search-count"]').innerText()), 'search count 143', 5000);
+      const pageSearchMs = performance.now() - pageSearchStarted;
+      assert.ok(pageSearchMs < 2500, `search page query took ${Math.round(pageSearchMs)} ms`);
+      const searchRendered = await scalePage.locator('[data-testid="search-tracklist"] [data-testid^="track-row-"]').count();
+      assert.ok(searchRendered < 80, 'search results are virtualized');
+    });
+
+  } finally {
+    if (scalePage && !scalePage.isClosed()) await scalePage.close().catch(() => {});
+    if (scaleApp) await scaleApp.close().catch(() => {});
+    fs.rmSync(scaleDataDir, { recursive: true, force: true });
+  }
+
+  await step('1000-track phase produced no browser console errors', async () => {
+    assert.deepEqual(scalePageErrors, []);
+  });
+
+  await browser.close();
+  browser = null;
+  await app.close();
+  process.env.GALAXY_YTDLP = '';
+  delete process.env.GALAXY_YTDLP;
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(stubsDir, { recursive: true, force: true });
+
+  const totalMs = Date.now() - startedAt;
+  console.log(`\nE2E complete: ${results.length} checks passed in ${(totalMs / 1000).toFixed(1)} s`);
+}
+
+main().catch(async (error) => {
+  console.error('\nE2E FAILED');
+  if (error?.stack) console.error(error.stack);
+  else console.error(error);
+  if (browser) await browser.close().catch(() => {});
+  // Exit promptly: a failed step leaves an in-process server listening, and an
+  // open handle would otherwise keep Node alive forever.
+  process.exit(1);
+});

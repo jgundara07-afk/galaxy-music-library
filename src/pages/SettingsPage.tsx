@@ -1,0 +1,364 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import * as RadixSwitch from '@radix-ui/react-switch';
+import {
+  AlertTriangle,
+  Database,
+  Download,
+  FolderInput,
+  FolderOpen,
+  HardDrive,
+  LoaderCircle,
+  RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { api, ApiError } from '../lib/api';
+import { LIBRARY_KEY, SETTINGS_KEY } from '../lib/queries';
+import { useUiStore } from '../lib/uiStore';
+import type { SettingsData } from '../lib/types';
+import { AppDialog } from '../components/Dialog';
+import { PageTransition } from '../components/Page';
+import { ErrorState, LoadingState } from '../components/States';
+
+function apiMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) return [error.message, error.recovery].filter(Boolean).join(' ');
+  return fallback;
+}
+
+export function SettingsPage() {
+  const queryClient = useQueryClient();
+  const showToast = useUiStore((state) => state.showToast);
+  const { data: settings, isPending, isError, error, refetch } = useQuery<SettingsData>({
+    queryKey: SETTINGS_KEY,
+    queryFn: api.settings,
+    staleTime: 30_000,
+  });
+
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [nextPath, setNextPath] = useState('');
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  useEffect(() => {
+    if (moveOpen && settings) {
+      setNextPath(settings.libraryDir);
+      setMoveError(null);
+    }
+  }, [moveOpen, settings]);
+
+  const convertMutation = useMutation({
+    mutationFn: (convertToMp3: boolean) => api.updateSettings({ convertToMp3 }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(SETTINGS_KEY, updated);
+      showToast(updated.convertToMp3 ? 'Non-MP3 files will be converted to MP3 on import.' : 'Original formats will be kept in your library folder.', 'success');
+    },
+    onError: (err: unknown) => showToast(apiMessage(err, 'That setting could not be saved. Try again.'), 'error'),
+  });
+
+  const moveMutation = useMutation({
+    mutationFn: (path: string) => api.moveLibraryFolder(path),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(SETTINGS_KEY, updated);
+      void queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
+      setMoveOpen(false);
+      showToast(`Library folder moved. ${updated.moved} ${updated.moved === 1 ? 'file was' : 'files were'} relocated.`, 'success');
+    },
+    onError: (err: unknown) => setMoveError(apiMessage(err, 'The library folder could not be changed. Nothing was moved; try again.')),
+  });
+
+  const openFolderMutation = useMutation({
+    mutationFn: (target: 'library' | 'data') => api.openFolder(target),
+    onSuccess: (result) => showToast(result.opened ? `Opened ${result.path} in File Explorer.` : `Folder path: ${result.path}`, 'info'),
+    onError: (err: unknown) => showToast(apiMessage(err, 'The folder could not be opened.'), 'error'),
+  });
+
+  const submitMove = (event: FormEvent) => {
+    event.preventDefault();
+    const clean = nextPath.trim();
+    if (!clean) {
+      setMoveError('Enter the full path of the folder where the library should live.');
+      return;
+    }
+    setMoveError(null);
+    moveMutation.mutate(clean);
+  };
+
+  const exportBackup = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { blob, filename } = await api.backup();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast(`Backup download started: ${filename}`, 'success');
+    } catch (err) {
+      showToast(apiMessage(err, 'The backup could not be created. Try again.'), 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  if (isPending) {
+    return (
+      <PageTransition>
+        <header className="mb-7">
+          <div className="eyebrow mb-2">Preferences</div>
+          <h1 className="page-title">Settings</h1>
+        </header>
+        <LoadingState label="Loading settings" />
+      </PageTransition>
+    );
+  }
+
+  if (isError || !settings) {
+    return (
+      <PageTransition>
+        <header className="mb-7">
+          <div className="eyebrow mb-2">Preferences</div>
+          <h1 className="page-title">Settings</h1>
+        </header>
+        <ErrorState
+          title="Settings could not be loaded"
+          message={error instanceof ApiError ? error.message : 'Your settings could not be loaded.'}
+          recovery={error instanceof ApiError ? error.recovery : 'Make sure the app is still running, then try again.'}
+          onRetry={() => void refetch()}
+        />
+      </PageTransition>
+    );
+  }
+
+  const moving = moveMutation.isPending;
+  const moveCount = 'moved' in settings && typeof (settings as SettingsData & { moved?: number }).moved === 'number' ? (settings as SettingsData & { moved?: number }).moved : null;
+  void moveCount;
+
+  return (
+    <PageTransition>
+      <header className="mb-7">
+        <div className="eyebrow mb-2">Preferences</div>
+        <h1 className="page-title" data-testid="page-title">
+          Settings
+        </h1>
+        <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-soft">
+          Everything here affects only this PC. Your library lives in a normal folder you can open, move, and back up.
+        </p>
+      </header>
+
+      <div className="flex max-w-4xl flex-col gap-6">
+        {/* Storage */}
+        <section className="panel px-5 py-5 sm:px-6" aria-labelledby="storage-heading">
+          <div className="flex items-center gap-2 text-glow">
+            <HardDrive size={18} aria-hidden="true" />
+            <h2 className="section-title" id="storage-heading">
+              Storage
+            </h2>
+          </div>
+          <p className="mt-1.5 text-[14px] leading-relaxed text-glow">
+            Your library folder holds the managed audio files. The catalog and covers stay in the app data folder.
+          </p>
+
+          <div className="mt-5 flex flex-col gap-5">
+            <div>
+              <div className="label">Library folder</div>
+              <div className="rounded-[8px] border border-line bg-ground px-3 py-2.5 font-mono text-[12px] leading-relaxed break-all text-ink" data-testid="library-dir">
+                {settings.libraryDir}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-3">
+                <button type="button" className="btn btn-secondary" onClick={() => setMoveOpen(true)} data-testid="open-change-folder">
+                  <FolderInput size={16} aria-hidden="true" />
+                  Change folder
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => openFolderMutation.mutate('library')}
+                  disabled={openFolderMutation.isPending}
+                >
+                  <FolderOpen size={16} aria-hidden="true" />
+                  Open folder
+                </button>
+              </div>
+              <p className="mt-2 text-[12px] leading-relaxed text-glow">
+                Changing the folder moves every managed track and its folders to the new location. If anything cannot be moved, the change is rolled
+                back.
+              </p>
+            </div>
+
+            <div className="h-px bg-line" />
+
+            <div>
+              <div className="flex items-center gap-2 text-[14px] font-semibold text-ink">
+                <Database size={16} className="text-glow" aria-hidden="true" />
+                Catalog and covers
+              </div>
+              <dl className="mt-2 grid gap-2 text-[12px] sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-x-4">
+                <dt className="font-mono text-glow">Data folder</dt>
+                <dd className="break-all font-mono text-ink" data-testid="data-dir">
+                  {settings.dataDir}
+                </dd>
+                <dt className="font-mono text-glow">Catalog file</dt>
+                <dd className="break-all font-mono text-ink">{settings.databasePath}</dd>
+                <dt className="font-mono text-glow">Covers folder</dt>
+                <dd className="break-all font-mono text-ink">{settings.coversDir}</dd>
+              </dl>
+              <div className="mt-3">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => openFolderMutation.mutate('data')}
+                  disabled={openFolderMutation.isPending}
+                >
+                  <FolderOpen size={15} aria-hidden="true" />
+                  Open data folder
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Importing */}
+        <section className="panel px-5 py-5 sm:px-6" aria-labelledby="importing-heading">
+          <div className="flex items-center gap-2 text-glow">
+            <SlidersHorizontal size={18} aria-hidden="true" />
+            <h2 className="section-title" id="importing-heading">
+              Importing
+            </h2>
+          </div>
+
+          <div className="mt-4 flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <label htmlFor="convert-toggle" className="text-[14px] font-semibold text-ink">
+                Convert non-MP3 files to MP3
+              </label>
+              <p className="mt-1 text-[14px] leading-relaxed text-glow">
+                FLAC, WAV, M4A, and other formats are converted to MP3 (320 kbps) on import so every track streams the same way. MP3 files are kept as
+                they are. Turn this off to keep original formats in your library folder.
+              </p>
+            </div>
+            <RadixSwitch.Root
+              id="convert-toggle"
+              className="switch-root mt-0.5"
+              checked={settings.convertToMp3}
+              onCheckedChange={(checked) => convertMutation.mutate(checked)}
+              disabled={convertMutation.isPending}
+              data-testid="convert-toggle"
+            >
+              <RadixSwitch.Thumb className="switch-thumb" />
+            </RadixSwitch.Root>
+          </div>
+
+          <div className="mt-5 h-px bg-line" />
+
+          <div className="mt-4">
+            <h3 className="text-[14px] font-semibold text-ink">Metadata review</h3>
+            <p className="mt-1 text-[14px] leading-relaxed text-glow">
+              Embedded tags are scored out of 100. When a track scores below 90, Galaxy asks MusicBrainz for a match. A match scoring above{' '}
+              {settings.autoFixThreshold} is applied automatically; anything weaker is left flagged as Needs review for you to confirm.
+            </p>
+          </div>
+        </section>
+
+        {/* Backup */}
+        <section className="panel px-5 py-5 sm:px-6" aria-labelledby="backup-heading">
+          <div className="flex items-center gap-2 text-glow">
+            <Download size={18} aria-hidden="true" />
+            <h2 className="section-title" id="backup-heading">
+              Backup
+            </h2>
+          </div>
+          <div className="mt-2 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <p className="max-w-2xl text-[14px] leading-relaxed text-glow">
+              Export a JSON catalog with your tracks, albums, playlists, settings, and listening stats. Audio files and cover images are not included;
+              copy your library and data folders to back those up.
+            </p>
+            <button type="button" className="btn btn-primary shrink-0" onClick={() => void exportBackup()} disabled={exporting} data-testid="export-backup">
+              {exporting ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}
+              {exporting ? 'Preparing…' : 'Export backup'}
+            </button>
+          </div>
+        </section>
+
+        {/* Privacy */}
+        <section className="panel px-5 py-5 sm:px-6" aria-labelledby="privacy-heading">
+          <div className="flex items-center gap-2 text-glow">
+            <ShieldCheck size={18} aria-hidden="true" />
+            <h2 className="section-title" id="privacy-heading">
+              Privacy
+            </h2>
+          </div>
+          <ul className="mt-3 flex flex-col gap-2 text-[14px] leading-relaxed text-glow">
+            <li>No account, no cloud sync, no sharing, and no social features. Your library and listening stats stay on this PC.</li>
+            <li>The local service only accepts connections from this PC (127.0.0.1) and rejects requests that come from other pages.</li>
+            <li>
+              MusicBrainz is contacted only when you look up metadata, or when an import has incomplete tags that need auto-fixing. Start the app
+              with <code className="font-mono text-[12px] text-ink">GALAXY_OFFLINE=1</code> to turn that lookup off.
+            </li>
+            <li>YouTube imports run only after you confirm you own the recording or have permission to download it. Only single video links are accepted.</li>
+          </ul>
+          <div className="mt-4 flex items-center gap-2 font-mono text-[12px] text-glow">
+            <RefreshCw size={13} aria-hidden="true" />
+            Galaxy Music Library {settings.version}
+          </div>
+        </section>
+      </div>
+
+      <AppDialog
+        open={moveOpen}
+        onOpenChange={(open) => {
+          if (!moving) setMoveOpen(open);
+        }}
+        title="Change library folder"
+        description="Choose a new home for your managed audio files. Existing tracks and their tags move with you."
+        testId="move-folder-dialog"
+        footer={
+          <>
+            <button type="button" className="btn btn-ghost" onClick={() => setMoveOpen(false)} disabled={moving}>
+              Cancel
+            </button>
+            <button type="submit" form="move-folder-form" className="btn btn-primary" disabled={moving} data-testid="confirm-move-folder">
+              {moving ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : <FolderInput size={16} aria-hidden="true" />}
+              {moving ? 'Moving files…' : 'Move library here'}
+            </button>
+          </>
+        }
+      >
+        <form id="move-folder-form" onSubmit={submitMove} className="flex flex-col gap-4" noValidate>
+          <div>
+            <label className="label" htmlFor="new-library-path">
+              Full folder path
+            </label>
+            <input
+              id="new-library-path"
+              className="field font-mono text-[12px]"
+              value={nextPath}
+              onChange={(event) => setNextPath(event.target.value)}
+              placeholder="D:\Music\Galaxy Library"
+              spellCheck={false}
+              autoComplete="off"
+              disabled={moving}
+              data-testid="new-library-path"
+            />
+          </div>
+          <ul className="flex flex-col gap-1.5 text-[12px] leading-relaxed text-glow">
+            <li>The folder is created if it does not exist. Choose a folder outside the current library folder.</li>
+            <li>Every managed track moves into the new folder with its artist and album structure. If a file cannot be moved, the library stays where it is.</li>
+            <li>Playlists, stats, and covers stay in the app data folder and keep working.</li>
+          </ul>
+          {moveError ? (
+            <div className="flex items-start gap-2 rounded-[8px] border border-line bg-raised px-3 py-2.5 text-[14px] text-rose" role="alert" data-testid="move-folder-error">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span>{moveError}</span>
+            </div>
+          ) : null}
+        </form>
+      </AppDialog>
+    </PageTransition>
+  );
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for the main Galaxy window. The UI is plain web content served from the bundled local server and needs no native Tauri APIs beyond the core defaults.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
