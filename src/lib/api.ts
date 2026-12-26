@@ -210,6 +210,14 @@ export const api = {
     vaultWatcher?: boolean;
     mcpWriteEnabled?: boolean;
     mcpPlaybackEnabled?: boolean;
+    researchLane?: 'local' | 'cloud' | 'none';
+    researchEndpoint?: string;
+    researchModel?: string;
+    researchCloudModel?: string;
+    researchCloudKey?: string;
+    researchCloudKeyClear?: boolean;
+    researchTrackCapCents?: number;
+    researchBatchCapCents?: number;
     storageBudgetGb?: number;
   }) =>
     request<SettingsData>('/api/settings', { method: 'PATCH', body: patch }),

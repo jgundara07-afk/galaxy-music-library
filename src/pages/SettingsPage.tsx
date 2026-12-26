@@ -76,6 +76,14 @@ export function SettingsPage() {
   const [inboxReport, setInboxReport] = useState<InboxScanReport | null>(null);
   const [budgetInput, setBudgetInput] = useState('0');
   const [budgetError, setBudgetError] = useState<string | null>(null);
+  const [researchLane, setResearchLane] = useState<'local' | 'cloud' | 'none'>('local');
+  const [researchEndpoint, setResearchEndpoint] = useState('http://127.0.0.1:11434');
+  const [researchModel, setResearchModel] = useState('');
+  const [researchCloudModel, setResearchCloudModel] = useState('qwen/qwen3-8b');
+  const [researchCloudKey, setResearchCloudKey] = useState('');
+  const [researchTrackCap, setResearchTrackCap] = useState('10');
+  const [researchBatchCap, setResearchBatchCap] = useState('100');
+  const [researchError, setResearchError] = useState<string | null>(null);
 
   useEffect(() => {
     if (settings) setInboxPath(settings.inboxDir);
@@ -85,6 +93,16 @@ export function SettingsPage() {
   useEffect(() => {
     if (settings?.storageBudgetGb !== undefined) setBudgetInput(String(settings.storageBudgetGb));
   }, [settings?.storageBudgetGb]);
+
+  useEffect(() => {
+    if (!settings) return;
+    setResearchLane(settings.researchLane || 'local');
+    setResearchEndpoint(settings.researchEndpoint || 'http://127.0.0.1:11434');
+    setResearchModel(settings.researchModel || '');
+    setResearchCloudModel(settings.researchCloudModel || 'qwen/qwen3-8b');
+    setResearchTrackCap(String(settings.researchTrackCapCents ?? 10));
+    setResearchBatchCap(String(settings.researchBatchCapCents ?? 100));
+  }, [settings]);
 
   const budgetMutation = useMutation({
     mutationFn: (gb: number) => api.updateSettings({ storageBudgetGb: gb }),
@@ -112,6 +130,47 @@ export function SettingsPage() {
     }
     setBudgetError(null);
     budgetMutation.mutate(Number(budgetInput.trim()));
+  };
+
+  const researchMutation = useMutation({
+    mutationFn: () => {
+      const trackCap = Number(researchTrackCap);
+      const batchCap = Number(researchBatchCap);
+      if (!Number.isFinite(trackCap) || trackCap < 0 || trackCap > 10000) throw new ApiError('Enter a per-track cost cap of 0 or more cents.', 'invalid', 'Use a number of cents, for example 10. Use 0 to block cloud requests.', 0);
+      if (!Number.isFinite(batchCap) || batchCap < 0 || batchCap > 10000) throw new ApiError('Enter a batch cost cap of 0 or more cents.', 'invalid', 'Use a number of cents, for example 100. Use 0 to block cloud requests.', 0);
+      const patch: Parameters<typeof api.updateSettings>[0] = {
+        researchLane,
+        researchEndpoint: researchEndpoint.trim(),
+        researchModel: researchModel.trim(),
+        researchCloudModel: researchCloudModel.trim(),
+        researchTrackCapCents: trackCap,
+        researchBatchCapCents: batchCap,
+      };
+      if (researchCloudKey.trim()) patch.researchCloudKey = researchCloudKey.trim();
+      return api.updateSettings(patch);
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(SETTINGS_KEY, updated);
+      setResearchCloudKey('');
+      setResearchError(null);
+      void queryClient.invalidateQueries({ queryKey: ['doctor'] });
+      void queryClient.invalidateQueries({ queryKey: ['enrichment-status'] });
+      showToast(
+        updated.researchLane === 'none'
+          ? 'Research lane set to no model. Deterministic rules and official sources still run.'
+          : updated.researchLane === 'cloud'
+            ? 'Research lane set to OpenRouter cloud. Requests stop at your cost caps.'
+            : 'Research lane set to local model. Only a loopback endpoint on this PC is used.',
+        'success',
+      );
+    },
+    onError: (err: unknown) => setResearchError(apiMessage(err, 'The research settings could not be saved. Check the endpoint, model and cost caps.')),
+  });
+
+  const submitResearch = (event: FormEvent) => {
+    event.preventDefault();
+    setResearchError(null);
+    researchMutation.mutate();
   };
 
   const inboxDirMutation = useMutation({
@@ -249,6 +308,15 @@ export function SettingsPage() {
   const moving = moveMutation.isPending;
   const moveCount = 'moved' in settings && typeof (settings as SettingsData & { moved?: number }).moved === 'number' ? (settings as SettingsData & { moved?: number }).moved : null;
   void moveCount;
+  const research = doctor.data?.research;
+  const researchReady = Boolean(research?.found && research?.modelFound);
+  const researchStatusText = researchReady
+    ? `Ready: ${research?.lane === 'cloud' ? 'cloud' : 'local'} model ${research?.model}${research?.lane === 'cloud' ? '' : ` at ${research?.endpoint}`}. Strict JSON schema, low temperature, one retry.`
+    : research?.lane === 'none' || (!research && researchLane === 'none')
+      ? 'Degraded: no model lane selected. Research is unavailable. Deterministic rules and official sources still run.'
+      : research?.lane === 'cloud' || (!research && researchLane === 'cloud')
+        ? `Degraded: cloud lane is not ready (${research?.error || 'missing key or model'}). Deterministic rules and official sources still run.`
+        : `Degraded: local model lane is not ready (${research?.error || 'no endpoint detected'}). Deterministic rules and official sources still run.`;
 
   return (
     <PageTransition>
@@ -686,6 +754,204 @@ export function SettingsPage() {
               </dd>
             </dl>
           ) : null}
+        </section>
+
+        {/* Open-model research (Slice 4) */}
+        <section className="panel px-5 py-5 sm:px-6" aria-labelledby="research-heading" data-testid="research-settings">
+          <div className="flex items-center gap-2 text-glow">
+            <ShieldCheck size={18} aria-hidden="true" />
+            <h2 className="section-title" id="research-heading">
+              Research
+            </h2>
+          </div>
+          <p className="mt-2 text-[14px] leading-relaxed text-glow">
+            Open-model research fills missing fields only. Every proposed field needs a fetched citation that the validator checked. Model fields never auto-apply; they queue in the review queue with their citations.
+          </p>
+
+          <form className="mt-4 flex flex-col gap-4" onSubmit={submitResearch} data-testid="research-form">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="min-w-0">
+                <label htmlFor="research-lane" className="label">
+                  Model lane
+                </label>
+                <select
+                  id="research-lane"
+                  className="field w-full min-w-0 font-mono text-[13px]"
+                  value={researchLane}
+                  onChange={(event) => setResearchLane(event.target.value as 'local' | 'cloud' | 'none')}
+                  data-testid="research-lane-select"
+                >
+                  <option value="local">Local model (Ollama or llama.cpp)</option>
+                  <option value="cloud">OpenRouter cloud (optional)</option>
+                  <option value="none">No model (deterministic only)</option>
+                </select>
+                <p className="mt-1.5 text-[12px] leading-relaxed text-glow">
+                  Local is the default. Cloud is off by default. No model keeps deterministic rules and official sources and labels research unavailable.
+                </p>
+              </div>
+              <div className="min-w-0 rounded-[8px] border border-line bg-ground px-3 py-2.5 text-[12px] leading-relaxed text-glow">
+                <div className="label !mb-0">Privacy</div>
+                <p className="mt-1" data-testid="research-privacy-label">
+                  {researchLane === 'cloud'
+                    ? 'Cloud sends only title, artist, aliases, public IDs and missing field names. It never sends file paths, play history, notes, lyrics, audio or tokens.'
+                    : researchLane === 'local'
+                      ? 'Local lane has no model egress. Requests go only to a loopback endpoint on this PC. Fetched public sources are cached with URL, title, date, excerpt and hash.'
+                      : 'No model lane selected. No track data leaves this PC for research.'}
+                </p>
+              </div>
+            </div>
+
+            {researchLane === 'local' ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="min-w-0">
+                  <label htmlFor="research-endpoint" className="label">
+                    Local endpoint
+                  </label>
+                  <input
+                    id="research-endpoint"
+                    className="field w-full min-w-0 font-mono text-[13px]"
+                    value={researchEndpoint}
+                    onChange={(event) => setResearchEndpoint(event.target.value)}
+                    placeholder="http://127.0.0.1:11434"
+                    spellCheck={false}
+                    data-testid="research-endpoint-input"
+                  />
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-glow">Ollama or a llama.cpp OpenAI-compatible endpoint on this PC. Remote endpoints are refused in the local lane.</p>
+                </div>
+                <div className="min-w-0">
+                  <label htmlFor="research-model" className="label">
+                    Local model
+                  </label>
+                  <input
+                    id="research-model"
+                    className="field w-full min-w-0 font-mono text-[13px]"
+                    value={researchModel}
+                    onChange={(event) => setResearchModel(event.target.value)}
+                    placeholder="qwen2.5:7b-instruct"
+                    spellCheck={false}
+                    data-testid="research-model-input"
+                  />
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-glow">Qwen-class 7 to 14B instruct preferred. The model name is recorded on every research job.</p>
+                </div>
+              </div>
+            ) : null}
+
+            {researchLane === 'cloud' ? (
+              <div className="flex flex-col gap-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="min-w-0">
+                    <label htmlFor="research-cloud-model" className="label">
+                      OpenRouter model
+                    </label>
+                    <input
+                      id="research-cloud-model"
+                      className="field w-full min-w-0 font-mono text-[13px]"
+                      value={researchCloudModel}
+                      onChange={(event) => setResearchCloudModel(event.target.value)}
+                      placeholder="qwen/qwen3-8b"
+                      spellCheck={false}
+                      data-testid="research-cloud-model-input"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="research-cloud-key" className="label">
+                      OpenRouter key {settings.researchCloudKeySet ? '(saved, hidden)' : '(not set)'}
+                    </label>
+                    <input
+                      id="research-cloud-key"
+                      type="password"
+                      className="field w-full min-w-0 font-mono text-[13px]"
+                      value={researchCloudKey}
+                      onChange={(event) => setResearchCloudKey(event.target.value)}
+                      placeholder={settings.researchCloudKeySet ? 'Saved key is hidden. Leave blank to keep.' : 'Paste OpenRouter key'}
+                      autoComplete="off"
+                      spellCheck={false}
+                      data-testid="research-cloud-key-input"
+                    />
+                    <p className="mt-1.5 text-[12px] leading-relaxed text-glow">The key is stored locally and never returned by settings, jobs or logs.</p>
+                  </div>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="min-w-0">
+                    <label htmlFor="research-track-cap" className="label">
+                      Per-track cost cap (cents)
+                    </label>
+                    <input
+                      id="research-track-cap"
+                      type="number"
+                      min={0}
+                      max={10000}
+                      step={0.01}
+                      className="field w-full min-w-0 font-mono text-[13px]"
+                      value={researchTrackCap}
+                      onChange={(event) => setResearchTrackCap(event.target.value)}
+                      data-testid="research-track-cap-input"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="research-batch-cap" className="label">
+                      Batch cost cap (cents)
+                    </label>
+                    <input
+                      id="research-batch-cap"
+                      type="number"
+                      min={0}
+                      max={10000}
+                      step={0.01}
+                      className="field w-full min-w-0 font-mono text-[13px]"
+                      value={researchBatchCap}
+                      onChange={(event) => setResearchBatchCap(event.target.value)}
+                      data-testid="research-batch-cap-input"
+                    />
+                  </div>
+                </div>
+                <p className="text-[12px] leading-relaxed text-glow">
+                  The estimate is shown before a cloud run. Actual cost goes into the research job log. A cap of 0 blocks cloud requests. A batch stops at its cap and returns a partial report.
+                </p>
+              </div>
+            ) : null}
+
+            {researchLane === 'none' ? (
+              <p className="rounded-[8px] border border-line bg-ground px-3 py-2.5 text-[12px] leading-relaxed text-glow">
+                No model lane is selected. Deterministic rules and official sources still run. Research fields stay unknown and are labeled unavailable; no fixture is shown as live.
+              </p>
+            ) : null}
+
+            {researchError ? (
+              <div className="flex items-start gap-2 rounded-[8px] border border-line bg-raised px-3 py-2.5 text-[13px] text-rose" role="alert" data-testid="research-error-message">
+                <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <span>{researchError}</span>
+              </div>
+            ) : null}
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <button type="submit" className="btn btn-secondary shrink-0" disabled={researchMutation.isPending} data-testid="research-save">
+                {researchMutation.isPending ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : <ShieldCheck size={16} aria-hidden="true" />}
+                Save research settings
+              </button>
+              <span className="text-[12px] leading-relaxed text-glow">Saving re-checks the doctor status. No model response is stored as live unless a real model call runs.</span>
+            </div>
+          </form>
+
+          <div
+            className={`mt-4 flex items-start gap-2 rounded-[8px] border px-3 py-2.5 text-[13px] leading-relaxed ${
+              researchReady ? 'border-line bg-ground text-ink' : 'border-line bg-raised text-rose'
+            }`}
+            role="status"
+            data-testid="research-lane-status"
+            data-degraded={researchReady ? 'false' : 'true'}
+            data-lane={research?.lane || settings.researchLane}
+          >
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <div className="min-w-0">
+              <div>{researchStatusText}</div>
+              {!researchReady && research?.hint ? (
+                <div className="mt-1 break-words font-mono text-[11px] text-glow" data-testid="research-degraded-hint">
+                  {research.hint}
+                </div>
+              ) : null}
+            </div>
+          </div>
         </section>
 
         {/* AI and MCP */}

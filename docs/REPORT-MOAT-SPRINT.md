@@ -226,3 +226,31 @@ Settings → Storage budget (`GET /api/storage/budget`, `PATCH /api/settings` `s
 
 **Slice 3 is complete on Linux and headless. Pending Windows target proof stays listed above.**
 
+## Slice 4 turn 1: open-model research protocol and lanes
+
+### What shipped
+
+- `server/researchCore.mjs` holds pure query plan, cloud privacy allowlist, untrusted-data delimiters, source rank caps, robots parsing, date precision checks, cost estimate and actual-cost helpers, and the validator.
+- `server/research.mjs` holds the three lanes (local Ollama or llama.cpp loopback, optional OpenRouter cloud off by default, no model), source fetch with allowlist, robots.txt, per-host rate limit and `research_sources` cache, job log rows in `enrichment_jobs`, review queue candidates and labeled fixture transcript.
+- Validator rejections each have a test: no citation, quote not in excerpt, date without source, credit without source, sample without source, confidence above source-rank cap, field outside schema, month or day invented from a year-only source, model outranking official, plus tool-call rejection and unknown shape.
+- Prompt injection fixtures put instructions inside a fetched page and inside a track title. The validator rejects both, nothing queues and the track stays unchanged.
+- Cloud privacy test captures the outbound request and fails if file path, play history, note text or the raw token appears. Raw cloud key is never returned by settings, status or jobs.
+- Local model tests use loopback mock servers: Ollama retry once with strict JSON schema and low temperature; llama.cpp OpenAI-compatible endpoint with `response_format` json_schema and low temperature; timeout after two attempts; unavailable lane makes no request and fakes no response. Cloud tests cover missing key, per-track cap with zero requests, batch cap stopping with a partial report, estimate before run and actual cost in the job log.
+- Doctor reports endpoint and model found or missing with the exact Ollama/llama.cpp install hint and degraded label. Local lane works with ffmpeg present and fpcalc absent.
+- Settings has a Research panel for lane, local endpoint/model, cloud model/key, per-track and batch cost caps, privacy labels and degraded status. Review queue shows a Research candidate badge and checked citations; acceptance and explain provenance stay for later turns.
+- Schema v8 migration adds `research_sources` (URL, title, retrieved date, excerpt, hash, rank, fixture flag).
+
+### Proof counts for Slice 4 turn 1
+
+- Build: pass (`tsc -b` and vite build).
+- Unit: 104/104 pass (8 new tests in `tests/research-helpers.test.ts`).
+- Backend: 111/111 pass (24 new tests in `tests/research.test.mjs`). Existing schema expectation updated to v8.
+- E2E: 37/37 checks pass in 120.3 s. The new check covers settings lane none degraded label, exact install hint, fixture candidate queued with visible citation, track unchanged, job fields and cleanup.
+- Screenshots: 89 total, including fresh `research-settings`, `research-degraded` and `research-candidate` at 1440x900 and 375x812. Viewed at both sizes: lane controls, degraded label with hint, candidate badge and citation card; no token visible, no horizontal overflow, no console errors.
+- No live model run and no live web research happened in this turn. Local and cloud tests used mock endpoints; fixture output is labeled Fixture transcript (not live).
+
+### Pending after turn 1
+
+- Demo research case with review accept and explain drawer provenance, Research button flow in track detail, and MCP tools (`enrich_track`, `research_track`, `explain_metadata`, `quality_report`, `upgrade_candidates`) stay for later turns. Slice 6 was not touched.
+- Windows repeats and a real local model run by Jatin stay pending on his machine.
+

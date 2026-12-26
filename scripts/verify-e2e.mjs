@@ -631,7 +631,7 @@ async function main() {
     await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '11 tracks', 'full library before validation');
     // Schema v6 foundation: the doctor reports optional tools and schema version; track details show empty states.
     const doctor = await getJson(baseUrl, '/api/doctor');
-    assert.equal(doctor.schemaVersion, 7, 'doctor reports schema v7');
+    assert.equal(doctor.schemaVersion, 8, 'doctor reports schema v8');
     assert.ok(doctor.fpcalc && typeof doctor.fpcalc.found === 'boolean', 'doctor reports fpcalc found or missing with a hint');
     assert.ok(doctor.research && typeof doctor.research.found === 'boolean' && typeof doctor.research.degraded === 'boolean', 'doctor reports the model lane');
     assert.equal(typeof doctor.acoustid.configured, 'boolean', 'doctor reports AcoustID readiness');
@@ -1632,6 +1632,103 @@ async function main() {
     app.store.deletePlaylist(e2ePlaylist.id);
     app.store.cleanupOrphans();
     fs.rmSync(upgradeDir, { recursive: true, force: true });
+  });
+
+  await step('slice 4 turn 1: research settings lane, no-model degraded label, queued fixture candidate with citation, job log', async () => {
+    const researchDir = path.join(dataDir, 'Research E2E');
+    fs.mkdirSync(researchDir, { recursive: true });
+    const researchFile = path.join(researchDir, 'lantern paper satellites leak.mp3');
+    fs.copyFileSync(fixturePath(4), researchFile);
+    const researchArtist = app.store.getOrCreateArtist('The Lantern Set');
+    const targetId = app.store.insertTrack({
+      title: 'Paper Satellites (Vault Demo)',
+      artistId: researchArtist,
+      albumId: null,
+      albumArtist: 'The Lantern Set',
+      trackNumber: null,
+      year: null,
+      genre: null,
+      durationMs: 12000,
+      filePath: researchFile,
+      fileHash: 'e2e-research-target-hash',
+      sourceHash: 'e2e-research-target-src',
+      format: 'mp3',
+      originalName: 'lantern_set_paper_satellites_leak.mp3',
+      sourceType: 'local',
+    });
+    try {
+      app.store.db.prepare("UPDATE tracks SET year = NULL, release_status = 'unknown', version_type = 'unknown' WHERE id = ?").run(targetId);
+      const saved = await postJson(baseUrl, '/api/settings', { researchLane: 'none' }, 'PATCH');
+      assert.equal(saved.researchLane, 'none');
+      assert.equal('researchCloudKey' in saved, false, 'settings never return the raw cloud key');
+      assert.equal(saved.researchCloudKeySet, false);
+      const info = await getJson(baseUrl, '/api/research/status');
+      assert.equal(info.status.lane, 'none');
+      assert.equal(info.status.degraded, true);
+      assert.match(info.status.error, /No model lane is selected/);
+      assert.match(info.status.hint, /Ollama/);
+      assert.match(info.status.hint, /llama\.cpp/);
+      assert.match(info.status.hint, /ollama pull qwen2\.5:7b-instruct/);
+      assert.match(info.privacyLabel, /No track data leaves this PC/);
+
+      await gotoPage(page, baseUrl, '/settings', '[data-testid="research-settings"]');
+      await page.locator('[data-testid="research-settings"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await waitFor(async () => (await page.locator('[data-testid="research-lane-select"]').inputValue()) === 'none', 'research lane select shows none');
+      await page.waitForTimeout(250);
+      const laneOptions = await page.locator('[data-testid="research-lane-select"] option').evaluateAll((options) => options.map((option) => option.value));
+      assert.deepEqual(laneOptions, ['local', 'cloud', 'none']);
+      const laneStatus = page.locator('[data-testid="research-lane-status"]');
+      assert.equal(await laneStatus.getAttribute('data-degraded'), 'true');
+      assert.equal(await laneStatus.getAttribute('data-lane'), 'none');
+      assert.match(await laneStatus.innerText(), /Degraded: no model lane selected/);
+      assert.match(await page.locator('[data-testid="research-privacy-label"]').innerText(), /No track data leaves this PC/);
+
+      const research = await postJson(baseUrl, `/api/tracks/${targetId}/research`, { fixture: true });
+      assert.equal(research.available, true);
+      assert.equal(research.fixture, true, 'fixture transcript is labeled fixture');
+      assert.equal(research.lane, 'fixture');
+      assert.match(research.label, /Fixture transcript \(not live\)/);
+      assert.deepEqual(research.applied, [], 'model fields never auto-apply');
+      assert.ok(research.reviewId, 'research candidate queued for review');
+      assert.equal(app.store.getTrack(targetId).year, null, 'track field stays unknown until review accept');
+      const review = app.store.getReview(research.reviewId);
+      assert.equal(review.kind, 'research');
+      assert.equal(review.status, 'pending');
+      assert.equal(review.candidate.year, 2022);
+      const citation = review.candidates.find((entry) => entry.field === 'year');
+      assert.ok(citation, 'year citation present');
+      assert.equal(citation.sourceType, 'open_model_research');
+      assert.equal(citation.fixture, true);
+      assert.match(citation.source, /Fixture transcript \(not live\)/);
+      assert.match(citation.quote, /Leaked on March 14, 2022/);
+      assert.ok(citation.url && citation.hash && citation.retrievedAt);
+      const job = research.job;
+      assert.equal(job.kind, 'research');
+      assert.equal(job.status, 'done');
+      assert.equal(job.attempts, 1);
+      assert.equal(job.costCents, 0);
+      assert.equal(job.model, 'fixture-transcript');
+      assert.equal(job.lane, 'fixture');
+      assert.ok(job.startedAt && job.finishedAt);
+      assert.equal(job.error, null);
+
+      await gotoPage(page, baseUrl, '/review', '[data-testid="review-list"]');
+      const badge = page.locator(`[data-testid="research-badge-${review.id}"]`);
+      await badge.waitFor({ state: 'visible', timeout: 10000 });
+      assert.match(await badge.innerText(), /Research candidate \/ not applied/);
+      const card = page.locator(`[data-testid="review-card-${review.id}"]`);
+      await card.scrollIntoViewIfNeeded();
+      const cardText = await card.innerText();
+      assert.match(cardText, /Fixture transcript \(not live\)/);
+      assert.match(cardText, /Leaked on March 14, 2022/);
+      assert.match(cardText, /open_model_research/);
+      assert.match(cardText, /Paper Satellites \(Vault Demo\)/);
+      console.log('  [research] fixture candidate queued with checked citation; track unchanged; job log complete; no live model or live web claim');
+    } finally {
+      app.store.deleteTrack(targetId);
+      await postJson(baseUrl, '/api/settings', { researchLane: 'local', researchEndpoint: 'http://127.0.0.1:11434', researchModel: '' }, 'PATCH');
+      fs.rmSync(researchDir, { recursive: true, force: true });
+    }
   });
 
   console.log('\nPhase 2c — full-text search with lyrics, likes, smart views, artist view, M3U8, lyrics panel');

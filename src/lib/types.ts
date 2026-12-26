@@ -180,6 +180,13 @@ export interface SettingsData {
   vaultWatcher: boolean;
   mcpWriteEnabled: boolean;
   mcpPlaybackEnabled: boolean;
+  researchLane: 'local' | 'cloud' | 'none';
+  researchEndpoint: string;
+  researchModel: string;
+  researchCloudModel: string;
+  researchCloudKeySet: boolean;
+  researchTrackCapCents: number;
+  researchBatchCapCents: number;
   storageBudgetGb?: number;
   schemaVersion: number;
   version: string;
@@ -213,13 +220,16 @@ export interface ReviewCandidateSummary {
   tier?: string;
   confidence?: number | null;
   retrievedAt?: string | null;
+  fixture?: boolean;
+  model?: string | null;
+  sourceName?: string;
 }
 
 export interface MetadataReview {
   id: number;
   trackId: number;
   importId: string | null;
-  kind: 'import' | 'duplicate' | 'edit' | 'enrichment' | 'enrichment-date-conflict';
+  kind: 'import' | 'duplicate' | 'edit' | 'enrichment' | 'enrichment-date-conflict' | 'research';
   confidence: number;
   current: TrackEditFields;
   candidate: TrackEditFields;
@@ -321,6 +331,8 @@ export interface DoctorResearch {
   lane: string;
   endpoint: string;
   found: boolean;
+  kind?: string | null;
+  loopback?: boolean;
   models: string[];
   model: string;
   modelFound: boolean;

@@ -71,6 +71,8 @@ let qualitySuspectTitle = null;
 let upgradeTargetId = null;
 let upgradeTargetTitle = 'Harbor Lights';
 let upgradeSourceIds = [];
+let researchTargetId = null;
+let researchReviewId = null;
 
 async function shot(page, name) {
   await page.evaluate(() => document.fonts.ready);
@@ -470,6 +472,53 @@ async function capturePopulated(context, baseUrl, label) {
     await shot(page, `${label}-storage-budget`);
   }
 
+  // Slice 4 turn 1: research settings lane, no-model degraded label, queued citation.
+  if (researchTargetId && researchReviewId) {
+    await open(page, baseUrl, '/settings', '[data-testid="research-settings"]');
+    await page.waitForSelector('[data-testid="research-lane-status"]', { timeout: 15000 });
+    await page.locator('[data-testid="research-settings"]').evaluate((el) => {
+      el.scrollIntoView({ block: 'start' });
+      window.scrollBy(0, window.innerWidth < 640 ? -156 : -10);
+    });
+    await page.waitForTimeout(500);
+    await shot(page, `${label}-research-settings`);
+
+    const setLane = (lane) =>
+      fetch(`${baseUrl}/api/settings`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ researchLane: lane }),
+      });
+    assert.equal((await setLane('none')).status, 200, 'switch research lane to none for degraded screenshot');
+    await open(page, baseUrl, '/settings', '[data-testid="research-settings"]');
+    await page.waitForFunction(() => document.querySelector('[data-testid="research-lane-status"]')?.getAttribute('data-lane') === 'none', null, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('[data-testid="research-lane-select"]')?.value === 'none', null, { timeout: 10000 });
+    await page.waitForSelector('[data-testid="research-degraded-hint"]', { timeout: 10000 });
+    if (isMobile) {
+      await page.locator('[data-testid="research-lane-status"]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    } else {
+      await page.locator('[data-testid="research-settings"]').evaluate((el) => {
+        el.scrollIntoView({ block: 'start' });
+        window.scrollBy(0, -10);
+      });
+    }
+    await page.waitForTimeout(550);
+    await shot(page, `${label}-research-degraded`);
+    assert.equal((await setLane('local')).status, 200, 'restore research lane to local');
+
+    await open(page, baseUrl, '/review', '[data-testid="review-list"]');
+    const researchCard = page.locator(`[data-testid="review-card-${researchReviewId}"]`);
+    await researchCard.waitFor({ state: 'visible', timeout: 15000 });
+    const dismiss = page.locator('button[aria-label="Dismiss notification"]');
+    if (await dismiss.count()) await dismiss.first().click().catch(() => {});
+    await researchCard.evaluate((el) => {
+      el.scrollIntoView({ block: 'start' });
+      window.scrollBy(0, window.innerWidth < 640 ? -110 : -20);
+    });
+    await page.waitForTimeout(500);
+    await shot(page, `${label}-research-candidate`);
+  }
+
   if (isMobile) {
     await open(page, baseUrl, '/', '[data-testid="library-count"]');
     await page.locator('[data-testid="open-mobile-nav"]').click();
@@ -686,6 +735,43 @@ async function main() {
     upgradeTargetId = harborTargetId;
     upgradeSourceIds = harborSourceIds;
     expectedLibraryCount += 3;
+
+    // Slice 4 turn 1 research demo: one messy leak demo track, with a labeled
+    // fixture transcript queued for review (never presented as live).
+    const researchDir = path.join(dataDir, 'Library', 'Calibration Fixture', 'Research Demos');
+    fs.mkdirSync(researchDir, { recursive: true });
+    const researchFile = path.join(researchDir, 'The Lantern Set - Paper Satellites (Vault Demo) leak.mp3');
+    fs.copyFileSync(path.join(ROOT, 'fixtures', 'music', '05 - The Lantern Set - Paper Satellites.mp3'), researchFile);
+    const researchArtist = app.store.getOrCreateArtist('The Lantern Set');
+    const researchTarget = app.store.insertTrack({
+      title: 'Paper Satellites (Vault Demo)',
+      artistId: researchArtist,
+      albumId: null,
+      albumArtist: 'The Lantern Set',
+      trackNumber: null,
+      year: null,
+      genre: null,
+      durationMs: 12000,
+      filePath: researchFile,
+      fileHash: 'shot-research-target',
+      sourceHash: 'shot-research-target-src',
+      format: 'mp3',
+      bitrate: 128000,
+      sampleRate: 44100,
+      sizeBytes: fs.statSync(researchFile).size,
+      originalName: 'The Lantern Set - Paper Satellites (Vault Demo) leak.mp3',
+      sourceType: 'local',
+    });
+    app.store.db
+      .prepare("UPDATE tracks SET year = NULL, release_status = 'unknown', version_type = 'unknown' WHERE id = ?")
+      .run(researchTarget);
+    researchTargetId = researchTarget;
+    expectedLibraryCount += 1;
+    const fixtureResearch = await api.post(`/api/tracks/${researchTarget}/research`, { fixture: true });
+    assert.equal(fixtureResearch.status, 200, 'fixture research seed ran');
+    assert.equal(fixtureResearch.body.fixture, true, 'research seed is labeled fixture');
+    assert.ok(fixtureResearch.body.reviewId, 'research seed queued a review with citation');
+    researchReviewId = fixtureResearch.body.reviewId;
 
     if (verifiedDemo.quality?.qualityLabel === 'verified_lossless') {
       qualityVerifiedTitle = 'Still Water (Verified Demo)';

@@ -547,6 +547,27 @@ MIGRATIONS.push({
   },
 });
 
+MIGRATIONS.push({
+  version: 8,
+  name: 'v8-open-model-research',
+  up(db) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS research_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        url TEXT NOT NULL UNIQUE,
+        title TEXT,
+        retrieved_at TEXT NOT NULL,
+        excerpt TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        source_rank TEXT,
+        fixture INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_research_sources_retrieved ON research_sources(retrieved_at);
+    `);
+  },
+});
+
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 
 export const PROVENANCE_SOURCE_TYPES = [
@@ -926,6 +947,11 @@ export class GalaxyStore {
       researchLane: 'local',
       researchEndpoint: 'http://127.0.0.1:11434',
       researchModel: '',
+      researchCloudModel: 'qwen/qwen3-8b',
+      researchCloudKey: '',
+      researchTrackCapCents: '10',
+      researchBatchCapCents: '100',
+      researchCloudEndpoint: 'https://openrouter.ai/api/v1',
       storageBudgetGb: '0',
     };
     for (const [key, value] of Object.entries(defaults)) {
@@ -1010,6 +1036,13 @@ export class GalaxyStore {
       vaultWatcher: this.getSetting('vaultWatcher', '0') === '1',
       mcpWriteEnabled: this.getSetting('mcpWriteEnabled', '0') === '1',
       mcpPlaybackEnabled: this.getSetting('mcpPlaybackEnabled', '0') === '1',
+      researchLane: this.getSetting('researchLane', 'local') || 'local',
+      researchEndpoint: this.getSetting('researchEndpoint', 'http://127.0.0.1:11434') || 'http://127.0.0.1:11434',
+      researchModel: this.getSetting('researchModel', '') || '',
+      researchCloudModel: this.getSetting('researchCloudModel', 'qwen/qwen3-8b') || 'qwen/qwen3-8b',
+      researchCloudKeySet: Boolean(String(this.getSetting('researchCloudKey', '') || '').trim()),
+      researchTrackCapCents: Number(this.getSetting('researchTrackCapCents', '10')) || 0,
+      researchBatchCapCents: Number(this.getSetting('researchBatchCapCents', '100')) || 0,
       storageBudgetGb: Number(this.getSetting('storageBudgetGb', '0')) || 0,
       schemaVersion: this.schemaVersion(),
     };

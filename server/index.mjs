@@ -20,6 +20,7 @@ import { explainTrack, revertField, recordUserListEdit } from './provenance.mjs'
 import { CREDIT_ROLES } from './db.mjs';
 import { analyzeTrackQuality, analyzeTracks, LABEL_TEXT, SOURCE_CEILING_TEXT } from './quality.mjs';
 import { checkUpgradeMatch, computeStorageBudget, computeUpgradeQueue, listReplacements, replaceTrackAsset, undoReplacement, wishlistCsv } from './upgrade.mjs';
+import { researchInfo, runResearch, runResearchBatch } from './research.mjs';
 import crypto from 'node:crypto';
 import { VaultWatcher, applyVaultMarkdown, generateVault, readVaultNote, syncVault, vaultStatus } from './vault.mjs';
 import {
@@ -1014,6 +1015,37 @@ export function createGalaxyServer(options = {}) {
       return;
     }
 
+    // ---------- open-model research (Slice 4) ----------
+    if (pathname === '/api/research/status' && method === 'GET') {
+      const info = await researchInfo(store, {
+        timeoutMs: options.researchOptions?.timeoutMs,
+        fetchImpl: options.researchOptions?.fetchImpl,
+      });
+      sendJson(res, 200, info);
+      return;
+    }
+    if (pathname === '/api/research/batch' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const report = await runResearchBatch(store, body.trackIds || [], {
+        ...(options.researchOptions || {}),
+        ...(body.fixture ? { fixture: true } : {}),
+      });
+      sendJson(res, 200, report);
+      return;
+    }
+    match = /^\/api\/tracks\/(\d+)\/research$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = intParam(match[1], 'track');
+      const body = await readJsonBody(req);
+      const summary = await runResearch(store, id, {
+        ...(options.researchOptions || {}),
+        ...(body.fixture === true ? { fixtureTranscript: true } : {}),
+      });
+      if (!summary) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      sendJson(res, 200, summary);
+      return;
+    }
+
     match = /^\/api\/tracks\/(\d+)$/.exec(pathname);
     if (match && method === 'GET') {
       const track = store.getTrack(intParam(match[1], 'track'));
@@ -1359,6 +1391,54 @@ export function createGalaxyServer(options = {}) {
       }
       if (body.mcpWriteEnabled !== undefined) store.setSetting('mcpWriteEnabled', body.mcpWriteEnabled ? '1' : '0');
       if (body.mcpPlaybackEnabled !== undefined) store.setSetting('mcpPlaybackEnabled', body.mcpPlaybackEnabled ? '1' : '0');
+      if (body.researchLane !== undefined) {
+        const lane = String(body.researchLane || '').trim().toLowerCase();
+        const normalized = lane === 'off' ? 'none' : lane;
+        if (!['local', 'cloud', 'none'].includes(normalized)) {
+          throw new AppError('invalid_research_lane', 'Research lane must be local, cloud or none.', { recovery: 'Choose local model, OpenRouter cloud or no model.' });
+        }
+        store.setSetting('researchLane', normalized);
+      }
+      if (body.researchEndpoint !== undefined) {
+        const endpoint = String(body.researchEndpoint || '').trim();
+        if (!/^https?:\/\/[^\s]+$/i.test(endpoint)) {
+          throw new AppError('invalid_research_endpoint', 'Enter a full http or https endpoint URL for the local model.', { recovery: 'For example http://127.0.0.1:11434.' });
+        }
+        store.setSetting('researchEndpoint', endpoint);
+      }
+      if (body.researchModel !== undefined) {
+        const model = String(body.researchModel || '').trim();
+        if (model.length > 200) throw new AppError('invalid_research_model', 'The model name is too long.', { recovery: 'Use a model name from the server, for example qwen2.5:7b-instruct.' });
+        store.setSetting('researchModel', model);
+      }
+      if (body.researchCloudModel !== undefined) {
+        const model = String(body.researchCloudModel || '').trim();
+        if (!model || model.length > 200) throw new AppError('invalid_research_model', 'Enter a cloud model name.', { recovery: 'For example qwen/qwen3-8b.' });
+        store.setSetting('researchCloudModel', model);
+      }
+      if (body.researchCloudKey !== undefined) {
+        const key = String(body.researchCloudKey || '').trim();
+        if (key) {
+          if (key.length > 400) throw new AppError('invalid_research_key', 'The OpenRouter key is too long.', { recovery: 'Paste the key from OpenRouter again.' });
+          store.setSetting('researchCloudKey', key);
+        } else if (body.researchCloudKeyClear === true) {
+          store.setSetting('researchCloudKey', '');
+        }
+      }
+      if (body.researchCloudEndpoint !== undefined) {
+        const endpoint = String(body.researchCloudEndpoint || '').trim();
+        if (!/^https?:\/\/[^\s]+$/i.test(endpoint)) throw new AppError('invalid_research_endpoint', 'Enter a full http or https cloud endpoint URL.', { recovery: 'Use https://openrouter.ai/api/v1.' });
+        store.setSetting('researchCloudEndpoint', endpoint);
+      }
+      for (const [key, label] of [['researchTrackCapCents', 'per-track'], ['researchBatchCapCents', 'batch']]) {
+        if (body[key] !== undefined) {
+          const value = Number(body[key]);
+          if (!Number.isFinite(value) || value < 0 || value > 10000) {
+            throw new AppError('invalid_cost_cap', `Enter a ${label} cost cap of 0 or more cents.`, { recovery: 'Use a number of cents, for example 10. Use 0 to block cloud requests.' });
+          }
+          store.setSetting(key, String(Math.round(value * 1000) / 1000));
+        }
+      }
       sendJson(res, 200, { ...store.getSettings(), version: APP_VERSION });
       return;
     }

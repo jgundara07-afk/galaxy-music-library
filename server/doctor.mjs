@@ -26,11 +26,14 @@ export const FPCalcHint =
 export const ModelHint =
   'Start a local model server: install Ollama from ollama.com, run "ollama pull qwen2.5:7b-instruct", and keep it at http://127.0.0.1:11434. Or run a llama.cpp server with an OpenAI-compatible endpoint and set the URL and model in Settings. Research is optional; deterministic rules and official sources still run.';
 
+export const CloudModelHint =
+  'Set the OpenRouter key and model in Settings > Research. Cloud is optional and off by default. Local research needs no key.';
+
 export const AcoustIdHint =
   'Optional. Get a free AcoustID application key at acoustid.org/new-app and set GALAXY_ACOUSTID_KEY before you start Galaxy. Metadata lookup still works without it.';
 
-function fetchJsonWithTimeout(url, timeoutMs) {
-  return fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: 'application/json' } }).then(async (response) => {
+function fetchJsonWithTimeout(url, timeoutMs, fetchImpl = fetch) {
+  return fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: 'application/json' } }).then(async (response) => {
     if (!response.ok) return { ok: false, status: response.status };
     try {
       return { ok: true, status: response.status, body: await response.json() };
@@ -40,33 +43,75 @@ function fetchJsonWithTimeout(url, timeoutMs) {
   });
 }
 
-/** Local open-model readiness: Ollama (/api/tags) or a llama.cpp style OpenAI endpoint (/v1/models). */
+/** Open-model readiness: local Ollama (/api/tags) / llama.cpp (/v1/models), or cloud key/model check. */
 export async function researchStatus(store, options = {}) {
-  const lane = store.getSetting('researchLane', 'local') || 'local';
+  const laneRaw = String(store.getSetting('researchLane', 'local') || 'local').trim().toLowerCase();
+  const lane = laneRaw === 'off' ? 'none' : laneRaw;
   const endpoint = String(store.getSetting('researchEndpoint', 'http://127.0.0.1:11434') || '').trim();
   const model = String(store.getSetting('researchModel', '') || '').trim();
   const timeoutMs = options.timeoutMs ?? 1200;
-  const result = { lane, endpoint, found: false, models: [], model, modelFound: false, error: null, hint: null, degraded: true };
-  if (lane === 'none' || lane === 'off') {
-    result.error = 'Model research is off.';
+  const fetchImpl = options.fetchImpl || fetch;
+  const result = {
+    lane,
+    endpoint,
+    found: false,
+    kind: null,
+    loopback: false,
+    models: [],
+    model,
+    modelFound: false,
+    error: null,
+    hint: null,
+    degraded: true,
+  };
+  if (lane === 'none') {
+    result.error = 'No model lane is selected. Research is unavailable.';
     result.hint = ModelHint;
     return result;
   }
+  if (lane === 'cloud') {
+    const cloudKey = String(store.getSetting('researchCloudKey', '') || process.env.OPENROUTER_API_KEY || '').trim();
+    const cloudModel = String(store.getSetting('researchCloudModel', 'qwen/qwen3-8b') || '').trim();
+    result.kind = 'cloud';
+    result.endpoint = 'OpenRouter';
+    result.model = cloudModel;
+    result.found = Boolean(cloudKey);
+    result.modelFound = Boolean(cloudKey && cloudModel);
+    result.degraded = !result.found || !result.modelFound;
+    if (!cloudKey) result.error = 'Cloud lane is selected but no OpenRouter key is set.';
+    else if (!cloudModel) result.error = 'Cloud lane needs a model name.';
+    if (result.degraded) result.hint = CloudModelHint;
+    return result;
+  }
+  if (lane !== 'local') {
+    result.error = `Unknown research lane: ${lane}.`;
+    result.hint = ModelHint;
+    return result;
+  }
+  result.kind = 'local';
+  result.loopback = isLoopbackEndpointForDoctor(endpoint);
   if (!/^https?:\/\//i.test(endpoint)) {
     result.error = 'The model endpoint is not a valid http URL.';
     result.hint = ModelHint;
     return result;
   }
+  if (!result.loopback) {
+    result.error = 'Local lane only allows a loopback endpoint on this PC (localhost, 127.0.0.1 or ::1). Use the cloud lane for remote endpoints.';
+    result.hint = ModelHint;
+    return result;
+  }
   const base = endpoint.replace(/\/+$/, '');
   try {
-    const ollama = await fetchJsonWithTimeout(`${base}/api/tags`, timeoutMs);
+    const ollama = await fetchJsonWithTimeout(`${base}/api/tags`, timeoutMs, fetchImpl);
     if (ollama.ok) {
       result.found = true;
+      result.kind = 'ollama';
       result.models = Array.isArray(ollama.body?.models) ? ollama.body.models.map((entry) => String(entry.name || entry.model || '')).filter(Boolean) : [];
     } else {
-      const openai = await fetchJsonWithTimeout(`${base}/v1/models`, timeoutMs);
+      const openai = await fetchJsonWithTimeout(`${base}/v1/models`, timeoutMs, fetchImpl);
       if (openai.ok) {
         result.found = true;
+        result.kind = 'openai';
         result.models = Array.isArray(openai.body?.data) ? openai.body.data.map((entry) => String(entry.id || '')).filter(Boolean) : [];
       } else {
         result.error = `The endpoint answered with HTTP ${openai.status}.`;
@@ -83,6 +128,17 @@ export async function researchStatus(store, options = {}) {
   if (!result.found) result.hint = ModelHint;
   else if (!result.modelFound) result.hint = model ? `The server is up, but model "${model}" is not listed. Run "ollama pull ${model}" or choose a listed model.` : `The server is up (${result.models.length} models). Set a model name in Settings, for example ${result.models[0] || 'qwen2.5:7b-instruct'}.`;
   return result;
+}
+
+function isLoopbackEndpointForDoctor(endpoint) {
+  try {
+    const url = new URL(String(endpoint || ''));
+    if (!/^https?:$/.test(url.protocol)) return false;
+    const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0:0:0:0:0:0:0:1';
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -127,7 +183,7 @@ export async function buildDoctorReport(store, options = {}) {
   }
   const modes = [
     research.found && research.modelFound
-      ? `Research: local model ready (${research.model} at ${research.endpoint}).`
+      ? `Research: ${research.lane === 'cloud' ? 'cloud' : 'local'} model ready (${research.model} at ${research.endpoint}).`
       : `Research: model lane unavailable or not set (${research.error || 'no model chosen'}). Degraded: deterministic rules and official sources still run.`,
     fpcalcFound ? `Fingerprinting: fpcalc ready (${fpcalc.version || fpcalc.path}).` : 'Fingerprinting: off. Degraded: fpcalc is missing, so no Chromaprint fingerprint or AcoustID lookup.',
     acoustid.configured ? 'AcoustID lookup: key configured.' : 'AcoustID lookup: off. Optional; fingerprints still store without a key.',

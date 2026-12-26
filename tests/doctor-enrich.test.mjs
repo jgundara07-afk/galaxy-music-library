@@ -83,7 +83,7 @@ test('doctor: fpcalc, local model and AcoustID missing show exact hints; core st
       const report = await buildDoctorReport(store, { version: '0.2.0', modelTimeoutMs: 400 });
       assert.equal(report.ok, true, 'doctor is still ok without fpcalc or a model');
       assert.equal(report.version, '0.2.0');
-      assert.equal(report.schemaVersion, 7);
+      assert.equal(report.schemaVersion, 8);
       assert.equal(report.fpcalc.found, false);
       assert.match(report.fpcalc.hint, /Chromaprint/);
       assert.match(report.fpcalc.hint, /fpcalc\.exe/);

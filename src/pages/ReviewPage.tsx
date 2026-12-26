@@ -83,7 +83,9 @@ function ReviewDiff({ review, track }: { review: MetadataReview; track?: Track }
           ? 'Sources disagree on this value. Nothing is chosen here. Reject to keep the current value, or Edit to set it yourself.'
           : review.kind === 'enrichment'
             ? 'Review the citations below. Accept to confirm, or Edit to change the fields yourself.'
-            : 'No field changes. Accept to confirm the current tags are right.'}
+            : review.kind === 'research'
+              ? 'Research candidate only. Model fields never auto-apply. Review the checked citations below, then accept or reject.'
+              : 'No field changes. Accept to confirm the current tags are right.'}
       </p>
     );
   }
@@ -244,6 +246,11 @@ export function ReviewPage() {
                       <span className={confidenceTone} title="Confidence score out of 100">
                         {isDuplicate ? 'Possible duplicate' : `Confidence ${review.confidence}`}
                       </span>
+                      {review.kind === 'research' ? (
+                        <span className="badge badge-glow" data-testid={`research-badge-${review.id}`}>
+                          Research candidate / not applied
+                        </span>
+                      ) : null}
                     </div>
                     <div className="mt-0.5 text-[14px] text-soft">
                       {(review.candidate.artist || track?.artist || 'Unknown artist')}
@@ -282,6 +289,7 @@ export function ReviewPage() {
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                               <span className="font-semibold text-ink">
                                 {candidate.source || candidate.sourceType || 'Source'}
+                                {candidate.sourceType === 'open_model_research' ? ' / open_model_research' : ''}
                                 {candidate.evidenceTier || candidate.tier ? ` / tier ${candidate.evidenceTier || candidate.tier}` : ''}
                               </span>
                               {candidate.field ? <span className="font-mono text-glow">{candidate.field.replace(/_/g, ' ')}</span> : null}
