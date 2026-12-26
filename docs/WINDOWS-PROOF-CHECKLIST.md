@@ -10,7 +10,7 @@ Evidence helper: after the Windows build, run
 powershell -ExecutionPolicy Bypass -File scripts\windows-proof.ps1
 ```
 
-It writes `windows-proof-evidence\<timestamp>\evidence.md` plus the shell log, the doctor JSON, and installer SHA-256 checksums. Attach that folder at acceptance.
+It runs the 15 steps in order (pull, install, build, demo-moat, doctor, prepare runtime, tauri build, installer checksum, SmartScreen path, launch exe, real library import, speakers, MCP edit rollback, mini-player, phone PWA), prints each step, the command, PASS or FAIL or BLOCKED, the output path and the next exact fix, and never prints a token. It never deletes the library or the DB. It makes a safe copy of `galaxy.db` in the evidence folder and reminds you to back up `%LOCALAPPDATA%\GalaxyMusic` before any schema migration. It writes `windows-proof-evidence\<timestamp>\evidence.md` plus the shell log path (`tauri-shell.log`), the doctor JSON, and installer SHA-256 checksums. Attach that folder at acceptance. Use `-NonInteractive` to mark the manual steps BLOCKED instead of prompting.
 
 ---
 

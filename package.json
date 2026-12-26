@@ -31,6 +31,7 @@
     "screenshots:slice6-t2": "node scripts/screenshots-slice6-t2.mjs",
     "screenshots:slice6-t3": "node scripts/screenshots-slice6-t3.mjs",
     "screenshots:quick-delta": "node scripts/screenshots-quick-delta.mjs",
+    "screenshots:linkedin": "node scripts/screenshots-linkedin.mjs",
     "screenshots:quick-delta-t2": "node scripts/screenshots-quick-delta-t2.mjs"
   },
   "dependencies": {
