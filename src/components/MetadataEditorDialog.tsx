@@ -1,4 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
@@ -12,6 +13,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   X,
@@ -20,7 +22,7 @@ import { api, ApiError } from '../lib/api';
 import { LIBRARY_KEY, STATS_KEY, useLibrary } from '../lib/queries';
 import { usePlayerStore } from '../lib/playerStore';
 import { useUiStore } from '../lib/uiStore';
-import type { ExplainField, MetadataCandidate } from '../lib/types';
+import type { ExplainField, MetadataCandidate, ResearchSummary } from '../lib/types';
 import { AppDialog } from './Dialog';
 import { Artwork } from './Artwork';
 
@@ -106,6 +108,7 @@ export function MetadataEditorDialog() {
   const closeEditor = useUiStore((state) => state.closeEditor);
   const openQualityEvidence = useUiStore((state) => state.openQualityEvidence);
   const showToast = useUiStore((state) => state.showToast);
+  const navigate = useNavigate();
   const { data: library } = useLibrary();
   const queryClient = useQueryClient();
   const releaseForFileEdit = usePlayerStore((state) => state.releaseForFileEdit);
@@ -126,7 +129,15 @@ export function MetadataEditorDialog() {
     staleTime: 5_000,
     retry: false,
   });
+  const researchInfo = useQuery({
+    queryKey: ['research-status'],
+    queryFn: () => api.researchStatus(),
+    enabled: editorTrackId !== null && Boolean(track),
+    staleTime: 0,
+    retry: false,
+  });
   const [explainField, setExplainField] = useState<string | null>(null);
+  const [researchOutcome, setResearchOutcome] = useState<ResearchSummary | null>(null);
   const [creditDraft, setCreditDraft] = useState<{ id: number | null; personName: string; role: string } | null>(null);
   const [sampleDraft, setSampleDraft] = useState<{ id: number | null; sampledTitle: string; sampledArtist: string; sampledYear: string } | null>(null);
 
@@ -160,6 +171,7 @@ export function MetadataEditorDialog() {
     setExplainField(null);
     setCreditDraft(null);
     setSampleDraft(null);
+    setResearchOutcome(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editorTrackId, track?.id]);
 
@@ -197,6 +209,31 @@ export function MetadataEditorDialog() {
       showToast(label, summary.error ? 'error' : summary.degraded ? 'info' : 'success');
     },
     onError: (err: unknown) => setError(describeError(err, 'Enrichment could not run for this track. Try again.')),
+  });
+
+  const researchMutation = useMutation({
+    mutationFn: ({ trackId }: { trackId: number }) => api.runResearch(trackId),
+    onSuccess: (summary, variables) => {
+      setResearchOutcome(summary);
+      refreshKnowledge(variables.trackId);
+      void queryClient.invalidateQueries({ queryKey: ['research-status'] });
+      if (!summary.available) {
+        showToast(summary.label || 'Research unavailable. The track was not changed.', 'info');
+        return;
+      }
+      if (summary.reviewId) {
+        const cost = summary.job?.costCents ?? summary.actualCostCents ?? 0;
+        showToast(
+          `Research finished: ${summary.accepted?.length ?? 0} fields queued for review. Track row unchanged. Job #${summary.jobId}, cost ${cost} cents${summary.lane === 'cloud' ? ' (cloud)' : summary.fixture ? ' (fixture, not live)' : ''}.`,
+          'success',
+        );
+        closeEditor();
+        navigate('/review');
+        return;
+      }
+      showToast('Research returned no supported fields. Nothing was queued and the track was not changed.', 'info');
+    },
+    onError: (err: unknown) => setError(describeError(err, 'Research could not run for this track. The track was not changed.')),
   });
 
   const listEditMutation = useMutation({
@@ -341,6 +378,12 @@ export function MetadataEditorDialog() {
 
   const explainFields = explain.data?.fields ?? [];
   const activeExplain: ExplainField | undefined = explainField ? explainFields.find((entry) => entry.field === explainField) : undefined;
+  const researchJobsForTrack = (researchInfo.data?.recentJobs || []).filter((job) => job.trackId === track?.id);
+  const researchBlockedReason = researchInfo.isError
+    ? 'Research unavailable: the lane status could not be read.'
+    : researchInfo.data?.status.degraded
+      ? `Research unavailable: ${researchInfo.data.status.error || 'the lane is not ready.'}${researchInfo.data.status.hint ? ` ${researchInfo.data.status.hint}` : ''}`
+      : null;
   const completeness = explain.data?.completeness || extra.data?.completeness;
 
   const editFromExplain = (entry: ExplainField) => {
@@ -687,16 +730,92 @@ export function MetadataEditorDialog() {
                   Dates, credits, samples, musical estimates, quality and provenance live here. Every auto-filled field carries a source row.
                 </p>
               </div>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => track && enrichMutation.mutate(track.id)}
-                disabled={enrichMutation.isPending}
-                data-testid="enrich-track"
-              >
-                {enrichMutation.isPending ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}
-                {enrichMutation.isPending ? 'Enriching…' : 'Enrich'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => track && enrichMutation.mutate(track.id)}
+                  disabled={enrichMutation.isPending}
+                  data-testid="enrich-track"
+                >
+                  {enrichMutation.isPending ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}
+                  {enrichMutation.isPending ? 'Enriching…' : 'Enrich'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => track && researchMutation.mutate({ trackId: track.id })}
+                  disabled={researchMutation.isPending || !researchInfo.data || Boolean(researchInfo.data.status.degraded) || Boolean(researchInfo.isError)}
+                  title={researchBlockedReason || 'Ask the configured research lane for missing fields. Results go to review first.'}
+                  data-testid="research-track"
+                >
+                  {researchMutation.isPending ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <ShieldCheck size={15} aria-hidden="true" />}
+                  {researchMutation.isPending ? 'Researching…' : 'Research'}
+                </button>
+              </div>
+            </div>
+            <div className="mt-3 rounded-[8px] border border-line bg-surface px-3 py-2.5" data-testid="research-track-panel">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="label !mb-0">Research</h4>
+                <span className="font-mono text-[11px] text-glow" data-testid="research-lane-label">
+                  {researchInfo.data ? `Lane: ${researchInfo.data.status.lane}${researchInfo.data.status.model ? ` / ${researchInfo.data.status.model}` : ''}` : 'Checking the research lane…'}
+                </span>
+              </div>
+              <p className="mt-1 text-[12px] leading-relaxed text-glow" data-testid="research-privacy-label">
+                {researchInfo.data
+                  ? `Privacy: ${researchInfo.data.privacyLabel}`
+                  : researchInfo.isError
+                    ? 'Privacy label could not be read.'
+                    : 'Reading the lane privacy label.'}
+              </p>
+              {researchMutation.isPending ? (
+                <p className="mt-2 flex items-start gap-2 text-[12px] leading-relaxed text-ink" data-testid="research-running">
+                  <LoaderCircle size={14} className="mt-0.5 shrink-0 spin" aria-hidden="true" />
+                  <span>Research running on the {researchInfo.data?.status.lane || 'configured'} lane. The track row is not changed until you accept in review.</span>
+                </p>
+              ) : researchInfo.isError || researchBlockedReason ? (
+                <div className="mt-2 rounded-[8px] border border-line bg-ground px-3 py-2 text-[12px] leading-relaxed text-soft" data-testid="research-unavailable">
+                  <p className="font-semibold text-ink">Research unavailable.</p>
+                  {researchInfo.data?.status.error ? <p className="mt-1">{researchInfo.data.status.error}</p> : null}
+                  {!researchInfo.data && researchInfo.isError ? <p className="mt-1">{describeError(researchInfo.error, 'The lane status could not be read.')}</p> : null}
+                  {researchInfo.data?.status.hint ? <p className="mt-1" data-testid="research-hint">{researchInfo.data.status.hint}</p> : null}
+                  <p className="mt-1">No result was invented. Track fields stay as they are.</p>
+                </div>
+              ) : researchOutcome && !researchOutcome.available ? (
+                <div className="mt-2 rounded-[8px] border border-line px-3 py-2 text-[12px] leading-relaxed text-soft" data-testid="research-unavailable">
+                  <p className="font-semibold text-ink">Research unavailable.</p>
+                  <p className="mt-1">{researchOutcome.label}</p>
+                  {researchOutcome.error ? <p className="mt-1">{researchOutcome.error}</p> : null}
+                  <p className="mt-1">No result was invented. Track fields stay as they are.</p>
+                </div>
+              ) : researchOutcome && researchOutcome.available && !researchOutcome.reviewId ? (
+                <div className="mt-2 rounded-[8px] border border-line px-3 py-2 text-[12px] leading-relaxed text-soft" data-testid="research-nothing">
+                  <p className="font-semibold text-ink">Research returned nothing.</p>
+                  <p className="mt-1">Research returned no supported fields. Nothing was queued. The track was not changed.</p>
+                </div>
+              ) : researchInfo.data && researchJobsForTrack.length === 0 ? (
+                <p className="mt-2 text-[12px] leading-relaxed text-glow" data-testid="research-none-yet">
+                  No research yet for this track. Missing fields stay unknown until you run Research.
+                </p>
+              ) : null}
+              {researchInfo.data ? (
+                <div className="mt-2" data-testid="research-job-log">
+                  <div className="label !mb-1">Job log</div>
+                  {researchJobsForTrack.length > 0 ? (
+                    <ul className="flex flex-col gap-1 font-mono text-[11px] leading-relaxed text-glow">
+                      {researchJobsForTrack.slice(0, 3).map((job) => (
+                        <li key={job.id} data-testid={`research-job-${job.id}`}>
+                          #{job.id} {job.status} / {job.lane === 'fixture' ? 'fixture (not live)' : job.lane || 'none'}
+                          {job.model ? ` / ${job.model}` : ''} / cost {job.costCents} cents{job.lane === 'cloud' ? ' (cloud)' : ''}
+                          {job.error ? ` / ${job.error}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="font-mono text-[11px] text-glow">No research jobs yet for this track. Nothing was sent to a model.</p>
+                  )}
+                </div>
+              ) : null}
             </div>
             {completeness ? (
               <div className="mt-3" data-testid="completeness-score">
@@ -1089,7 +1208,7 @@ export function MetadataEditorDialog() {
               <div className="sticky top-0 z-10 -mx-4 -mt-4 flex items-start justify-between gap-3 border-b border-line bg-ground px-4 py-3 sm:-mx-5 sm:-mt-5 sm:px-5">
                 <div>
                   <div className="font-mono text-[11px] uppercase tracking-[0.12em] text-glow">Why this value</div>
-                  <h3 className="mt-1 text-[18px] font-semibold text-ink">{explainField.replace(/_/g, ' ')}</h3>
+                  <h3 className="mt-1 text-[18px] font-semibold text-ink" data-testid="explain-field">{explainField.replace(/_/g, ' ')}</h3>
                 </div>
                 <button type="button" className="icon-btn" aria-label="Close explain drawer" onClick={() => setExplainField(null)} data-testid="explain-close">
                   <X size={16} aria-hidden="true" />
@@ -1113,9 +1232,23 @@ export function MetadataEditorDialog() {
                       {activeExplain.confidence != null ? ` / Confidence: ${activeExplain.confidence} / 100` : ''}
                     </div>
                   </div>
+                  {activeExplain.sourceType === 'open_model_research' ? (
+                    <div className="rounded-[8px] border border-line bg-raised px-3 py-2 text-[12px] leading-relaxed text-soft" data-testid="explain-research">
+                      <span className="font-semibold text-ink">Research provenance: </span>
+                      research candidate accepted by the user. This is model inference checked by the validator, not an official source.
+                    </div>
+                  ) : null}
                   <div>
-                    <div className="label !mb-1">Source</div>
+                    <div className="label !mb-1">Source title</div>
                     <div className="text-ink" data-testid="explain-source">{activeExplain.sourceName || 'No source row yet'}{activeExplain.sourceType ? ` (${activeExplain.sourceType.replace(/_/g, ' ')})` : ''}</div>
+                    {activeExplain.model ? (
+                      <div className="mt-1 font-mono text-[12px] text-glow" data-testid="explain-model">Model: {activeExplain.model}</div>
+                    ) : null}
+                    {activeExplain.fixture ? (
+                      <div className="mt-1 inline-flex rounded-[6px] border border-line bg-raised px-2 py-0.5 font-mono text-[11px] text-ink" data-testid="explain-fixture">
+                        Fixture transcript (not live) / fixture run, not a live model
+                      </div>
+                    ) : null}
                     {activeExplain.sourceUrl ? (
                       <a className="mt-1 block break-all text-[12px] text-bright underline underline-offset-2" href={activeExplain.sourceUrl} target="_blank" rel="noreferrer noopener" data-testid="explain-source-link">
                         {activeExplain.sourceUrl}
@@ -1142,6 +1275,24 @@ export function MetadataEditorDialog() {
                             <div className="text-glow">{item.sourceName || item.sourceType} / tier {item.tier || 'none'} / confidence {item.confidence ?? 'n a'}</div>
                             {item.quote ? <div className="mt-0.5 text-soft">“{item.quote}”</div> : null}
                             {item.note ? <div className="mt-0.5 font-mono text-glow">{item.note}</div> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {activeExplain.reverted && activeExplain.reverted.length > 0 ? (
+                    <div data-testid="explain-reverted-audit">
+                      <div className="label !mb-1">Audit line: reverted value</div>
+                      <ul className="flex flex-col gap-1 font-mono text-[12px] text-glow">
+                        {activeExplain.reverted.map((item) => (
+                          <li key={item.id}>
+                            {item.value == null ? 'blank' : typeof item.value === 'object' ? JSON.stringify(item.value) : String(item.value)} / {item.sourceName || item.sourceType}
+                            {item.sourceType === 'open_model_research' ? ' / open_model_research' : ''}
+                            {item.tier ? ` / tier ${item.tier}` : ''}
+                            {item.confidence != null ? ` / confidence ${item.confidence}` : ''}
+                            {item.model ? ` / model ${item.model}` : ''}
+                            {item.fixture ? ' / fixture (not live)' : ''}
+                            {item.note ? ` / ${item.note}` : ''}
                           </li>
                         ))}
                       </ul>

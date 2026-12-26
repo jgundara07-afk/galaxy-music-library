@@ -254,3 +254,31 @@ Settings → Storage budget (`GET /api/storage/budget`, `PATCH /api/settings` `s
 - Demo research case with review accept and explain drawer provenance, Research button flow in track detail, and MCP tools (`enrich_track`, `research_track`, `explain_metadata`, `quality_report`, `upgrade_candidates`) stay for later turns. Slice 6 was not touched.
 - Windows repeats and a real local model run by Jatin stay pending on his machine.
 
+## Slice 4 turn 2: demo case, review accept/reject/revert, explain provenance, Research button
+
+Turn 2 builds on the turn 1 lanes and validator. Cost caps, privacy allowlist and injection defense are unchanged. No MCP tool was started and Slice 6 was not touched.
+
+### What was built
+
+- Demo research case with the fixture lane: one realistic demo track, `Paper Satellites (Vault Demo)` by The Lantern Set. The fixture transcript is labeled `Fixture transcript (not live)` and proposes 3 missing fields (`year`, `leaked_date`, `release_status`), each with a checked citation. The job is logged in `enrichment_jobs` with lane, model, attempts, status and cost; the track row stays untouched until review accept.
+- Review accept, reject and revert for research candidates. The review card shows proposed value beside the current value and the source for each field. Accept writes the value with provenance source type `open_model_research`, evidence tier `model_inference` (never official), validator confidence (not boosted to 100), citation source title, URL, quote, retrieved date, model name and fixture flag. The note says `research candidate accepted by user`. Reject clears the candidate and leaves the track as it was. Revert restores the old value and keeps an audit line in provenance and the undo journal.
+- Explain drawer research provenance: field, value, source title, source URL, retrieved date, model name, fixture label when the run was a fixture, validator confidence wording (`Confidence: 60 / 100`), `model_inference` tier and an explicit notice that this is model inference accepted by the user, not an official source. After revert, an `Audit line: reverted value` block shows the old value, source, tier, confidence, model, fixture label and reverted-by-user note.
+- Research button in track detail with the lane privacy label always visible. While running it shows `Researching…` with the button disabled and a running message. The job log shows status, lane, model and cost in cents (cloud jobs marked cloud). On success with candidates it closes the editor and lands on the review queue. With the no-model lane the button is blocked with the clear reason, degraded label and exact Ollama/llama.cpp install hint (`ollama pull qwen2.5:7b-instruct`), and no result is invented. Empty states are plain facts: no research yet, research unavailable, and research returned nothing.
+- Schema v9 migration adds `model` and `fixture` columns to `metadata_provenance` so explain and audit show model and fixture honestly.
+
+### Proof counts for Slice 4 turn 2
+
+- Build: pass (`tsc -b` and vite build).
+- Unit: 104/104 pass (unchanged from turn 1).
+- Backend: 114/114 pass (3 new tests in `tests/research.test.mjs` for accept, reject and revert; schema expectations updated to v9). Research tests now 27.
+- E2E: 38/38 checks pass in 104.4 s. The new check covers no-model blocked button with install hint, no-research-yet state, fixture candidate with 3 checked citations and per-field source, accept with research provenance, explain drawer model/fixture/not-official fields, revert with audit line and undo row, Research button running state with mock loopback model and landing on review, reject clearing the candidate, returned-nothing empty state, and cloud job log cost in cents with a mock cloud endpoint. No live model or live web request happened.
+- Screenshots: 103 total at 1440x900 and 375x812, including fresh `research-accepted-explain`, `research-reverted-audit`, `research-track-empty`, `research-unavailable`, `research-nothing`, `research-running` and `research-cloud-job-log` at both sizes. Viewed at both sizes: no token visible, no horizontal overflow, no console errors. Research value is labeled model inference / not official; fixture runs carry the fixture label; cloud job log shows cost in cents.
+- Mock endpoints only: loopback model and cloud endpoints in E2E and screenshot scripts were mock HTTP responses. No live model run and no live web research claim is made. Fixture output stays labeled Fixture transcript (not live).
+
+### Pending after turn 2
+
+- MCP tools (`enrich_track`, `research_track`, `explain_metadata`, `quality_report`, `upgrade_candidates`) stay for turn 3. Slice 6 was not touched.
+- Real local model run on Jatin's PC with Ollama or llama.cpp and a Qwen-class 7 to 14B model stays pending.
+- Windows repeat of the research lanes, review accept/revert UI, explain drawer and Research button states stays pending.
+- Cost caps, privacy allowlist and injection defense stay unchanged and still need the Windows repeat listed in the proof matrix.
+

@@ -5,6 +5,8 @@ import type {
   EnrichSummary,
   EnrichmentStatus,
   ExplainResponse,
+  ResearchInfo,
+  ResearchSummary,
   ListEditResponse,
   TrackMetadataExtra,
   EqActiveState,
@@ -192,6 +194,9 @@ export const api = {
   explainTrack: (trackId: number) => request<ExplainResponse>(`/api/tracks/${trackId}/explain`),
   revertField: (trackId: number, field: string) => request<{ field: string; value: unknown; track: Track }>(`/api/tracks/${trackId}/provenance/revert`, { method: 'POST', body: { field } }),
   enrichTrack: (trackId: number) => request<EnrichSummary>(`/api/tracks/${trackId}/enrich`, { method: 'POST', body: {} }),
+  researchStatus: () => request<ResearchInfo>('/api/research/status'),
+  runResearch: (trackId: number, options: { fixture?: boolean } = {}) =>
+    request<ResearchSummary>(`/api/tracks/${trackId}/research`, { method: 'POST', body: options.fixture ? { fixture: true } : {} }),
   runEnrichment: (body: { limit?: number; force?: boolean; trackIds?: number[] } = {}) =>
     request<{ batchId: string; total: number; processed: number; appliedFields: number; queuedFields: number; failed: number; status: EnrichmentStatus }>('/api/enrichment/run', { method: 'POST', body }),
   enrichmentStatus: () => request<EnrichmentStatus>('/api/enrichment/status'),

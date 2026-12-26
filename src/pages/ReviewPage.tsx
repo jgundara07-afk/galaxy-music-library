@@ -72,9 +72,10 @@ function ReviewDiff({ review, track }: { review: MetadataReview; track?: Track }
       const from = currentValues[key] !== undefined && currentValues[key] !== null && currentValues[key] !== '' ? (currentValues[key] as string | number) : trackValue(track, key);
       const to = candidateValues[key] as string | number | null | undefined;
       if ((to ?? null) === (from ?? null)) return null;
-      return { key, label, from, to };
+      const source = (review.candidates || []).find((entry) => entry.field === key || entry.field === '*');
+      return { key, label, from, to, source };
     })
-    .filter(Boolean) as Array<{ key: string; label: string; from: string | number | null | undefined; to: string | number | null | undefined }>;
+    .filter(Boolean) as Array<{ key: string; label: string; from: string | number | null | undefined; to: string | number | null | undefined; source?: MetadataReview['candidates'][number] }>;
   if (rows.length === 0) {
     const conflict = review.kind === 'enrichment-date-conflict';
     return (
@@ -97,6 +98,14 @@ function ReviewDiff({ review, track }: { review: MetadataReview; track?: Track }
           <dd className="min-w-0 text-ink">
             <span className="text-soft line-through">{showValue(row.from)}</span> <span aria-hidden="true" className="px-1 text-glow">→</span>{' '}
             <span className="font-semibold">{showValue(row.to)}</span>
+            {row.source && (row.source.source || row.source.sourceName || row.source.url) ? (
+              <div className="mt-0.5 text-[12px] text-glow" data-testid={`review-field-source-${row.key}`}>
+                Source: {row.source.source || row.source.sourceName || row.source.url}
+                {row.source.model ? ` / model ${row.source.model}` : ''}
+                {row.source.fixture ? ' / fixture (not live)' : ''}
+                {row.source.url ? ` / ${row.source.url}` : ''}
+              </div>
+            ) : null}
           </dd>
         </div>
       ))}
@@ -133,7 +142,11 @@ export function ReviewPage() {
     },
     onSuccess: (result) => {
       refresh();
-      showToast(result.track ? `Accepted: “${result.track.title}” updated and cleared from review.` : 'Suggestion accepted.', 'success');
+      if (result.review?.kind === 'research') {
+        showToast(`Research candidate accepted: “${result.track?.title || 'track'}” written with research provenance (not official). Revert is in the track explain drawer.`, 'success');
+      } else {
+        showToast(result.track ? `Accepted: “${result.track.title}” updated and cleared from review.` : 'Suggestion accepted.', 'success');
+      }
     },
     onError: (err: unknown) => setError(describeError(err, 'That suggestion could not be applied. Try again.')),
     onSettled: () => setBusyId(null),
@@ -145,9 +158,9 @@ export function ReviewPage() {
       setBusyId(reviewId);
       setError(null);
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       refresh();
-      showToast('Kept the current tags. The item left the review queue.', 'info');
+      showToast(result.review?.kind === 'research' ? 'Research candidate rejected and cleared. The track stayed as it was.' : 'Kept the current tags. The item left the review queue.', 'info');
     },
     onError: (err: unknown) => setError(describeError(err, 'That item could not be dismissed. Try again.')),
     onSettled: () => setBusyId(null),
@@ -291,6 +304,8 @@ export function ReviewPage() {
                                 {candidate.source || candidate.sourceType || 'Source'}
                                 {candidate.sourceType === 'open_model_research' ? ' / open_model_research' : ''}
                                 {candidate.evidenceTier || candidate.tier ? ` / tier ${candidate.evidenceTier || candidate.tier}` : ''}
+                                {candidate.model ? ` / model ${candidate.model}` : ''}
+                                {candidate.fixture ? ' / fixture (not live)' : ''}
                               </span>
                               {candidate.field ? <span className="font-mono text-glow">{candidate.field.replace(/_/g, ' ')}</span> : null}
                               {candidate.value !== undefined ? (

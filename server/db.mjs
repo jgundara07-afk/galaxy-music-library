@@ -568,6 +568,15 @@ MIGRATIONS.push({
   },
 });
 
+MIGRATIONS.push({
+  version: 9,
+  name: 'v9-research-provenance',
+  up(db) {
+    if (!hasColumn(db, 'metadata_provenance', 'model')) db.exec('ALTER TABLE metadata_provenance ADD COLUMN model TEXT');
+    if (!hasColumn(db, 'metadata_provenance', 'fixture')) db.exec('ALTER TABLE metadata_provenance ADD COLUMN fixture INTEGER NOT NULL DEFAULT 0');
+  },
+});
+
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 
 export const PROVENANCE_SOURCE_TYPES = [

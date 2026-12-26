@@ -71,8 +71,61 @@ let qualitySuspectTitle = null;
 let upgradeTargetId = null;
 let upgradeTargetTitle = 'Harbor Lights';
 let upgradeSourceIds = [];
+let appRef = null;
 let researchTargetId = null;
+let researchUiTargetId = null;
 let researchReviewId = null;
+
+// Mock loopback model endpoint and mock source page for the Research button screenshots.
+// No live model and no live web request happen in this script.
+const researchMock = { mode: 'model', delayMs: 0, ready: false };
+function mockHttpResponse(status, body, contentType = 'application/json') {
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (name) => (String(name).toLowerCase() === 'content-type' ? contentType : null) },
+    text: async () => text,
+    json: async () => JSON.parse(text),
+  };
+}
+async function researchMockFetch(url) {
+  const target = String(url);
+  if (target.endsWith('/api/tags')) {
+    if (!researchMock.ready) return mockHttpResponse(404, 'mock endpoint off', 'text/plain');
+    return mockHttpResponse(200, { models: [{ name: 'qwen2.5:7b-instruct' }] });
+  }
+  const mockFields = () =>
+    researchMock.mode === 'empty'
+      ? {}
+      : {
+          year: {
+            value: 2022,
+            citation: { url: 'https://en.wikipedia.org/wiki/Paper_Satellites', quote: 'Leaked on March 14, 2022.' },
+            confidence: 60,
+          },
+        };
+  if (target.endsWith('/api/chat')) {
+    if (researchMock.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, researchMock.delayMs));
+    return mockHttpResponse(200, { message: { content: JSON.stringify({ fields: mockFields() }) } });
+  }
+  if (target.includes('/v1/chat/completions')) {
+    if (researchMock.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, researchMock.delayMs));
+    return mockHttpResponse(200, {
+      choices: [{ message: { content: JSON.stringify({ fields: mockFields() }) } }],
+      usage: { prompt_tokens: 120, completion_tokens: 30 },
+    });
+  }
+  if (target.includes('en.wikipedia.org/wiki/Paper_Satellites')) {
+    return mockHttpResponse(
+      200,
+      '<html><head><title>Paper Satellites - Wikipedia</title></head><body>Paper Satellites is an unreleased demo. Leaked on March 14, 2022.</body></html>',
+      'text/html',
+    );
+  }
+  if (target.includes('robots.txt')) return mockHttpResponse(404, '', 'text/plain');
+  return mockHttpResponse(404, 'mock endpoint: not found', 'text/plain');
+}
 
 async function shot(page, name) {
   await page.evaluate(() => document.fonts.ready);
@@ -86,6 +139,29 @@ async function open(page, baseUrl, pathname, selector) {
   await page.goto(`${baseUrl}${pathname}`, { waitUntil: 'domcontentloaded' });
   if (selector) await page.waitForSelector(selector, { timeout: 20000 });
   await page.waitForTimeout(350);
+}
+
+async function openTrackEditor(page, baseUrl, title) {
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid="library-count"]', { timeout: 20000 });
+  const row = page.locator('[data-testid^="track-row-"]').filter({ hasText: title }).first();
+  await row.scrollIntoViewIfNeeded();
+  const idAttr = await row.getAttribute('data-track-id');
+  await row.locator(`[data-testid="track-menu-${idAttr}"]`).click();
+  await page.getByRole('menuitem', { name: 'Edit metadata' }).click();
+  await page.waitForSelector('[data-testid="metadata-dialog"]', { timeout: 15000 });
+  await page.locator('[data-testid="metadata-extra"]').scrollIntoViewIfNeeded();
+  await page.waitForSelector('[data-testid="research-track-panel"]', { timeout: 15000 });
+}
+
+async function patchJson(baseUrl, pathname, body, method = 'PATCH') {
+  const response = await fetch(`${baseUrl}${pathname}`, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  });
+  assert.ok(response.status === 200 || response.status === 201, `${method} ${pathname} -> ${response.status}`);
+  return response.json();
 }
 
 function watchErrors(page, label) {
@@ -517,6 +593,125 @@ async function capturePopulated(context, baseUrl, label) {
     });
     await page.waitForTimeout(500);
     await shot(page, `${label}-research-candidate`);
+
+    // Slice 4 turn 2: accept with research provenance, explain drawer, revert audit line.
+    const acceptedReview = await patchJson(baseUrl, `/api/reviews/${researchReviewId}/accept`, {}, 'POST');
+    assert.equal(acceptedReview.changed, true, 'fixture review accepted for research provenance screenshot');
+    await openTrackEditor(page, baseUrl, 'Paper Satellites (Vault Demo)');
+    await page.waitForSelector('[data-testid="explain-field-year"]', { timeout: 10000 });
+    await page.locator('[data-testid="explain-field-year"]').click();
+    await page.waitForSelector('[data-testid="explain-drawer"]', { timeout: 10000 });
+    await page.locator('[data-testid="explain-drawer"]').evaluate((el) => {
+      el.scrollIntoView({ block: 'start' });
+      window.scrollBy(0, window.innerWidth < 640 ? -12 : -20);
+    });
+    await page.waitForTimeout(450);
+    await shot(page, `${label}-research-accepted-explain`);
+    await page.locator('[data-testid="explain-revert"]').click();
+    await page.waitForFunction(() => !document.querySelector('[data-testid="explain-drawer"]'), null, { timeout: 10000 });
+    await page.locator('[data-testid="explain-field-year"]').click();
+    await page.waitForSelector('[data-testid="explain-reverted-audit"]', { timeout: 10000 });
+    await page.locator('[data-testid="explain-reverted-audit"]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(450);
+    await shot(page, `${label}-research-reverted-audit`);
+    await page.locator('[data-testid="explain-close"]').click().catch(() => {});
+    await page.locator('[data-testid="metadata-dialog"]').getByRole('button', { name: 'Cancel' }).click().catch(() => {});
+    await page.waitForFunction(() => !document.querySelector('[data-testid="metadata-dialog"]'), null, { timeout: 10000 }).catch(() => {});
+
+    // Reset the throwaway demo track and re-queue a fresh fixture review for the next viewport.
+    appRef.store.db.prepare('DELETE FROM metadata_provenance WHERE track_id = ?').run(researchTargetId);
+    appRef.store.db.prepare('DELETE FROM metadata_undo WHERE track_id = ?').run(researchTargetId);
+    appRef.store.db.prepare('DELETE FROM metadata_reviews WHERE track_id = ?').run(researchTargetId);
+    appRef.store.db.prepare("DELETE FROM enrichment_jobs WHERE track_id = ? AND kind = 'research'").run(researchTargetId);
+    appRef.store.db
+      .prepare("UPDATE tracks SET year = NULL, leaked_date = NULL, release_status = 'unknown', version_type = 'unknown', updated_at = ? WHERE id = ?")
+      .run(new Date().toISOString(), researchTargetId);
+    const requeued = await patchJson(baseUrl, `/api/tracks/${researchTargetId}/research`, { fixture: true }, 'POST');
+    assert.ok(requeued.reviewId, 'fixture research re-queued for the next viewport');
+    researchReviewId = requeued.reviewId;
+
+    // Slice 4 turn 2: Research button states on the second demo track (mock loopback model only).
+    researchMock.ready = true;
+    researchMock.mode = 'model';
+    researchMock.delayMs = 0;
+    await patchJson(baseUrl, '/api/settings', { researchLane: 'local', researchEndpoint: 'http://127.0.0.1:11434', researchModel: 'qwen2.5:7b-instruct' });
+    await openTrackEditor(page, baseUrl, 'Paper Satellites (Session Tape)');
+    await page.waitForSelector('[data-testid="research-none-yet"]', { timeout: 15000 });
+    await page.waitForFunction(() => {
+      const button = document.querySelector('[data-testid="research-track"]');
+      return button && !button.disabled;
+    }, null, { timeout: 15000 });
+    await page.locator('[data-testid="research-track-panel"]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(300);
+    await shot(page, `${label}-research-track-empty`);
+
+    // Unavailable: no-model lane blocks the button with a clear reason and install hint.
+    await patchJson(baseUrl, '/api/settings', { researchLane: 'none' });
+    await page.locator('[data-testid="metadata-dialog"]').getByRole('button', { name: 'Cancel' }).click().catch(() => {});
+    await page.waitForFunction(() => !document.querySelector('[data-testid="metadata-dialog"]'), null, { timeout: 10000 }).catch(() => {});
+    await openTrackEditor(page, baseUrl, 'Paper Satellites (Session Tape)');
+    await page.waitForSelector('[data-testid="research-unavailable"]', { timeout: 15000 });
+    await page.waitForSelector('[data-testid="research-hint"]', { timeout: 10000 });
+    await page.locator('[data-testid="research-track-panel"]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(300);
+    await shot(page, `${label}-research-unavailable`);
+
+    // Returned nothing: mock local model returns no supported fields.
+    await patchJson(baseUrl, '/api/settings', { researchLane: 'local', researchEndpoint: 'http://127.0.0.1:11434', researchModel: 'qwen2.5:7b-instruct' });
+    researchMock.mode = 'empty';
+    await page.locator('[data-testid="metadata-dialog"]').getByRole('button', { name: 'Cancel' }).click().catch(() => {});
+    await page.waitForFunction(() => !document.querySelector('[data-testid="metadata-dialog"]'), null, { timeout: 10000 }).catch(() => {});
+    await openTrackEditor(page, baseUrl, 'Paper Satellites (Session Tape)');
+    await page.waitForFunction(() => {
+      const button = document.querySelector('[data-testid="research-track"]');
+      return button && !button.disabled;
+    }, null, { timeout: 15000 });
+    await page.locator('[data-testid="research-track"]').click();
+    await page.waitForSelector('[data-testid="research-nothing"]', { timeout: 15000 });
+    await page.locator('[data-testid="research-track-panel"]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(350);
+    await shot(page, `${label}-research-nothing`);
+
+    // Running state: delayed mock loopback model; then it lands on the review queue.
+    const dismissNothingToast = page.locator('button[aria-label="Dismiss notification"]');
+    if (await dismissNothingToast.count()) await dismissNothingToast.first().click().catch(() => {});
+    researchMock.mode = 'model';
+    researchMock.delayMs = 1500;
+    await page.locator('[data-testid="research-track"]').click();
+    await page.waitForSelector('[data-testid="research-running"]', { timeout: 5000 });
+    await page.locator('[data-testid="research-track-panel"]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(250);
+    await shot(page, `${label}-research-running`);
+    await page.waitForURL(/\/review$/, { timeout: 15000 });
+    await page.waitForSelector('[data-testid="review-list"]', { timeout: 15000 });
+    const localReviews = await (await fetch(`${baseUrl}/api/reviews?status=pending`)).json();
+    const localPending = localReviews.reviews.find((review) => review.trackId === researchUiTargetId && review.kind === 'research');
+    if (localPending) await patchJson(baseUrl, `/api/reviews/${localPending.id}/reject`, {}, 'POST');
+
+    // Cloud job log with cost in cents (mock cloud endpoint, no live request).
+    researchMock.delayMs = 0;
+    await patchJson(baseUrl, '/api/settings', {
+      researchLane: 'cloud',
+      researchCloudModel: 'qwen/qwen3-8b',
+      researchCloudKey: 'sk-shots-mock-key',
+      researchTrackCapCents: 10,
+      researchBatchCapCents: 100,
+    });
+    const cloudRun = await patchJson(baseUrl, `/api/tracks/${researchUiTargetId}/research`, {}, 'POST');
+    if (cloudRun.reviewId) await patchJson(baseUrl, `/api/reviews/${cloudRun.reviewId}/reject`, {}, 'POST');
+    await openTrackEditor(page, baseUrl, 'Paper Satellites (Session Tape)');
+    await page.waitForSelector('[data-testid="research-job-log"]', { timeout: 15000 });
+    await page.waitForFunction(() => /cents \(cloud\)/.test(document.querySelector('[data-testid="research-job-log"]')?.textContent || ''), null, { timeout: 15000 });
+    await page.locator('[data-testid="research-track-panel"]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(350);
+    await shot(page, `${label}-research-cloud-job-log`);
+    await page.locator('[data-testid="metadata-dialog"]').getByRole('button', { name: 'Cancel' }).click().catch(() => {});
+    await page.waitForFunction(() => !document.querySelector('[data-testid="metadata-dialog"]'), null, { timeout: 10000 }).catch(() => {});
+    appRef.store.db.prepare("DELETE FROM enrichment_jobs WHERE track_id = ? AND kind = 'research'").run(researchUiTargetId);
+    researchMock.ready = false;
+    researchMock.mode = 'model';
+    researchMock.delayMs = 0;
+    await patchJson(baseUrl, '/api/settings', { researchLane: 'local', researchEndpoint: 'http://127.0.0.1:11434', researchModel: '', researchCloudKeyClear: true });
   }
 
   if (isMobile) {
@@ -572,7 +767,8 @@ async function main() {
   process.env.GALAXY_YTDLP = fakeYtdlp;
   process.env.FAKE_YTDLP_SOURCE = linkSource;
 
-  const app = createGalaxyServer({ dataDir, port: 0, offline: true });
+  const app = createGalaxyServer({ dataDir, port: 0, offline: true, researchOptions: { fetchImpl: researchMockFetch } });
+  appRef = app;
   await app.start(0);
   const api = apiClient(app.url);
   const emptyApp = createGalaxyServer({ dataDir: emptyDir, port: 0, offline: true, mcpHttpPort: 0 });
@@ -766,6 +962,32 @@ async function main() {
       .prepare("UPDATE tracks SET year = NULL, release_status = 'unknown', version_type = 'unknown' WHERE id = ?")
       .run(researchTarget);
     researchTargetId = researchTarget;
+    expectedLibraryCount += 1;
+    const researchUiFile = path.join(researchDir, 'The Lantern Set - Paper Satellites (Session Tape).mp3');
+    fs.copyFileSync(path.join(ROOT, 'fixtures', 'music', '05 - The Lantern Set - Paper Satellites.mp3'), researchUiFile);
+    const researchUiTarget = app.store.insertTrack({
+      title: 'Paper Satellites (Session Tape)',
+      artistId: researchArtist,
+      albumId: null,
+      albumArtist: 'The Lantern Set',
+      trackNumber: null,
+      year: null,
+      genre: null,
+      durationMs: 12000,
+      filePath: researchUiFile,
+      fileHash: 'shot-research-ui-target',
+      sourceHash: 'shot-research-ui-target-src',
+      format: 'mp3',
+      bitrate: 128000,
+      sampleRate: 44100,
+      sizeBytes: fs.statSync(researchUiFile).size,
+      originalName: 'The Lantern Set - Paper Satellites (Session Tape).mp3',
+      sourceType: 'local',
+    });
+    app.store.db
+      .prepare("UPDATE tracks SET year = NULL, release_status = 'unknown', version_type = 'unknown' WHERE id = ?")
+      .run(researchUiTarget);
+    researchUiTargetId = researchUiTarget;
     expectedLibraryCount += 1;
     const fixtureResearch = await api.post(`/api/tracks/${researchTarget}/research`, { fixture: true });
     assert.equal(fixtureResearch.status, 200, 'fixture research seed ran');

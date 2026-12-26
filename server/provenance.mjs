@@ -99,8 +99,8 @@ export function recordProvenance(store, entry) {
   const tier = ensureValid(entry.sourceType, entry.evidenceTier);
   const info = store.db
     .prepare(
-      `INSERT INTO metadata_provenance (track_id, field, value_json, source_type, source_name, source_url, evidence_tier, confidence, quote, retrieved_at, applied, superseded_by, job_id, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO metadata_provenance (track_id, field, value_json, source_type, source_name, source_url, evidence_tier, confidence, quote, retrieved_at, applied, superseded_by, job_id, note, created_at, model, fixture)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       Number(entry.trackId),
@@ -118,6 +118,8 @@ export function recordProvenance(store, entry) {
       entry.jobId == null ? null : Number(entry.jobId),
       entry.note || null,
       entry.createdAt || nowIso(),
+      entry.model ? String(entry.model).slice(0, 120) : null,
+      entry.fixture ? 1 : 0,
     );
   return Number(info.lastInsertRowid);
 }
@@ -146,6 +148,9 @@ export function getProvenanceRow(store, id) {
     supersededBy: row.superseded_by == null ? null : Number(row.superseded_by),
     jobId: row.job_id == null ? null : Number(row.job_id),
     note: row.note,
+    model: row.model || null,
+    fixture: Boolean(row.fixture),
+    createdAt: row.created_at || null,
   };
 }
 
@@ -271,6 +276,8 @@ export function applyFieldWithProvenance(store, trackId, entry) {
       applied: true,
       jobId,
       note: entry.note || null,
+      model: entry.candidate.model || null,
+      fixture: Boolean(entry.candidate.fixture),
     });
     supersedePrior(store, trackId, field, provenanceId);
     writeTrackField(store, trackId, field, entry.value, provenanceId);
@@ -354,20 +361,27 @@ export function applyReviewedCandidate(store, trackId, fields, citations = []) {
     if ((before ?? null) === (value ?? null)) continue;
     const citation = citations.find((entry) => entry && (entry.field === field || entry.field === '*')) || citations[0] || {};
     const sourceType = PROVENANCE_SOURCE_TYPES.includes(citation.sourceType) ? citation.sourceType : 'user_edit';
+    const isResearch = sourceType === 'open_model_research';
+    const fixture = Boolean(citation.fixture);
+    const model = citation.model || null;
     const result = applyFieldWithProvenance(store, trackId, {
       field,
       value,
       candidate: {
         sourceType: sourceType === 'user_edit' ? 'user_edit' : sourceType,
-        sourceName: citation.source || 'Review accept',
+        sourceName: isResearch ? (citation.sourceName || citation.source || 'Research citation') : (citation.source || 'Review accept'),
         sourceUrl: citation.url || null,
-        evidenceTier: 'user',
-        confidence: 100,
+        evidenceTier: isResearch ? 'model_inference' : 'user',
+        confidence: isResearch ? (citation.confidence == null ? null : Number(citation.confidence)) : 100,
         quote: citation.quote || null,
-        retrievedAt: nowIso(),
+        retrievedAt: citation.retrievedAt || nowIso(),
+        model,
+        fixture,
       },
-      confidence: 100,
-      note: 'accepted in review queue',
+      confidence: isResearch ? (citation.confidence == null ? null : Number(citation.confidence)) : 100,
+      note: isResearch
+        ? `research candidate accepted by user${model ? `; model ${model}` : ''}${fixture ? '; fixture transcript (not live)' : ''}`
+        : 'accepted in review queue',
       rejected: [],
       undoSource: 'review',
     });
@@ -388,7 +402,7 @@ export function revertField(store, trackId, field) {
     .prepare('SELECT id FROM metadata_provenance WHERE track_id = ? AND field = ? AND applied = 1 AND superseded_by = ? AND id != ? ORDER BY id DESC LIMIT 1')
     .get(Number(trackId), field, current.id, current.id);
   const previous = previousRow ? getProvenanceRow(store, previousRow.id) : null;
-  const restoredValue = previous ? previous.value : null;
+  const restoredValue = previous ? previous.value : (field === 'release_status' || field === 'version_type' ? 'unknown' : null);
   const before = readTrackFieldValue(store, trackId, field);
   let newId = null;
   store.transaction(() => {
@@ -403,7 +417,7 @@ export function revertField(store, trackId, field) {
       evidenceTier: 'user',
       confidence: 100,
       applied: true,
-      note: 'field reverted',
+      note: current.sourceType === 'open_model_research' ? 'field reverted; audit line: research value removed by user' : 'field reverted',
     });
     if (previous) store.db.prepare('UPDATE metadata_provenance SET superseded_by = ? WHERE id = ?').run(newId, previous.id);
     writeTrackField(store, trackId, field, restoredValue, newId);
@@ -575,7 +589,8 @@ export function explainTrack(store, trackId) {
   const fields = [];
   for (const [field, list] of byField.entries()) {
     const current = [...list].reverse().find((row) => row.applied && row.supersededBy == null) || null;
-    const rejected = list.filter((row) => !row.applied && !(row.note || '').startsWith('reverted'));
+    const reverted = list.filter((row) => !row.applied && (row.note || '').includes('reverted by user'));
+    const rejected = list.filter((row) => !row.applied && !(row.note || '').includes('reverted by user'));
     const history = list.filter((row) => row.applied && row.id !== current?.id).map((row) => ({ id: row.id, value: row.value, sourceType: row.sourceType, sourceName: row.sourceName, tier: row.evidenceTier, confidence: row.confidence, retrievedAt: row.retrievedAt }));
     fields.push({
       field,
@@ -588,9 +603,12 @@ export function explainTrack(store, trackId) {
       retrievedAt: current?.retrievedAt || null,
       confidence: current?.confidence ?? null,
       note: current?.note || null,
+      model: current?.model || null,
+      fixture: Boolean(current?.fixture),
       canRevert: Boolean(current),
       history,
       rejected: rejected.map((row) => ({ id: row.id, value: row.value, sourceType: row.sourceType, sourceName: row.sourceName, tier: row.evidenceTier, confidence: row.confidence, quote: row.quote, note: row.note, retrievedAt: row.retrievedAt })),
+      reverted: reverted.map((row) => ({ id: row.id, value: row.value, sourceType: row.sourceType, sourceName: row.sourceName, sourceUrl: row.sourceUrl, tier: row.evidenceTier, confidence: row.confidence, quote: row.quote, note: row.note, retrievedAt: row.retrievedAt, model: row.model || null, fixture: Boolean(row.fixture) })),
     });
   }
   const order = [...PROVENANCE_FIELDS, ...fields.map((entry) => entry.field)];

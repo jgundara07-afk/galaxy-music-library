@@ -149,6 +149,68 @@ async function gotoPage(page, baseUrl, pathname, selector = '[data-testid="playe
   await page.waitForSelector(selector, { timeout: 15000 });
 }
 
+async function openTrackEditor(page, baseUrl, title) {
+  await gotoPage(page, baseUrl, '/');
+  await page.waitForSelector('[data-testid="library-count"]');
+  const row = page.locator('[data-testid^="track-row-"]').filter({ hasText: title }).first();
+  await row.scrollIntoViewIfNeeded();
+  const idAttr = await row.getAttribute('data-track-id');
+  await row.locator(`[data-testid="track-menu-${idAttr}"]`).click();
+  await page.getByRole('menuitem', { name: 'Edit metadata' }).click();
+  await page.waitForSelector('[data-testid="metadata-dialog"]');
+  await page.locator('[data-testid="metadata-extra"]').scrollIntoViewIfNeeded();
+  await page.waitForSelector('[data-testid="research-track-panel"]', { timeout: 15000 });
+}
+
+function mockHttpResponse(status, body, contentType = 'application/json') {
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (name) => (String(name).toLowerCase() === 'content-type' ? contentType : null) },
+    text: async () => text,
+    json: async () => JSON.parse(text),
+  };
+}
+
+// Mock loopback model endpoint and mock source page for the E2E Research button.
+// No live model and no live web request happen in this script.
+const researchMock = { mode: 'model', delayMs: 0 };
+async function researchMockFetch(url, init) {
+  const target = String(url);
+  if (target.endsWith('/api/tags')) return mockHttpResponse(200, { models: [{ name: 'qwen2.5:7b-instruct' }] });
+  const mockFields = () =>
+    researchMock.mode === 'empty'
+      ? {}
+      : {
+          year: {
+            value: 2022,
+            citation: { url: 'https://en.wikipedia.org/wiki/Paper_Satellites', quote: 'Leaked on March 14, 2022.' },
+            confidence: 60,
+          },
+        };
+  if (target.endsWith('/api/chat')) {
+    if (researchMock.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, researchMock.delayMs));
+    return mockHttpResponse(200, { message: { content: JSON.stringify({ fields: mockFields() }) } });
+  }
+  if (target.includes('/v1/chat/completions')) {
+    if (researchMock.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, researchMock.delayMs));
+    return mockHttpResponse(200, {
+      choices: [{ message: { content: JSON.stringify({ fields: mockFields() }) } }],
+      usage: { prompt_tokens: 120, completion_tokens: 30 },
+    });
+  }
+  if (target.includes('en.wikipedia.org/wiki/Paper_Satellites')) {
+    return mockHttpResponse(
+      200,
+      '<html><head><title>Paper Satellites - Wikipedia</title></head><body>Paper Satellites is an unreleased demo. Leaked on March 14, 2022.</body></html>',
+      'text/html',
+    );
+  }
+  if (target.includes('robots.txt')) return mockHttpResponse(404, '', 'text/plain');
+  return mockHttpResponse(404, 'mock endpoint: not found', 'text/plain');
+}
+
 function generateLinkSource(dir) {
   const out = path.join(dir, 'permission-granted.mp3');
   const cover = path.join(ROOT, 'fixtures', 'music', 'covers', 'tidal-bloom.png');
@@ -228,7 +290,7 @@ async function main() {
   process.env.FAKE_YTDLP_SOURCE = linkSource;
   process.env.FAKE_YTDLP_RECORD = recordFile;
 
-  let app = createGalaxyServer({ dataDir, port: 0, offline: true });
+  let app = createGalaxyServer({ dataDir, port: 0, offline: true, researchOptions: { fetchImpl: researchMockFetch } });
   await app.start(0);
   let baseUrl = app.url;
 
@@ -631,7 +693,7 @@ async function main() {
     await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '11 tracks', 'full library before validation');
     // Schema v6 foundation: the doctor reports optional tools and schema version; track details show empty states.
     const doctor = await getJson(baseUrl, '/api/doctor');
-    assert.equal(doctor.schemaVersion, 8, 'doctor reports schema v8');
+    assert.equal(doctor.schemaVersion, 9, 'doctor reports schema v9');
     assert.ok(doctor.fpcalc && typeof doctor.fpcalc.found === 'boolean', 'doctor reports fpcalc found or missing with a hint');
     assert.ok(doctor.research && typeof doctor.research.found === 'boolean' && typeof doctor.research.degraded === 'boolean', 'doctor reports the model lane');
     assert.equal(typeof doctor.acoustid.configured, 'boolean', 'doctor reports AcoustID readiness');
@@ -836,7 +898,7 @@ async function main() {
   await step('library, playlists, metadata edits, settings, and stats survive a server restart', async () => {
     const beforeStats = await getJson(baseUrl, '/api/stats');
     await app.close();
-    app = createGalaxyServer({ dataDir, port: 0, offline: true });
+    app = createGalaxyServer({ dataDir, port: 0, offline: true, researchOptions: { fetchImpl: researchMockFetch } });
     await app.start(0);
     baseUrl = app.url;
     await page.goto(baseUrl + '/', { waitUntil: 'domcontentloaded' });
@@ -1731,6 +1793,212 @@ async function main() {
     }
   });
 
+  await step('slice 4 turn 2: demo research accept/reject/revert with provenance, explain drawer, Research button states and job log', async () => {
+    const researchDir = path.join(dataDir, 'Research E2E Turn 2');
+    fs.mkdirSync(researchDir, { recursive: true });
+    const researchFile = path.join(researchDir, 'lantern paper satellites vault demo.mp3');
+    fs.copyFileSync(fixturePath(4), researchFile);
+    const researchArtist = app.store.getOrCreateArtist('The Lantern Set');
+    const targetId = app.store.insertTrack({
+      title: 'Paper Satellites (Vault Demo)',
+      artistId: researchArtist,
+      albumId: null,
+      albumArtist: 'The Lantern Set',
+      trackNumber: null,
+      year: null,
+      genre: null,
+      durationMs: 12000,
+      filePath: researchFile,
+      fileHash: 'e2e-research-t2-target-hash',
+      sourceHash: 'e2e-research-t2-target-src',
+      format: 'mp3',
+      originalName: 'lantern_set_paper_satellites_leak.mp3',
+      sourceType: 'local',
+    });
+    try {
+      app.store.db.prepare("UPDATE tracks SET year = NULL, release_status = 'unknown', version_type = 'unknown' WHERE id = ?").run(targetId);
+
+      // 1. No-model lane: Research button is blocked with the honest degraded state and install hint.
+      await postJson(baseUrl, '/api/settings', { researchLane: 'none' }, 'PATCH');
+      await openTrackEditor(page, baseUrl, 'Paper Satellites (Vault Demo)');
+      await page.waitForSelector('[data-testid="research-unavailable"]', { timeout: 10000 });
+      assert.match(await page.locator('[data-testid="research-privacy-label"]').innerText(), /No track data leaves this PC/);
+      assert.match(await page.locator('[data-testid="research-unavailable"]').innerText(), /Research unavailable/);
+      assert.match(await page.locator('[data-testid="research-hint"]').innerText(), /Ollama/);
+      assert.match(await page.locator('[data-testid="research-hint"]').innerText(), /llama\.cpp/);
+      assert.equal(await page.locator('[data-testid="research-track"]').isDisabled(), true, 'Research button is blocked when the lane is unavailable');
+      assert.match(await page.locator('[data-testid="research-job-log"]').innerText(), /No research jobs yet for this track/);
+      await page.locator('[data-testid="metadata-dialog"]').getByRole('button', { name: 'Cancel' }).click();
+      await waitFor(async () => (await page.locator('[data-testid="metadata-dialog"]').count()) === 0, 'track editor closed after unavailable check', 10000);
+
+      // Ready local lane with no research job yet: plain no-research-yet empty state.
+      await postJson(baseUrl, '/api/settings', { researchLane: 'local', researchEndpoint: 'http://127.0.0.1:11434', researchModel: 'qwen2.5:7b-instruct' }, 'PATCH');
+      await openTrackEditor(page, baseUrl, 'Paper Satellites (Vault Demo)');
+      await page.waitForSelector('[data-testid="research-none-yet"]', { timeout: 15000 });
+      assert.match(await page.locator('[data-testid="research-none-yet"]').innerText(), /No research yet for this track/);
+      assert.equal(await page.locator('[data-testid="research-unavailable"]').count(), 0, 'ready lane shows no unavailable state');
+      await page.locator('[data-testid="metadata-dialog"]').getByRole('button', { name: 'Cancel' }).click();
+      await waitFor(async () => (await page.locator('[data-testid="metadata-dialog"]').count()) === 0, 'track editor closed after no-research-yet check', 10000);
+
+      // 2. Fixture demo case: 3 missing fields with checked citations, job logged, track row untouched.
+      const fixture = await postJson(baseUrl, `/api/tracks/${targetId}/research`, { fixture: true });
+      assert.equal(fixture.available, true);
+      assert.equal(fixture.fixture, true);
+      assert.equal(fixture.lane, 'fixture');
+      assert.deepEqual(fixture.accepted.map((entry) => entry.field).sort(), ['leaked_date', 'release_status', 'year']);
+      assert.ok(fixture.reviewId, 'fixture research queued for review');
+      assert.equal(fixture.job.status, 'done');
+      assert.equal(fixture.job.lane, 'fixture');
+      assert.equal(fixture.job.costCents, 0);
+      assert.equal(app.store.getTrack(targetId).year, null, 'track row untouched before review accept');
+      assert.equal(Number(app.store.db.prepare('SELECT COUNT(*) AS n FROM metadata_provenance WHERE track_id = ? AND source_type = ?').get(targetId, 'open_model_research').n), 0);
+
+      await gotoPage(page, baseUrl, '/review', '[data-testid="review-list"]');
+      const card = page.locator(`[data-testid="review-card-${fixture.reviewId}"]`);
+      await card.waitFor({ state: 'visible', timeout: 15000 });
+      await card.scrollIntoViewIfNeeded();
+      const cardText = await card.innerText();
+      assert.match(cardText, /Research candidate \/ not applied/);
+      assert.match(cardText, /year/);
+      assert.match(cardText, /2022/);
+      assert.match(cardText, /released|leaked|status/i);
+      assert.match(cardText, /Source: Fixture transcript \(not live\)/);
+      assert.match(cardText, /model fixture-transcript/);
+      assert.match(cardText, /fixture \(not live\)/);
+      const yearSource = await page.locator(`[data-testid="review-field-source-year"]`).innerText();
+      assert.match(yearSource, /Fixture transcript \(not live\)/);
+      assert.match(yearSource, /fixture:\/\/galaxy-demo\/research-transcript/);
+      const yearRow = card.locator('dl > div').filter({ hasText: /^year/i }).first();
+      assert.match(await yearRow.innerText(), /blank/i);
+      assert.match(await yearRow.innerText(), /2022/);
+
+      // 3. Accept in the review queue: research provenance, not official.
+      await page.locator(`[data-testid="review-accept-${fixture.reviewId}"]`).click();
+      await waitFor(async () => (await page.locator(`[data-testid="review-card-${fixture.reviewId}"]`).count()) === 0, 'research candidate left the review queue after accept', 15000);
+      assert.equal(app.store.getTrack(targetId).year, 2022);
+      const acceptedRow = app.store.db.prepare('SELECT leaked_date, release_status FROM tracks WHERE id = ?').get(targetId);
+      assert.equal(acceptedRow.leaked_date, '2022-03-14');
+      assert.equal(acceptedRow.release_status, 'leaked');
+      const explainedAccepted = await getJson(baseUrl, `/api/tracks/${targetId}/explain`);
+      const yearAccepted = explainedAccepted.fields.find((field) => field.field === 'year');
+      assert.ok(yearAccepted, 'accepted year has explain provenance');
+      assert.equal(yearAccepted.tier, 'model_inference', 'not an official tier');
+      assert.equal(yearAccepted.sourceType, 'open_model_research');
+      assert.equal(yearAccepted.confidence, 60, 'validator confidence kept');
+      assert.equal(yearAccepted.model, 'fixture-transcript');
+      assert.equal(yearAccepted.fixture, true);
+      assert.match(yearAccepted.sourceName, /Fixture transcript \(not live\)/);
+      assert.equal(yearAccepted.sourceUrl, 'fixture://galaxy-demo/research-transcript');
+      assert.match(yearAccepted.quote, /Leaked on March 14, 2022/);
+      assert.ok(yearAccepted.retrievedAt, 'retrieved date kept');
+      assert.match(yearAccepted.note, /research candidate accepted by user/);
+
+      // 4. Explain drawer shows research provenance honestly; revert restores old value and keeps the audit line.
+      await openTrackEditor(page, baseUrl, 'Paper Satellites (Vault Demo)');
+      await page.waitForSelector('[data-testid="explain-field-year"]', { timeout: 10000 });
+      await page.locator('[data-testid="explain-field-year"]').click();
+      await page.waitForSelector('[data-testid="explain-drawer"]');
+      assert.equal((await page.locator('[data-testid="explain-field"]').innerText()).trim(), 'year');
+      assert.match(await page.locator('[data-testid="explain-value"]').innerText(), /2022/);
+      assert.match(await page.locator('[data-testid="explain-tier"]').innerText(), /Tier: model_inference \/ Confidence: 60 \/ 100/);
+      assert.match(await page.locator('[data-testid="explain-source"]').innerText(), /Fixture transcript \(not live\) \(open model research\)/);
+      assert.match(await page.locator('[data-testid="explain-model"]').innerText(), /Model: fixture-transcript/);
+      assert.match(await page.locator('[data-testid="explain-fixture"]').innerText(), /Fixture transcript \(not live\)/);
+      assert.match(await page.locator('[data-testid="explain-research"]').innerText(), /not an official source/);
+      assert.equal(await page.locator('[data-testid="explain-source-link"]').getAttribute('href'), 'fixture://galaxy-demo/research-transcript');
+      assert.match(await page.locator('[data-testid="explain-drawer"]').innerText(), /Retrieved:/);
+      await page.locator('[data-testid="explain-revert"]').click();
+      await waitFor(async () => (await page.locator('[data-testid="explain-drawer"]').count()) === 0, 'explain drawer closed after revert', 10000);
+      assert.equal(app.store.getTrack(targetId).year, null, 'revert restored the old year');
+      await page.locator('[data-testid="explain-field-year"]').click();
+      await page.waitForSelector('[data-testid="explain-drawer"]');
+      assert.match(await page.locator('[data-testid="explain-tier"]').innerText(), /Tier: user/);
+      const auditText = await page.locator('[data-testid="explain-reverted-audit"]').innerText();
+      assert.match(auditText, /2022/);
+      assert.match(auditText, /open_model_research/);
+      assert.match(auditText, /tier model_inference/);
+      assert.match(auditText, /confidence 60/);
+      assert.match(auditText, /model fixture-transcript/);
+      assert.match(auditText, /fixture \(not live\)/);
+      assert.match(auditText, /reverted by user/);
+      const undo = app.store.db.prepare("SELECT * FROM metadata_undo WHERE track_id = ? AND source = 'revert' ORDER BY id DESC LIMIT 1").get(targetId);
+      assert.ok(undo, 'revert leaves a journal audit line');
+      await page.locator('[data-testid="explain-close"]').click();
+      await page.locator('[data-testid="metadata-dialog"]').getByRole('button', { name: 'Cancel' }).click();
+      await waitFor(async () => (await page.locator('[data-testid="metadata-dialog"]').count()) === 0, 'track editor closed', 10000);
+
+      // Restore missing fields so the Research button has work to do.
+      await postJson(baseUrl, `/api/tracks/${targetId}/provenance/revert`, { field: 'leaked_date' }, 'POST');
+      await postJson(baseUrl, `/api/tracks/${targetId}/provenance/revert`, { field: 'release_status' }, 'POST');
+      assert.equal(app.store.db.prepare('SELECT leaked_date FROM tracks WHERE id = ?').get(targetId).leaked_date, null);
+
+      // 5. Research button with mock loopback model: running state, job log, lands on review queue.
+      researchMock.mode = 'model';
+      researchMock.delayMs = 700;
+      await postJson(baseUrl, '/api/settings', { researchLane: 'local', researchEndpoint: 'http://127.0.0.1:11434', researchModel: 'qwen2.5:7b-instruct' }, 'PATCH');
+      await openTrackEditor(page, baseUrl, 'Paper Satellites (Vault Demo)');
+      await waitFor(async () => !(await page.locator('[data-testid="research-track"]').isDisabled()), 'Research button enabled on ready local lane', 15000);
+      assert.match(await page.locator('[data-testid="research-privacy-label"]').innerText(), /loopback endpoint on this PC/);
+      assert.match(await page.locator('[data-testid="research-job-log"]').innerText(), /#\d+ done \/ fixture \(not live\) \/ fixture-transcript \/ cost 0 cents/);
+      await page.locator('[data-testid="research-track"]').click();
+      await page.waitForSelector('[data-testid="research-running"]', { timeout: 5000 });
+      assert.match(await page.locator('[data-testid="research-track"]').innerText(), /Researching/);
+      assert.equal(await page.locator('[data-testid="research-track"]').isDisabled(), true, 'Research button disabled while running');
+      assert.match(await page.locator('[data-testid="research-running"]').innerText(), /Track row is not changed|track row is not changed/i);
+      await page.waitForURL(/\/review$/, { timeout: 15000 });
+      await page.waitForSelector('[data-testid="review-list"]', { timeout: 15000 });
+      await waitFor(async () => {
+        const pending = await getJson(baseUrl, '/api/reviews?status=pending');
+        return pending.reviews.some((review) => review.trackId === targetId && review.kind === 'research');
+      }, 'local mock research landed in the review queue', 15000);
+      const localPending = await getJson(baseUrl, '/api/reviews?status=pending');
+      const localReview = localPending.reviews.find((review) => review.trackId === targetId && review.kind === 'research');
+      assert.equal(localReview.candidates[0].model, 'qwen2.5:7b-instruct');
+      assert.equal(localReview.candidates[0].fixture, false, 'mock local model run is not labeled fixture');
+      assert.equal(app.store.getTrack(targetId).year, null, 'Research button never applies fields directly');
+      await page.locator(`[data-testid="review-reject-${localReview.id}"]`).click();
+      await waitFor(async () => (await page.locator(`[data-testid="review-card-${localReview.id}"]`).count()) === 0, 'local mock candidate rejected and cleared', 15000);
+      assert.equal(app.store.getTrack(targetId).year, null, 'reject leaves the track as it was');
+
+      // 6. Research returned nothing: plain fact, no fake result.
+      researchMock.mode = 'empty';
+      researchMock.delayMs = 0;
+      await openTrackEditor(page, baseUrl, 'Paper Satellites (Vault Demo)');
+      await waitFor(async () => !(await page.locator('[data-testid="research-track"]').isDisabled()), 'Research button enabled before empty run', 15000);
+      await page.locator('[data-testid="research-track"]').click();
+      await page.waitForSelector('[data-testid="research-nothing"]', { timeout: 10000 });
+      assert.match(await page.locator('[data-testid="research-nothing"]').innerText(), /Research returned no supported fields\. Nothing was queued\. The track was not changed\./);
+      assert.equal(app.store.getTrack(targetId).year, null);
+      assert.equal((await getJson(baseUrl, '/api/reviews?status=pending')).reviews.filter((review) => review.trackId === targetId).length, 0, 'empty research queued nothing');
+
+      // 7. Cloud job log shows cost in cents; mock cloud endpoint, no live request.
+      researchMock.mode = 'model';
+      await postJson(baseUrl, '/api/settings', { researchLane: 'cloud', researchCloudModel: 'qwen/qwen3-8b', researchCloudKey: 'sk-e2e-mock-key', researchTrackCapCents: 10, researchBatchCapCents: 100 }, 'PATCH');
+      await openTrackEditor(page, baseUrl, 'Paper Satellites (Vault Demo)');
+      await waitFor(async () => !(await page.locator('[data-testid="research-track"]').isDisabled()), 'Research button enabled on mocked cloud lane', 15000);
+      assert.match(await page.locator('[data-testid="research-privacy-label"]').innerText(), /Cloud sends only title, artist/);
+      await page.locator('[data-testid="research-track"]').click();
+      await page.waitForURL(/\/review$/, { timeout: 15000 });
+      await waitFor(async () => {
+        const pending = await getJson(baseUrl, '/api/reviews?status=pending');
+        return pending.reviews.some((review) => review.trackId === targetId && review.kind === 'research');
+      }, 'mock cloud research landed in review', 15000);
+      const cloudPending = await getJson(baseUrl, '/api/reviews?status=pending');
+      const cloudReview = cloudPending.reviews.find((review) => review.trackId === targetId && review.kind === 'research');
+      await postJson(baseUrl, `/api/reviews/${cloudReview.id}/reject`, {}, 'POST');
+      await openTrackEditor(page, baseUrl, 'Paper Satellites (Vault Demo)');
+      const jobLogText = await page.locator('[data-testid="research-job-log"]').innerText();
+      assert.match(jobLogText, /cost \d+(\.\d+)? cents \(cloud\)/, 'cloud job log shows cost in cents');
+      console.log('  [research turn 2] fixture review accepted/reverted with research provenance and audit line; Research button blocked/ready/running/empty/cloud states verified with mock endpoints only');
+    } finally {
+      researchMock.mode = 'model';
+      researchMock.delayMs = 0;
+      app.store.deleteTrack(targetId);
+      await postJson(baseUrl, '/api/settings', { researchLane: 'local', researchEndpoint: 'http://127.0.0.1:11434', researchModel: '', researchCloudKeyClear: true }, 'PATCH');
+      fs.rmSync(researchDir, { recursive: true, force: true });
+    }
+  });
+
   console.log('\nPhase 2c — full-text search with lyrics, likes, smart views, artist view, M3U8, lyrics panel');
 
   await step('FTS5 search: sidecar lyrics are indexed, lyric phrase matches, highlighted, timed, and badged', async () => {
@@ -1935,7 +2203,7 @@ async function main() {
 
   await step('restart persistence: like, lyrics, offset, search index, and imported playlist survive another restart', async () => {
     await app.close();
-    app = createGalaxyServer({ dataDir, port: 0, offline: true });
+    app = createGalaxyServer({ dataDir, port: 0, offline: true, researchOptions: { fetchImpl: researchMockFetch } });
     await app.start(0);
     baseUrl = app.url;
     await page.goto(baseUrl + '/', { waitUntil: 'domcontentloaded' });
@@ -2211,7 +2479,7 @@ async function main() {
     // The queue and position must come back from SQLite, not from the local browser cache.
     const oldPort = new URL(baseUrl).port;
     await app.close();
-    app = createGalaxyServer({ dataDir, port: 0, offline: true });
+    app = createGalaxyServer({ dataDir, port: 0, offline: true, researchOptions: { fetchImpl: researchMockFetch } });
     await app.start(0);
     baseUrl = app.url;
     const newPort = new URL(baseUrl).port;

@@ -6,7 +6,7 @@ import { moveFileSync, safeUnlink } from './fsUtil.mjs';
 import { parsePositiveInt, parseYear } from './text.mjs';
 import { generateThumbnails, probeMedia, randomId, retagAudio, sha256File } from './tools.mjs';
 import { applyReviewedCandidate, recordUserEditFields } from './provenance.mjs';
-import { RELEASE_STATUSES, VERSION_TYPES } from './db.mjs';
+import { CREDIT_ROLES, RELEASE_STATUSES, VERSION_TYPES } from './db.mjs';
 import { normalizeDate } from './rules.mjs';
 
 const MAX_COVER_BYTES = 8 * 1024 * 1024;
@@ -509,6 +509,40 @@ export class MetadataService {
     if (!review) throw new AppError('review_not_found', 'That review item no longer exists.', { status: 404, recovery: 'Go back to the review queue.' });
     if (review.status !== 'pending') throw new AppError('review_resolved', 'That review item was already handled.', { status: 409, recovery: 'Refresh the review queue.' });
     const sourceFields = { ...(review.candidate || {}), ...(overrideFields || {}) };
+    if (review.kind === 'research') {
+      // Research candidates are written only through the research provenance path:
+      // model_inference tier, validator confidence, citation and model stored.
+      const fields = {};
+      for (const key of METADATA_FIELDS) {
+        if (sourceFields[key] !== undefined) fields[key] = validatePartialChanges({ [key]: sourceFields[key] })[key];
+      }
+      for (const [key, raw] of Object.entries(sourceFields)) {
+        if (METADATA_FIELDS.includes(key)) continue;
+        if (key.endsWith('_date')) {
+          const value = normalizeDate(raw);
+          if (value) fields[key] = value;
+        } else if (key === 'release_status' && RELEASE_STATUSES.includes(raw)) fields[key] = raw;
+        else if (key === 'version_type' && VERSION_TYPES.includes(raw)) fields[key] = raw;
+        else if (['era', 'subgenre', 'language', 'musical_key', 'explicit', 'bpm', 'energy', 'danceability', 'valence', 'loudness_lufs'].includes(key)) fields[key] = raw;
+        else if (key === 'credits' && Array.isArray(raw)) {
+          const list = raw
+            .map((entry) => ({ personName: String(entry?.personName || entry?.person || '').trim(), role: String(entry?.role || '').trim(), personMbid: entry?.personMbid || null }))
+            .filter((entry) => entry.personName && CREDIT_ROLES.includes(entry.role));
+          if (list.length > 0) fields.credits = list;
+        } else if (key === 'samples' && Array.isArray(raw)) {
+          const list = raw
+            .map((entry) => ({ sampledTitle: String(entry?.sampledTitle || entry?.title || '').trim(), sampledArtist: String(entry?.sampledArtist || entry?.artist || '').trim(), sampledYear: entry?.sampledYear ?? null }))
+            .filter((entry) => entry.sampledTitle && entry.sampledArtist);
+          if (list.length > 0) fields.samples = list;
+        }
+      }
+      if (Object.keys(fields).length === 0) {
+        throw new AppError('no_changes', 'This research item has no usable fields.', { recovery: 'Reject the candidate to clear it.' });
+      }
+      const result = applyReviewedCandidate(this.store, review.trackId, fields, review.candidates || []);
+      this.store.resolveReview(review.id, 'accepted', fields);
+      return { trackId: review.trackId, changed: result.changed, diff: [], applied: result.applied, track: this.store.getTrack(review.trackId) };
+    }
     const changes = {};
     for (const key of METADATA_FIELDS) {
       const value = overrideFields && overrideFields[key] !== undefined ? overrideFields[key] : review.candidate[key];

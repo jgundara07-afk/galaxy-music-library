@@ -480,24 +480,13 @@ function builtInFixture(plan) {
     tier: 'reference',
     fixture: true,
     excerpt:
-      '[FIXTURE - not live] Fixture research transcript for the demo track. Paper Satellites is an unreleased demo. Recorded in 2021. Leaked on March 14, 2022. Produced by Mira Sol. Samples "Glass Harbor" by Nova Vale.',
+      '[FIXTURE - not live] Fixture research transcript for the demo track. Paper Satellites is an unreleased demo. Leaked on March 14, 2022.',
   };
   const cite = (quote) => ({ url: source.url, quote });
   const fields = {
     year: { value: 2022, citation: cite('Leaked on March 14, 2022.'), confidence: 60 },
-    recorded_date: { value: '2021', citation: cite('Recorded in 2021.'), confidence: 58 },
     leaked_date: { value: '2022-03-14', citation: cite('Leaked on March 14, 2022.'), confidence: 62 },
     release_status: { value: 'leaked', citation: cite('Paper Satellites is an unreleased demo.'), confidence: 60 },
-    credits: {
-      value: [{ role: 'producer', person: 'Mira Sol', citation: cite('Produced by Mira Sol.') }],
-      citation: cite('Produced by Mira Sol.'),
-      confidence: 55,
-    },
-    samples: {
-      value: [{ title: 'Glass Harbor', artist: 'Nova Vale', citation: cite('Samples "Glass Harbor" by Nova Vale.') }],
-      citation: cite('Samples "Glass Harbor" by Nova Vale.'),
-      confidence: 50,
-    },
   };
   return { sources: [source], transcript: { fields } };
 }

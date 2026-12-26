@@ -6,6 +6,8 @@ import path from 'node:path';
 import http from 'node:http';
 import { GalaxyStore } from '../server/db.mjs';
 import { enrichTrack } from '../server/enrichment.mjs';
+import { MetadataService } from '../server/metadata.mjs';
+import { explainTrack, revertField } from '../server/provenance.mjs';
 import { buildDoctorReport } from '../server/doctor.mjs';
 import {
   buildCloudPayload,
@@ -398,7 +400,8 @@ test('fixture transcript is labeled fixture, never live, queues a review with a 
     assert.equal(summary.lane, 'fixture');
     assert.equal(summary.model, 'fixture-transcript');
     assert.match(summary.label, /Fixture transcript \(not live\)/);
-    assert.ok(summary.fields.year === 2022 && summary.fields.leaked_date === '2022-03-14');
+    assert.deepEqual(summary.accepted.map((entry) => entry.field).sort(), ['leaked_date', 'release_status', 'year'], 'fixture proposes 3 missing fields');
+    assert.ok(summary.fields.year === 2022 && summary.fields.leaked_date === '2022-03-14' && summary.fields.release_status === 'leaked');
     assert.ok(summary.reviewId, 'research queued for review');
     assert.equal(summary.applied.length, 0);
     assert.equal(store.getTrack(id).year, null, 'model fixture never auto-applies');
@@ -406,7 +409,7 @@ test('fixture transcript is labeled fixture, never live, queues a review with a 
     assert.equal(review.kind, 'research');
     assert.equal(review.status, 'pending');
     assert.equal(review.candidate.year, 2022);
-    assert.ok(review.candidates.length >= 4);
+    assert.equal(review.candidates.length, 3, 'one checked citation per proposed field');
     const citation = review.candidates.find((entry) => entry.field === 'year');
     assert.equal(citation.sourceType, 'open_model_research');
     assert.match(citation.source, /Fixture transcript \(not live\)/);
@@ -420,6 +423,127 @@ test('fixture transcript is labeled fixture, never live, queues a review with a 
     assert.equal(job.costCents, 0);
     assert.ok(job.startedAt && job.finishedAt);
     assert.equal(job.error, null);
+  } finally {
+    store.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+// ---------- review accept, reject, revert with research provenance ----------
+
+test('accept research candidate writes value with research provenance, validator confidence, model and fixture label, never official', async () => {
+  const dataDir = tempDir();
+  const store = new GalaxyStore(dataDir);
+  try {
+    const id = addTrack(store, { title: 'Paper Satellites (Vault Demo)', year: null, originalName: 'lantern_set_paper_satellites_leak.mp3' });
+    const summary = await runResearch(store, id, { fixtureTranscript: true });
+    const review = store.getReview(summary.reviewId);
+    const yearCitation = review.candidates.find((entry) => entry.field === 'year');
+    const metadata = new MetadataService(store, {});
+    const accepted = await metadata.acceptReview(summary.reviewId);
+    assert.equal(accepted.changed, true);
+    assert.equal(accepted.track.year, 2022);
+    const row = store.db.prepare('SELECT year, leaked_date, release_status FROM tracks WHERE id = ?').get(id);
+    assert.equal(row.year, 2022);
+    assert.equal(row.leaked_date, '2022-03-14');
+    assert.equal(row.release_status, 'leaked');
+    assert.equal(store.getReview(summary.reviewId).status, 'accepted');
+    const applied = store.db.prepare('SELECT * FROM metadata_provenance WHERE track_id = ? AND field = ? AND applied = 1').get(id, 'year');
+    assert.equal(applied.source_type, 'open_model_research');
+    assert.equal(applied.evidence_tier, 'model_inference', 'never official');
+    assert.notEqual(applied.evidence_tier, 'official');
+    assert.equal(applied.confidence, 60, 'validator confidence kept, not boosted to 100');
+    assert.match(applied.source_name, /Fixture transcript \(not live\)/);
+    assert.equal(applied.source_url, 'fixture://galaxy-demo/research-transcript');
+    assert.match(applied.quote, /Leaked on March 14, 2022/);
+    assert.equal(applied.retrieved_at, yearCitation.retrievedAt, 'citation retrieved date kept');
+    assert.equal(applied.model, 'fixture-transcript');
+    assert.equal(Number(applied.fixture), 1);
+    assert.match(applied.note, /research candidate accepted by user/);
+    assert.match(applied.note, /fixture transcript \(not live\)/);
+    const explained = explainTrack(store, id).fields.find((field) => field.field === 'year');
+    assert.equal(explained.value, 2022);
+    assert.equal(explained.tier, 'model_inference');
+    assert.equal(explained.sourceType, 'open_model_research');
+    assert.equal(explained.sourceName, 'Fixture transcript (not live)');
+    assert.equal(explained.sourceUrl, 'fixture://galaxy-demo/research-transcript');
+    assert.equal(explained.retrievedAt, yearCitation.retrievedAt);
+    assert.equal(explained.model, 'fixture-transcript');
+    assert.equal(explained.fixture, true);
+    assert.equal(explained.confidence, 60);
+    assert.match(explained.note, /research candidate accepted by user/);
+    assert.equal(explained.reverted.length, 0);
+  } finally {
+    store.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('reject research candidate clears it from review and leaves the track unchanged', async () => {
+  const dataDir = tempDir();
+  const store = new GalaxyStore(dataDir);
+  try {
+    const id = addTrack(store, { title: 'Paper Satellites (Vault Demo)', year: null, originalName: 'lantern_set_paper_satellites_leak.mp3' });
+    const summary = await runResearch(store, id, { fixtureTranscript: true });
+    const metadata = new MetadataService(store, {});
+    const rejected = metadata.rejectReview(summary.reviewId);
+    assert.equal(rejected.status, 'rejected');
+    const row = store.db.prepare('SELECT year, leaked_date, release_status FROM tracks WHERE id = ?').get(id);
+    assert.equal(row.year, null);
+    assert.equal(row.leaked_date, null);
+    assert.equal(row.release_status, 'unknown');
+    assert.equal(Number(store.db.prepare("SELECT COUNT(*) AS n FROM metadata_provenance WHERE track_id = ? AND source_type = 'open_model_research'").get(id).n), 0);
+    assert.equal(explainTrack(store, id).fields.length, 0, 'rejected candidate leaves no applied provenance');
+    assert.equal(store.listReviews('pending').length, 0, 'candidate is cleared from the pending queue');
+  } finally {
+    store.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('revert research accepted field restores old values and leaves an audit line with model and fixture', async () => {
+  const dataDir = tempDir();
+  const store = new GalaxyStore(dataDir);
+  try {
+    const id = addTrack(store, { title: 'Paper Satellites (Vault Demo)', year: null, originalName: 'lantern_set_paper_satellites_leak.mp3' });
+    const summary = await runResearch(store, id, { fixtureTranscript: true });
+    const metadata = new MetadataService(store, {});
+    await metadata.acceptReview(summary.reviewId);
+    assert.equal(store.getTrack(id).year, 2022);
+    const before = store.db.prepare('SELECT year, leaked_date, release_status FROM tracks WHERE id = ?').get(id);
+    assert.equal(before.leaked_date, '2022-03-14');
+    const reverted = revertField(store, id, 'year');
+    assert.equal(reverted.value, null);
+    assert.equal(store.getTrack(id).year, null, 'old value restored');
+    const audit = store.db.prepare('SELECT * FROM metadata_provenance WHERE track_id = ? AND field = ? AND applied = 0').get(id, 'year');
+    assert.ok(audit, 'audit line kept');
+    assert.equal(audit.source_type, 'open_model_research');
+    assert.equal(audit.evidence_tier, 'model_inference');
+    assert.equal(audit.confidence, 60);
+    assert.equal(audit.model, 'fixture-transcript');
+    assert.equal(Number(audit.fixture), 1);
+    assert.match(audit.note, /reverted by user/);
+    const revertedDate = revertField(store, id, 'leaked_date');
+    assert.equal(revertedDate.value, null);
+    assert.equal(store.db.prepare('SELECT leaked_date FROM tracks WHERE id = ?').get(id).leaked_date, null);
+    const revertedStatus = revertField(store, id, 'release_status');
+    assert.equal(revertedStatus.value, 'unknown');
+    assert.equal(store.db.prepare('SELECT release_status FROM tracks WHERE id = ?').get(id).release_status, 'unknown');
+    const explained = explainTrack(store, id).fields.find((field) => field.field === 'year');
+    assert.equal(explained.value, null);
+    assert.equal(explained.sourceType, 'user_edit');
+    assert.equal(explained.tier, 'user');
+    assert.match(explained.note, /audit line: research value removed by user/);
+    assert.equal(explained.reverted.length, 1, 'audit line is visible in explain');
+    assert.equal(explained.reverted[0].value, 2022);
+    assert.equal(explained.reverted[0].sourceType, 'open_model_research');
+    assert.equal(explained.reverted[0].tier, 'model_inference');
+    assert.equal(explained.reverted[0].confidence, 60);
+    assert.equal(explained.reverted[0].model, 'fixture-transcript');
+    assert.equal(explained.reverted[0].fixture, true);
+    assert.match(explained.reverted[0].note, /reverted by user/);
+    const undo = store.db.prepare("SELECT * FROM metadata_undo WHERE track_id = ? AND source = 'revert' ORDER BY id DESC LIMIT 1").get(id);
+    assert.ok(undo, 'revert journal entry kept');
   } finally {
     store.close();
     fs.rmSync(dataDir, { recursive: true, force: true });

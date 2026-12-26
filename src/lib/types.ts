@@ -341,6 +341,53 @@ export interface DoctorResearch {
   degraded: boolean;
 }
 
+export interface ResearchJob {
+  id: number;
+  trackId: number | null;
+  kind: string;
+  status: string;
+  attempts: number;
+  costCents: number;
+  model: string | null;
+  lane: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  error: string | null;
+}
+
+export interface ResearchInfo {
+  status: DoctorResearch;
+  privacyLabel: string;
+  cloudPrivacyLabel: string;
+  localPrivacyLabel: string;
+  rates?: unknown;
+  recentJobs: ResearchJob[];
+  sourceCount: number;
+}
+
+export interface ResearchSummary {
+  trackId: number;
+  jobId: number;
+  lane: string;
+  model: string | null;
+  available: boolean;
+  fixture: boolean;
+  label: string;
+  error: string | null;
+  estimatedCostCents: number;
+  actualCostCents: number;
+  fields: Record<string, unknown>;
+  accepted: string[];
+  rejected: unknown[];
+  reviewId: number | null;
+  queued: number[];
+  applied: string[];
+  missingFields: string[];
+  sources: unknown[];
+  job: ResearchJob | null;
+  blocked?: string;
+}
+
 export interface DoctorReport {
   ok: boolean;
   app: string;
@@ -423,6 +470,12 @@ export interface ExplainRejected {
   retrievedAt: string | null;
 }
 
+export interface ExplainReverted extends ExplainRejected {
+  sourceUrl: string | null;
+  model: string | null;
+  fixture: boolean;
+}
+
 export interface ExplainField {
   field: string;
   value: unknown;
@@ -434,9 +487,12 @@ export interface ExplainField {
   retrievedAt: string | null;
   confidence: number | null;
   note: string | null;
+  model?: string | null;
+  fixture?: boolean;
   canRevert: boolean;
   history: Array<{ id: number; value: unknown; sourceType: string; sourceName: string | null; tier: string; confidence: number | null; retrievedAt: string | null }>;
   rejected: ExplainRejected[];
+  reverted?: ExplainReverted[];
 }
 
 export interface ExplainResponse {
