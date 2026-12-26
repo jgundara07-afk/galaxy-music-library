@@ -1,11 +1,46 @@
 # Galaxy Music Library
 
-A private, local-first Windows desktop music library for the music you own, plus single YouTube videos you have permission to save. No accounts, no sharing, no social feed, no recommendations, no telemetry, and no cloud sync.
+![Galaxy library on the generated demo fixture library](docs/screenshots/1440-library.png)
+
+A private, local-first Windows desktop music library for the music you own, plus YouTube videos and playlists you have permission to save. No accounts, no sharing, no social feed, no recommendations, no telemetry, and no cloud sync.
+
+**Status: beta, version 0.2.0.** Built and proven on Linux/headless only. Windows install, real speakers, live models, live YouTube and phone install are not proven yet. The matrix below says what is claimed and what is not.
+
+## Install on Windows
+
+Build from a fresh clone in PowerShell (full steps are under [Running the app](#running-the-app)):
+
+```powershell
+git clone https://github.com/jgundara07-afk/galaxy-music-library.git
+cd galaxy-music-library
+npm ci
+npm run build
+npm run prepare:runtime
+npm run tauri:build
+.\src-tauri\target\release\galaxy-music-library.exe
+```
+
+The per-user NSIS installer is written to `src-tauri\target\release\nsis\x64\nsis-output.exe` (also copied to `src-tauri\target\release\bundle\nsis\` when present). The installer is unsigned, so Windows SmartScreen shows a warning. The portable launcher `portable\Galaxy Music Library.cmd` runs the same bundled runtime without an install.
+
+## Beta limits and claims matrix
+
+| Claim | Status | Evidence and limits |
+| --- | --- | --- |
+| Metadata fill with provenance | Proven on Linux, **fixture** data | `eval50` numbers are **fixture** numbers: official-source data comes from `fixtures/eval50-manifest.json` (labeled fixture, not live network). Title 50/50, artist 50/50, display year 49/50, version 50/50, producer 4/4, fabricated fields 0, provenance 152/152, review rate 0.3%. Live MusicBrainz/Cover Art Archive/LRCLIB accuracy is not claimed. |
+| Quality evidence labels | Proven on Linux, **synthetic** calibration | Calibration numbers are **synthetic**: generated 12 s tone and noise files in `scripts/quality-fixtures.mjs`, not copyrighted music. 10/11 classes correct, 7/8 transcodes detected, 0 false suspects, 3/11 inconclusive. Known miss: AAC 256 to FLAC is not detected. MP3 320 is a hard case. No detector certainty claim. |
+| ChatGPT MCP edit | Proven by Jatin on 2026-12-26 | Reported fact: ChatGPT MCP connected to Galaxy and edited the Galaxy app. The edit applied; audit entry and rollback path exist in code and tests. Exact client path and track are not recorded here yet. Claude Desktop and Cursor stay optional and untested. |
+| Research with citations | Fixture lane proven; live model unproven | Fixture transcript and mock endpoints are labeled. Live local Qwen (Ollama or llama.cpp) and live web sources are unproven until target proof. Research never writes track rows; candidates wait in review. |
+| Local library, player V2, MCP token safety | Proven on Linux/headless | Backend, unit, E2E and screenshot checks in `docs/PROOF-MATRIX.md`. Windows UI repeat is pending. |
+| Lossless default, YouTube lossy ceiling | Proven on Linux | Lossless files are preserved as lossless by default; MP3 conversion is opt-in. YouTube audio has a permanent lossy source ceiling and is never upgraded to FLAC. |
+| Windows installer, real speakers, live Qwen, iPhone install, native mini-player shell, live YouTube | **Unproven** | Pending Jatin's Windows proof. The always-on-top mini-player shell, tray and global shortcuts are written but not compiled here. The YouTube playlist path is proven with a labeled fixture stub only; live import is not run. |
+
+Galaxy does **not** claim: bit-perfect playback; search-any-song or downloading any track; a public download service; a signed installer; Windows proof from a Linux run; real-speaker proof; real-model or live-source accuracy; migration on a real user database; or detection of AAC 256 to FLAC. It does not claim a same-library streaming or sync feature on mobile: the mobile PWA is a preview of the cached library.
 
 ## What it does
 
 - **Add music** — import local audio files or a folder (MP3, M4A/AAC, FLAC, WAV, OGG/Opus, WMA, AIFF). Lossless formats (FLAC, WAV, AIFF, APE, WV, DSF, DFF, ALAC) are preserved as lossless by default. Conversion to MP3 is opt-in only: turn on `convertToMp3` in Settings, and the original file is still kept. Every file is copied into a managed library folder, SHA-256 deduplicated, processed in an all-or-nothing staging step, and interrupted imports are marked `interrupted` on restart. 10 generated tone fixtures with tags and procedural covers live in `fixtures/music/`.
-- **Permitted YouTube links** — one video per import, after ticking an explicit ownership/permission confirmation. Playlists, channels, and non-YouTube links are rejected. The link is normalized to `https://www.youtube.com/watch?v=<id>` (playlist parameters stripped) and downloaded with `yt-dlp --no-playlist` into the same managed pipeline. Re-imports are deduplicated. Audio from YouTube has a lossy source ceiling. A lossy link is never shown as lossless, and a lossy file is never upgraded to FLAC.
+- **Permitted YouTube links** — a single video link after ticking an explicit ownership/permission confirmation. The link is normalized to `https://www.youtube.com/watch?v=<id>` (playlist parameters stripped) and downloaded with `yt-dlp --no-playlist` into the same managed pipeline. Re-imports are deduplicated. Audio from YouTube has a lossy source ceiling. A lossy link is never shown as lossless, and a lossy file is never upgraded to FLAC.
+- **YouTube playlist import (fixture stub proof)** — paste or drop a playlist link, expand entries with count, order, duration, channel and thumbnail before any download, select all, none or a range, and see each entry's rights before start. Unknown rights go to the wishlist only and never download. Blocked or duplicate entries never download. Pause, resume and cancel work, failures show per entry, and a finished playlist is created in source order with the permanent lossy source ceiling. Proven with `fixtures/youtube-playlist-stub.json` only; the live yt-dlp playlist path was not run.
 - **Library** (primary screen) — 56 px rows, live filter by text, chips for All / Needs review / From this PC / From links, and sort by Recently added, Title, Artist, Album, Duration, or Play count. Long lists (over 40 rows) are virtualized with `@tanstack/react-virtual`.
 - **Albums and playlists** — album grid (180 px cards) and album detail with Play all; playlists support create, rename, describe, add, reorder, remove, play, and delete with confirmation.
 - **Search** — `/` or `Ctrl/Cmd+K` from anywhere; grouped Tracks / Albums / Playlists results, accent- and punctuation-insensitive, ranked title-first.
@@ -22,13 +57,11 @@ A private, local-first Windows desktop music library for the music you own, plus
 
 ## What Galaxy claims and does not claim
 
-Galaxy makes three claims. Each has a proof status in [`docs/PROOF-MATRIX.md`](docs/PROOF-MATRIX.md) and a summary in [`docs/REPORT-MOAT-SPRINT.md`](docs/REPORT-MOAT-SPRINT.md).
+Galaxy makes three core claims. Each has a proof status in [`docs/PROOF-MATRIX.md`](docs/PROOF-MATRIX.md) and a summary in [`docs/REPORT-MOAT-SPRINT.md`](docs/REPORT-MOAT-SPRINT.md). All `eval50` metadata numbers are fixture numbers and all quality calibration numbers are synthetic; see the matrix at the top.
 
 - **Metadata:** Galaxy fills missing track details from rules and cited official sources. Every auto-filled field has a source record. Unknown fields stay empty. Research suggestions are not official and wait for human review.
-- **Research:** Galaxy can use a local open model (Ollama or llama.cpp) or an optional cloud model to suggest missing details with citations. A validator checks each suggestion, and candidates wait in review. Research never writes a track row. Fixture and mock runs are labeled as such, not shown as live.
-- **Quality:** Galaxy checks audio locally and shows an evidence label (Verified Lossless, Lossless Container Unverified, Suspect Transcode, Lossy High, Lossy Source Ceiling, Unknown). Inconclusive is a valid result. Galaxy never automatically deletes, replaces or converts a file. A user-asked replace keeps the old file in an archive and supports undo.
-
-Galaxy does not claim bit-perfect playback, a signed installer, Windows proof from a Linux run, a real local model run on the Linux build machine, live-source accuracy, real-speaker proof, migration on a real user database, or detection of AAC 256 to FLAC (it is a measured miss). Windows, real local model, live source, speaker and real-database checks stay pending on Jatin's machine.
+- **Research:** Galaxy can use a local open model (Ollama or llama.cpp) or an optional cloud model to suggest missing details with citations. A validator checks each suggestion, and candidates wait in review. Research never writes a track row. Fixture and mock runs are labeled as such, not shown as live. No live model run is claimed.
+- **Quality:** Galaxy checks audio locally and shows an evidence label (Verified Lossless, Lossless Container Unverified, Suspect Transcode, Lossy High, Lossy Source Ceiling, Unknown). Inconclusive is a valid result. Galaxy never automatically deletes, replaces or converts a file. A user-asked replace keeps the old file in an archive and supports undo. Calibration uses synthetic files; no detector certainty is claimed.
 
 ## MCP tools
 
@@ -90,7 +123,7 @@ node server/doctor.mjs
 .\src-tauri\target\release\galaxy-music-library.exe
 ```
 
-`npm run prepare:runtime` needs `yt-dlp.exe` in `tools/bin` and finds FFmpeg (or downloads a BtbN win64 shared build on first run); the Tauri build runs it again before compiling. The report and the Windows test list are in [`docs/REPORT-GALAXY-V2.md`](docs/REPORT-GALAXY-V2.md).
+`npm run prepare:runtime` needs `yt-dlp.exe` in `tools/bin` and finds FFmpeg (or downloads a BtbN win64 shared build on first run); the Tauri build runs it again before compiling. The Windows proof steps are in [`docs/WINDOWS-PROOF-CHECKLIST.md`](docs/WINDOWS-PROOF-CHECKLIST.md) and the proof status is in [`docs/PROOF-MATRIX.md`](docs/PROOF-MATRIX.md).
 
 ### Portable launcher (no install, no Tauri)
 

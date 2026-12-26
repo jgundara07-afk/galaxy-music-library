@@ -2554,6 +2554,15 @@ export class GalaxyStore {
   regenerateMcpToken() {
     const token = randomBytes(24).toString('hex');
     this.setSetting('mcpHttpToken', token);
+    // Audit line carries no secret: only the event, never the old or new token.
+    this.addMcpAudit({
+      transport: 'settings',
+      tool: 'mcp_token_rotate',
+      permission: 'settings',
+      argsSummary: 'token rotated in Settings',
+      result: 'old token revoked; new token issued',
+      status: 'ok',
+    });
     return token;
   }
 

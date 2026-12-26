@@ -232,6 +232,10 @@ export function McpPanel() {
               <p className="mt-1.5 text-[12px] leading-relaxed text-glow">
                 Regenerate makes a new token and stops the old token at once.
               </p>
+              <p className="mt-2 flex items-start gap-2 rounded-[8px] border border-line bg-raised px-3 py-2 text-[12px] leading-relaxed text-ink" data-testid="mcp-token-reminder">
+                <AlertTriangle size={14} className="mt-0.5 shrink-0 text-glow" aria-hidden="true" />
+                <span>Rotate the token before you share a screenshot of this page. Keep the token hidden and out of screenshots, logs and tickets.</span>
+              </p>
             </dd>
           </dl>
 

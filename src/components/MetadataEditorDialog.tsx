@@ -1194,6 +1194,11 @@ export function MetadataEditorDialog() {
                       ? 'No provenance records yet. Auto-filled fields will show their source and tier here.'
                       : `${extra.data.provenance.length} provenance records.`}
                   </p>
+                  {!track?.coverUrl ? (
+                    <p className="mt-1 text-[12px] leading-relaxed text-glow" data-testid="cover-generated-note">
+                      Cover art: generated fallback. No cover file is stored for this track.
+                    </p>
+                  ) : null}
                 </div>
               </div>
             )}

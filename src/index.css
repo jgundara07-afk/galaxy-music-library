@@ -133,6 +133,23 @@ kbd {
   pointer-events: none;
 }
 
+/* The star and constellation layer stays behind chrome and gutters only. It is
+   masked out under the reading area so no line crosses track rows, text or
+   controls. */
+@media (min-width: 1024px) {
+  .starfield {
+    -webkit-mask-image: linear-gradient(90deg, #000 0, #000 240px, rgba(0, 0, 0, 0) 244px, rgba(0, 0, 0, 0) 100%);
+    mask-image: linear-gradient(90deg, #000 0, #000 240px, rgba(0, 0, 0, 0) 244px, rgba(0, 0, 0, 0) 100%);
+  }
+}
+@media (max-width: 1023px) {
+  .starfield {
+    opacity: 0.6;
+    -webkit-mask-image: linear-gradient(90deg, #000 0, rgba(0, 0, 0, 0) 14px, rgba(0, 0, 0, 0) calc(100% - 14px), #000 100%);
+    mask-image: linear-gradient(90deg, #000 0, rgba(0, 0, 0, 0) 14px, rgba(0, 0, 0, 0) calc(100% - 14px), #000 100%);
+  }
+}
+
 .app-shell {
   position: relative;
   z-index: 1;
@@ -381,6 +398,51 @@ kbd {
   color: var(--color-ink);
 }
 
+/* Unknown quality is an omission until analysis runs. Muted and small, never an alarm colour. */
+.badge-muted {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--color-soft);
+  opacity: 0.85;
+}
+
+/* Library filter pill strip: one row that scrolls sideways with a soft fade. */
+.library-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 32px), rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 32px), rgba(0, 0, 0, 0) 100%);
+}
+.library-pill-row::-webkit-scrollbar {
+  display: none;
+}
+.library-pill-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.library-pill-row > * {
+  flex-shrink: 0;
+}
+.pill-divider {
+  width: 1px;
+  height: 20px;
+  flex-shrink: 0;
+  background-color: var(--color-line);
+  margin: 0 2px;
+}
+
 @layer components {
   .field {
     width: 100%;
@@ -572,9 +634,11 @@ select.field {
   grid-template-columns: 36px minmax(0, 1fr) 52px 72px;
 }
 
+/* Title is primary and takes the free width; album is secondary with a capped
+   measure next to time and actions, so the table has no empty right void. */
 .track-head,
 .track-row {
-  grid-template-columns: 36px minmax(0, 2.2fr) minmax(0, 1.25fr) 52px 72px;
+  grid-template-columns: 36px minmax(0, 1fr) minmax(120px, 260px) 52px 72px;
 }
 
 .like-btn.is-liked {

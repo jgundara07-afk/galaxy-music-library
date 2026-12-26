@@ -165,9 +165,10 @@ export function Starfield() {
       ctx.fill();
       ctx.restore();
 
-      // Constellations: chains at 0.18 opacity.
+      // Constellations: faint chains. The canvas is masked out under the main
+      // reading area, so these lines stay behind the sidebar and side gutters.
       ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(201, 167, 235, 0.18)';
+      ctx.strokeStyle = 'rgba(201, 167, 235, 0.14)';
       for (const chain of chains) {
         if (chain.length < 2) continue;
         ctx.beginPath();

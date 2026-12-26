@@ -1,5 +1,7 @@
 # Quality calibration eval (Slice 3)
 
+> **Label: synthetic.** Every number in this report comes from generated synthetic calibration files, not copyrighted music and not a real-world sample. No detector certainty is claimed.
+
 Date: 2026-12-26. Status: **completed**. Elapsed: 13669 ms. Schema v9.
 
 Tools: ffmpeg ffmpeg version 7.0.2-static https://johnvansickle.com/ffmpeg/  Copyright (c) 2000-2024 the FFmpeg developers; ffprobe ffprobe version 7.0.2-static https://johnvansickle.com/ffmpeg/  Copyright (c) 2007-2024 the FFmpeg developers; fpcalc not found (optional, not used in this eval).

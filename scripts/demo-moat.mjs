@@ -12,9 +12,16 @@
  * Moat 3 research: fixture lane queues candidates for review and never writes
  * the track row.
  *
- * No live network or live model request is made. Fixture data stays labeled.
- * `--screenshots` also writes 1440x900 and 375x812 screenshots into
- * docs/screenshots for the three demo states. `--keep` keeps the temp copy.
+ * Every step prints one plain label:
+ *   PASS fixture  moat 1 metadata (deterministic rules + labeled fixture official source)
+ *   PASS live     moat 2 quality (real local ffprobe/ffmpeg on generated audio +
+ *                 synthetic calibration set; no network)
+ *   PASS fixture  moat 3 research (fixture lane stub; live model and live
+ *                 network are not run: blocked: no live model in this offline demo)
+ *
+ * No live network or live model request is made. Fixture and synthetic data
+ * stay labeled. `--screenshots` also writes 1440x900 and 375x812 screenshots
+ * into docs/screenshots for the three demo states. `--keep` keeps the temp copy.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -314,10 +321,11 @@ async function main() {
   let reviewId = null;
   const lines = [];
 
+  const stepLabels = { 1: 'fixture', 2: 'live', 3: 'fixture' };
   const fail = (index, name, error) => {
     failed = true;
     const message = String(error?.message || error).split('\n')[0].slice(0, 500);
-    const line = `FAIL moat ${index} ${name}: ${message}`;
+    const line = `FAIL ${stepLabels[index]} moat ${index} ${name}: ${message}`;
     lines.push(line);
     log(line);
   };
@@ -331,6 +339,7 @@ async function main() {
     const fixtures = manifest.fixtures;
     log(`Demo library copy: ${fixtures.length} tracks copied to ${copyDir}`);
     log(`App: ${baseUrl} (headless, offline, temp data dir ${dataDir}; no user data touched)`);
+    log('Step labels: moat 1 metadata = fixture (generated library + fixture official source); moat 2 quality = live local ffprobe/ffmpeg analysis + synthetic calibration set; moat 3 research = fixture lane stub (no live model). Live network = not run (blocked: offline demo, no live model or network request).');
 
     const created = await request(baseUrl, 'POST', '/api/imports', { body: { sourceType: 'local', total: fixtures.length } });
     if (created.status !== 200 && created.status !== 201) throw new Error(`import create failed: HTTP ${created.status}`);
@@ -348,6 +357,7 @@ async function main() {
     const store = app.store;
 
     // ---------- Moat 1: metadata with provenance, zero fabricated fields ----------
+    log('[label: fixture] moat 1 metadata');
     try {
       const beforeScores = new Map(library.tracks.map((track) => [track.id, completenessForTrack(store, track.id).score]));
       const silverThread = library.tracks.find((track) => track.title === 'Silver Thread');
@@ -387,7 +397,7 @@ async function main() {
       if (track09 && (track09.album !== null || track09.year !== null)) {
         throw new Error(`unknown demo track Track 09 gained an album/year: ${track09.album}/${track09.year}`);
       }
-      const line = `PASS moat 1 metadata: applied_fields=${appliedFields}, provenance=${withProvenance}/${appliedFields} (${coverage}%), fabricated_fields=0, completeness_total=${totalBefore}->${totalAfter}, Silver Thread completeness=${beforeScores.get(silverThread.id)}->${afterScores.get(silverThread.id)}, Silver Thread album=Soft Signals year=2022, Track 09 album/year stay empty, sources=${[...sourceKinds].join(' + ')}`;
+      const line = `PASS fixture moat 1 metadata: applied_fields=${appliedFields}, provenance=${withProvenance}/${appliedFields} (${coverage}%), fabricated_fields=0, completeness_total=${totalBefore}->${totalAfter}, Silver Thread completeness=${beforeScores.get(silverThread.id)}->${afterScores.get(silverThread.id)}, Silver Thread album=Soft Signals year=2022, Track 09 album/year stay empty, sources=${[...sourceKinds].join(' + ')}`;
       lines.push(line);
       log(line);
     } catch (error) {
@@ -395,6 +405,7 @@ async function main() {
     }
 
     // ---------- Moat 2: quality labels with honest inconclusive count ----------
+    log('[label: live local analysis + synthetic calibration] moat 2 quality');
     try {
       const tools = toolAvailability();
       if (!tools.ffmpeg.found || !tools.ffprobe.found) {
@@ -447,7 +458,7 @@ async function main() {
       const labelSummary = Object.entries(demoLabels)
         .map(([label, count]) => `${label}:${count} (${LABEL_TEXT[label] || label})`)
         .join(', ');
-      const line = `PASS moat 2 quality: demo_labels=${labelSummary}, demo_unverified_or_unknown_labels=${demoInconclusiveLabels}/${librariesLength(library)}, calibration_classes=${agg.perClassCorrect}/${agg.totalClasses} (${agg.perClassAccuracyPct}%), transcode=${agg.transcodeDetected}/${agg.transcodeClasses} (${agg.transcodeDetectionRatePct}%), low_mid=${agg.lowMidDetected}/${agg.lowMidTranscodeClasses} (${agg.lowMidTranscodeDetectionRatePct}%), mp3_320_detected=${agg.mp3_320Detected}, false_suspects=${agg.falseSuspectCount}, controls_not_suspect=${agg.controlsNotSuspect}/${agg.controlsCount}, inconclusive=${agg.inconclusiveCount}/${agg.totalClasses} (${agg.inconclusiveRatePct}%), miss=${agg.misses.join(',')} (expected ${missClass.expectedLabel}, got ${missClass.actualLabel}, confidence ${missClass.spectralConfidence}, cutoff ${missClass.cutoffHz} Hz, shelf ${missClass.shelfDbPerKhz} dB/kHz), provenance_rows=${agg.provenanceRowsWritten}/${agg.totalClasses}; real local ffprobe/ffmpeg analysis, no label guessed`;
+      const line = `PASS live moat 2 quality (synthetic calibration): demo_labels=${labelSummary}, demo_unverified_or_unknown_labels=${demoInconclusiveLabels}/${librariesLength(library)}, calibration_classes=${agg.perClassCorrect}/${agg.totalClasses} (${agg.perClassAccuracyPct}%), transcode=${agg.transcodeDetected}/${agg.transcodeClasses} (${agg.transcodeDetectionRatePct}%), low_mid=${agg.lowMidDetected}/${agg.lowMidTranscodeClasses} (${agg.lowMidTranscodeDetectionRatePct}%), mp3_320_detected=${agg.mp3_320Detected}, false_suspects=${agg.falseSuspectCount}, controls_not_suspect=${agg.controlsNotSuspect}/${agg.controlsCount}, inconclusive=${agg.inconclusiveCount}/${agg.totalClasses} (${agg.inconclusiveRatePct}%), miss=${agg.misses.join(',')} (expected ${missClass.expectedLabel}, got ${missClass.actualLabel}, confidence ${missClass.spectralConfidence}, cutoff ${missClass.cutoffHz} Hz, shelf ${missClass.shelfDbPerKhz} dB/kHz), provenance_rows=${agg.provenanceRowsWritten}/${agg.totalClasses}; real local ffprobe/ffmpeg analysis, no label guessed`;
       lines.push(line);
       log(line);
     } catch (error) {
@@ -455,6 +466,7 @@ async function main() {
     }
 
     // ---------- Moat 3: research fixture lane queues candidates, never writes the row ----------
+    log('[label: fixture stub] moat 3 research');
     try {
       const target = library.tracks.find((track) => track.title === 'Paper Satellites');
       if (!target) throw new Error('Paper Satellites is missing from the demo copy');
@@ -482,7 +494,7 @@ async function main() {
         .get(target.id).count;
       if (appliedResearchProvenance !== 0) throw new Error(`${appliedResearchProvenance} research provenance rows were applied before review accept`);
       reviewId = research.reviewId;
-      const line = `PASS moat 3 research: lane=${research.lane}, fixture=${research.fixture}, model=${research.model}, job_id=${research.jobId}, candidates=${fields.length} (${fields.join(',')}), review_id=${research.reviewId}, review_status=${review.status}, track_row_unchanged=true, provenance_unchanged=true, applied_fields=0, citations_fixture=true; nothing written to the track row`;
+      const line = `PASS fixture moat 3 research: lane=${research.lane}, fixture=${research.fixture}, model=${research.model}, job_id=${research.jobId}, candidates=${fields.length} (${fields.join(',')}), review_id=${research.reviewId}, review_status=${review.status}, track_row_unchanged=true, provenance_unchanged=true, applied_fields=0, citations_fixture=true; nothing written to the track row`;
       lines.push(line);
       log(line);
     } catch (error) {
@@ -500,7 +512,7 @@ async function main() {
       log('DEMO FAILED: at least one moat claim is false.');
       process.exitCode = 1;
     } else {
-      log('DEMO PASS: all three moats proved on a copy of the demo library. Fixture data stays labeled; no live model or live network request.');
+      log('DEMO PASS: all three moats proved on a copy of the demo library. Labels: moat 1 fixture, moat 2 live local analysis with synthetic calibration, moat 3 fixture stub. Live model/live network: blocked: not run (offline demo).');
     }
   } catch (error) {
     console.error(`FAIL demo setup: ${error?.stack || error}`);

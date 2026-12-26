@@ -7,7 +7,7 @@ import { api, ApiError } from '../lib/api';
 import { LIBRARY_KEY, STATS_KEY } from '../lib/queries';
 import type { LibraryData, SearchSnippet, Track } from '../lib/types';
 import { formatClock } from '../lib/format';
-import { qualityLabelText } from '../lib/quality';
+import { normaliseQualityLabel, qualityLabelText } from '../lib/quality';
 import { usePlayerStore } from '../lib/playerStore';
 import { useUiStore } from '../lib/uiStore';
 import { Artwork } from './Artwork';
@@ -197,7 +197,7 @@ function TrackRow({
               </span>
             ) : null}
             <span
-              className="badge shrink-0 max-sm:!px-1.5 max-sm:!text-[10px]"
+              className={clsx('badge shrink-0', normaliseQualityLabel(track.qualityLabel) === 'unknown' ? 'badge-muted' : 'max-sm:!px-1.5 max-sm:!text-[10px]')}
               title={`Quality label: ${qualityLabelText(track.qualityLabel)}. Evidence only, not a verdict.`}
               data-testid={`track-quality-badge-${track.id}`}
               data-label={track.qualityLabel || 'unknown'}

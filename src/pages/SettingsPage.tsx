@@ -1068,13 +1068,13 @@ export function SettingsPage() {
             </h2>
           </div>
           <ul className="mt-3 flex flex-col gap-2 text-[14px] leading-relaxed text-glow">
-            <li>No account, no cloud sync, no sharing, and no social features. Your library and listening stats stay on this PC.</li>
+            <li>Private by design: no account, no cloud sync, no sharing, and no social features. Your library and listening stats stay on this PC.</li>
             <li>The local service only accepts connections from this PC (127.0.0.1) and rejects requests that come from other pages.</li>
             <li>
               MusicBrainz is contacted only when you look up metadata, or when an import has incomplete tags that need auto-fixing. Start the app
               with <code className="font-mono text-[12px] text-ink">GALAXY_OFFLINE=1</code> to turn that lookup off.
             </li>
-            <li>YouTube imports run only after you confirm you own the recording or have permission to download it. Only single video links are accepted.</li>
+            <li>YouTube imports run only after you confirm you own the recording or have permission to download it. Link imports accept one video link or a playlist link. Playlist entries with unknown or blocked rights never download.</li>
           </ul>
           <div className="mt-4 flex items-center gap-2 font-mono text-[12px] text-glow">
             <RefreshCw size={13} aria-hidden="true" />

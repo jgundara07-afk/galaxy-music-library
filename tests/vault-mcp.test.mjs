@@ -535,7 +535,9 @@ test('MCP HTTP loopback: auth denied without token, write permission, metadata w
     assert.ok(audit.some((entry) => entry.transport === 'http' && entry.tool === 'update_track_metadata' && entry.status === 'ok'));
     assert.ok(audit.some((entry) => entry.transport === 'http' && entry.tool === 'update_track_markdown' && entry.status === 'ok'));
     assert.ok(audit.some((entry) => entry.transport === 'http' && entry.tool === 'control_playback' || entry.tool === 'set_equalizer'));
-    assert.ok(audit.every((entry) => !JSON.stringify(entry).includes(token)), 'audit log never contains the token');
+    assert.ok(audit.some((entry) => entry.tool === 'mcp_token_rotate' && entry.status === 'ok'), 'rotating the token writes an audit line');
+    assert.ok(audit.every((entry) => !JSON.stringify(entry).includes(token)), 'audit log never contains the old token');
+    assert.ok(audit.every((entry) => !JSON.stringify(entry).includes(rotated.body.token)), 'audit log never contains the new token');
 
     // Doctor reports vault folder and MCP status.
     const doctor = (await api.get('/api/doctor')).body;

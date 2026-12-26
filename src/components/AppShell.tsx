@@ -13,7 +13,6 @@ import {
   Palette,
   Search,
   Settings,
-  ShieldCheck,
   Sparkles,
   TrendingUp,
   WifiOff,
@@ -121,15 +120,6 @@ function NavLinks({
         <p className="px-3 text-[11px] leading-snug text-soft" data-testid="design-toggle-note">
           Prototype, not final. The current design stays the default. Jatin picks later.
         </p>
-        <div className="rounded-[12px] border border-line bg-surface px-3 py-3">
-          <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.08em] text-glow">
-            <ShieldCheck size={15} aria-hidden="true" />
-            Private by design
-          </div>
-          <p className="mt-1.5 text-[12px] leading-relaxed text-glow">
-            Your files and listening history stay on this PC. No account and no cloud sync.
-          </p>
-        </div>
         <p className="px-3 text-[11px] leading-snug text-soft" data-testid="pwa-preview-note">
           Mobile preview: install on a phone is not tested here. Jatin can test install on his phone.
         </p>

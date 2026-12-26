@@ -19,7 +19,6 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import { pluralize } from '../lib/format';
 import { useLibrary, useStats } from '../lib/queries';
 import { useOnlineStatus } from '../lib/pwa';
 import { normalizeSearchText } from '../lib/search';
@@ -76,8 +75,6 @@ export function LibraryPage() {
   };
 
   const tracks = library?.tracks ?? [];
-  const albums = library?.albums ?? [];
-  const artists = library?.artists ?? [];
 
   const playCounts = useMemo(() => {
     const map = new Map<number, number>();
@@ -147,10 +144,8 @@ export function LibraryPage() {
         title="Library"
         subtitle={
           tracks.length > 0 ? (
-            <span>
-              {pluralize(tracks.length, 'track')} <span className="px-1.5 text-soft">/</span>{' '}
-              {pluralize(albums.length, 'album')} <span className="px-1.5 text-soft">/</span>{' '}
-              {pluralize(artists.length, 'artist')}
+            <span data-testid="library-count">
+              {isNarrowed ? `Showing ${visibleTracks.length} of ${tracks.length} tracks` : `${tracks.length} tracks`}
             </span>
           ) : (
             'Everything you import lands here.'
@@ -212,9 +207,7 @@ export function LibraryPage() {
               <div className="flex items-start gap-3">
                 <AlertCircle size={18} className="mt-0.5 shrink-0 text-glow" aria-hidden="true" />
                 <div className="text-[14px] text-ink">
-                  <span className="font-semibold">
-                    {counts.review === 1 ? '1 track needs' : `${counts.review} tracks need`} a metadata check.
-                  </span>{' '}
+                  <span className="font-semibold">Some tracks need a metadata check.</span>{' '}
                   <span className="text-glow">Missing or uncertain tags are flagged so you can confirm them.</span>
                 </div>
               </div>
@@ -261,24 +254,8 @@ export function LibraryPage() {
               </div>
             </div>
 
-            {smartViews.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Smart views" data-testid="smart-view-chips">
-                <span className="mr-1 font-mono text-[12px] uppercase tracking-[0.08em] text-soft">Smart views</span>
-                {smartViews.map((view) => {
-                  const Icon = SMART_VIEW_ICONS[view.key] || Heart;
-                  return (
-                    <Link key={view.key} to={`/views/${view.key}`} className="chip" data-testid={`smart-view-${view.key}`}>
-                      <Icon size={13} aria-hidden="true" className="text-glow" />
-                      {view.label}
-                      <span className="chip-count">{view.count}</span>
-                    </Link>
-                  );
-                })}
-              </div>
-            ) : null}
-
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter tracks">
+            <div className="library-pill-row" data-testid="library-pill-row">
+              <div className="library-pill-group" role="group" aria-label="Filter tracks">
                 {FILTERS.map((item) => (
                   <button
                     key={item}
@@ -289,10 +266,10 @@ export function LibraryPage() {
                     data-testid={`filter-${item}`}
                   >
                     {TRACK_FILTER_LABELS[item]}
-                    <span className="chip-count">{counts[item]}</span>
+                    {item === 'all' ? null : <span className="chip-count">{counts[item]}</span>}
                   </button>
                 ))}
-                <span className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
+                <span className="pill-divider" aria-hidden="true" />
                 <button
                   type="button"
                   className="chip"
@@ -314,6 +291,25 @@ export function LibraryPage() {
                   <span className="chip-count">{qualityCounts.verified}</span>
                 </button>
               </div>
+              {smartViews.length > 0 ? <span className="pill-divider" aria-hidden="true" /> : null}
+              {smartViews.length > 0 ? (
+                <div className="library-pill-group" role="group" aria-label="Smart views" data-testid="smart-view-chips">
+                  <span className="mr-1 font-mono text-[12px] uppercase tracking-[0.08em] text-soft">Smart views</span>
+                  {smartViews.map((view) => {
+                    const Icon = SMART_VIEW_ICONS[view.key] || Heart;
+                    return (
+                      <Link key={view.key} to={`/views/${view.key}`} className="chip" data-testid={`smart-view-${view.key}`}>
+                        <Icon size={13} aria-hidden="true" className="text-glow" />
+                        {view.label}
+                        <span className="chip-count">{view.count}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2" aria-live="polite">
               <div className="flex items-center gap-2">
                 <label htmlFor="library-sort" className="font-mono text-[12px] uppercase tracking-[0.08em] text-soft">
                   Sort
@@ -341,19 +337,13 @@ export function LibraryPage() {
                   </svg>
                 </div>
               </div>
+              {isNarrowed ? (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={clearFilters}>
+                  <X size={14} aria-hidden="true" />
+                  Clear filters
+                </button>
+              ) : null}
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2" aria-live="polite">
-            <p className="font-mono text-[12px] text-soft" data-testid="library-count">
-              {isNarrowed ? `Showing ${visibleTracks.length} of ${tracks.length} tracks` : `${tracks.length} tracks`}
-            </p>
-            {isNarrowed ? (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={clearFilters}>
-                <X size={14} aria-hidden="true" />
-                Clear filters
-              </button>
-            ) : null}
           </div>
 
           <TrackList

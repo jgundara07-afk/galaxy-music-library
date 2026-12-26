@@ -1,5 +1,7 @@
 # Galaxy Metadata Eval50 Report (first run, Slice 2)
 
+> **Label: fixture.** Every number in this report is a fixture number. Official-source data is the labeled fixture manifest, not live network data, and no live model was used. These numbers do not claim live accuracy.
+
 Generated: 2026-12-26T15:08:49.952Z. Schema v9. Manifest expected values recorded: 2026-12-26T10:00:00.000Z. Manifest SHA-256: `7ceac0e77f295a21094d3698fdb660af41171cdf1943c6f247c17a01b6425c64`.
 
 Source data in this run is **fixture official-source data** stored in `fixtures/eval50-manifest.json` (labeled fixture, not live network). The model lane is **none**: deterministic rules plus structured official fixtures only. Cost: 0 cents. Elapsed: 2322 ms.
