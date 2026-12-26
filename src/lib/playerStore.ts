@@ -1136,6 +1136,18 @@ export async function executePlayerCommand(command: PlayerCommand): Promise<Reco
       usePlayerStore.getState().pause();
       return { playing: false };
     }
+    if (action === 'toggle') {
+      usePlayerStore.getState().togglePlay();
+      return { playing: usePlayerStore.getState().isPlaying };
+    }
+    if (action === 'set_liked') {
+      const state = usePlayerStore.getState();
+      const trackId = command.trackId != null ? Number(command.trackId) : state.currentTrackId;
+      if (trackId == null) throw new Error('track_id is required to change a like.');
+      const result = await api.setLiked(trackId, Boolean(command.liked));
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('galaxy:library-changed', { detail: { trackId } }));
+      return { trackId, liked: result.track.liked };
+    }
     if (action === 'resume') {
       const state = usePlayerStore.getState();
       if (!state.isPlaying) state.togglePlay();

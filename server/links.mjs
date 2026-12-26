@@ -69,3 +69,46 @@ export function assertImportPermission(confirmed) {
     });
   }
 }
+
+const PLAYLIST_ID = /^[A-Za-z0-9_-]{6,80}$/;
+
+/**
+ * Accepts a YouTube playlist link (or a watch link with a list id). Used by the
+ * playlist import preview. It never fetches anything by itself.
+ */
+export function validateYouTubePlaylistLink(rawUrl) {
+  const value = String(rawUrl || '').trim();
+  if (!value) {
+    throw new AppError('link_missing', 'Paste a YouTube playlist link first.', {
+      recovery: 'Copy a playlist link like https://www.youtube.com/playlist?list=… and paste it here.',
+    });
+  }
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new AppError('link_invalid', 'That does not look like a YouTube link.', {
+      recovery: 'Use a link like https://www.youtube.com/playlist?list=….',
+    });
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new AppError('link_invalid', 'Only web links can be imported.', {
+      recovery: 'Use a link like https://www.youtube.com/playlist?list=….',
+    });
+  }
+  const host = url.hostname.toLowerCase();
+  if (!ALLOWED_HOSTS.has(host)) {
+    throw new AppError('link_not_allowed', 'Only YouTube playlist links can be expanded.', {
+      recovery: 'Paste a link from youtube.com or youtu.be. Other sites are not supported.',
+    });
+  }
+  const list = (url.searchParams.get('list') || '').trim();
+  const isPlaylistPath = url.pathname === '/playlist';
+  const isWatchWithList = url.pathname === '/watch' && Boolean(list);
+  if (!list || !PLAYLIST_ID.test(list) || (!isPlaylistPath && !isWatchWithList)) {
+    throw new AppError('link_not_playlist', 'That link is not a YouTube playlist.', {
+      recovery: 'Open the playlist page, copy the link with ?list=…, and paste it here. A single video has no playlist entries.',
+    });
+  }
+  return { playlistId: list, canonicalUrl: `https://www.youtube.com/playlist?list=${list}` };
+}

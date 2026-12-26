@@ -1,0 +1,66 @@
+{
+  "description": "Generated fixture playlist stub for Slice 6 YouTube playlist import tests and screenshots. No real YouTube IDs, channels, audio, thumbnails or lyric text. The audioFile values point to existing generated tone fixtures in fixtures/music.",
+  "fixture": true,
+  "title": "Fixture Playlist — Generated Tones",
+  "channel": "Galaxy Fixture Channel",
+  "sourceUrl": "https://www.youtube.com/playlist?list=PLfixture0001",
+  "entries": [
+    {
+      "videoId": "FIXTURE0001",
+      "title": "Fixture Bright Pulse",
+      "channel": "Galaxy Fixture Channel",
+      "durationMs": 14000,
+      "rightsEvidence": "public_domain",
+      "audioFile": "fixtures/music/01 - Nova Vale - First Light.mp3"
+    },
+    {
+      "videoId": "FIXTURE0002",
+      "title": "Fixture Slow Orbit",
+      "channel": "Galaxy Fixture Channel",
+      "durationMs": 16000,
+      "rightsEvidence": "cc-by-4.0",
+      "audioFile": "fixtures/music/02 - Nova Vale - Low Gravity.mp3"
+    },
+    {
+      "videoId": "FIXTURE0003",
+      "title": "Fixture Rights Unknown",
+      "channel": "Galaxy Fixture Channel",
+      "durationMs": 13000,
+      "rightsEvidence": "unknown",
+      "audioFile": "fixtures/music/03 - Nova Vale - Hourglass.mp3"
+    },
+    {
+      "videoId": "FIXTURE0004",
+      "title": "Fixture Blocked Entry",
+      "channel": "Galaxy Fixture Channel",
+      "durationMs": 15000,
+      "rightsEvidence": "blocked_for_commercial_download",
+      "audioFile": "fixtures/music/04 - The Lantern Set - Violet Static.mp3"
+    },
+    {
+      "videoId": "FIXTURE0005",
+      "title": "Fixture Same Audio Again",
+      "channel": "Galaxy Fixture Channel",
+      "durationMs": 14000,
+      "rightsEvidence": "public_domain",
+      "audioFile": "fixtures/music/01 - Nova Vale - First Light.mp3"
+    },
+    {
+      "videoId": "FIXTURE0006",
+      "title": "Fixture Missing Rights",
+      "channel": "Galaxy Fixture Channel",
+      "durationMs": 12000,
+      "rightsEvidence": null,
+      "audioFile": "fixtures/music/05 - The Lantern Set - Paper Satellites.mp3"
+    },
+    {
+      "videoId": "FIXTURE0007",
+      "title": "Fixture Failing Entry",
+      "channel": "Galaxy Fixture Channel",
+      "durationMs": 12000,
+      "rightsEvidence": "public_domain",
+      "fail": true,
+      "audioFile": "fixtures/music/06 - Mira Sol - Afterglow.mp3"
+    }
+  ]
+}

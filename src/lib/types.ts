@@ -78,6 +78,7 @@ export interface PlayerCommand {
   queueTrackIds?: number[];
   seekSeconds?: number;
   volume?: number;
+  liked?: boolean;
   presetName?: string;
   preampDb?: number;
   bands?: number[];
@@ -1072,4 +1073,136 @@ export interface TasteFeedbackResponse {
   feedback: TasteFeedbackSummary;
   graph: TasteGraphData;
   dj: DjQueueData;
+}
+
+export interface PlayerReport {
+  currentTrackId: number | null;
+  title: string | null;
+  artist: string | null;
+  isPlaying: boolean;
+  currentTimeMs: number;
+  durationMs: number;
+  queue: number[];
+  queueIndex: number;
+  volume: number;
+  shuffle: boolean;
+  repeatMode: 'off' | 'all' | 'one';
+  eq?: unknown;
+  at?: number;
+  fresh?: boolean;
+}
+
+export interface PlayerNowPlayingData {
+  report: PlayerReport | null;
+  session: PlayerSession | null;
+  source: 'live' | 'saved-session';
+  fresh: boolean;
+}
+
+export interface YouTubePlaylistEntry {
+  order: number;
+  videoId: string;
+  title: string;
+  channel: string;
+  durationMs: number;
+  durationLabel: string;
+  thumbnailUrl: string;
+  videoUrl: string;
+  rightsState: 'confirmed_free' | 'unknown' | 'blocked';
+  rightsLabel: string;
+  rightsNote: string;
+  rightsEvidence: string | null;
+  duplicateByVideoId: boolean;
+  duplicateTrackId: number | null;
+  duplicateLabel: string | null;
+  canDownload: boolean;
+  wishlistOnly: boolean;
+  blocked: boolean;
+  selectable: boolean;
+  sourceCeiling: PlaylistSourceCeiling;
+}
+
+export interface PlaylistSourceCeiling {
+  state: string;
+  label: string;
+  permanent: boolean;
+  flacUpgradeClaimed: boolean;
+  text: string;
+}
+
+export interface YouTubePlaylistPreview {
+  canonicalUrl: string;
+  playlistId: string;
+  title: string;
+  channel: string;
+  count: number;
+  entries: YouTubePlaylistEntry[];
+  counts: { total: number; confirmedFree: number; unknown: number; blocked: number; alreadyInLibrary: number };
+  fixture: boolean;
+  fixtureLabel: string | null;
+  sourceCeiling: PlaylistSourceCeiling;
+  network: boolean;
+  message: string | null;
+}
+
+export interface YouTubePlaylistJobEntry {
+  order: number;
+  videoId: string;
+  title: string;
+  channel: string;
+  durationMs: number;
+  durationLabel: string;
+  thumbnailUrl: string;
+  videoUrl: string;
+  rightsState: 'confirmed_free' | 'unknown' | 'blocked';
+  rightsLabel: string;
+  rightsNote: string;
+  rightsEvidence: string | null;
+  selected: boolean;
+  status: 'not_selected' | 'queued' | 'downloading' | 'importing' | 'imported' | 'duplicate_fingerprint' | 'duplicate_video' | 'failed' | 'wishlist' | 'blocked' | 'cancelled';
+  message: string | null;
+  trackId?: number;
+  trackTitle?: string;
+  trackArtist?: string;
+  duplicateTrackId?: number | null;
+  wishlistOnly?: boolean;
+  wishlistExisting?: boolean;
+  error?: { code: string; message: string; recovery?: string };
+  sourceCeiling: PlaylistSourceCeiling;
+}
+
+export interface YouTubePlaylistJob {
+  id: string;
+  playlistTitle: string;
+  channel: string;
+  sourceUrl: string;
+  fixture: boolean;
+  fixtureLabel: string | null;
+  status: 'running' | 'paused' | 'completed' | 'completed_with_errors' | 'cancelled';
+  paused: boolean;
+  cancelRequested: boolean;
+  total: number;
+  selectedCount: number;
+  processed: number;
+  imported: number;
+  duplicates: number;
+  duplicateFingerprint: number;
+  duplicateVideoId: number;
+  failed: number;
+  wishlisted: number;
+  blocked: number;
+  cancelled: number;
+  progressPercent: number;
+  queueTotal: number;
+  currentVideoId: string | null;
+  playlistId: number | null;
+  playlistName: string | null;
+  playlistTrackIds: number[];
+  sourceCeiling: PlaylistSourceCeiling;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  message?: string;
+  playlistError?: string;
+  entries: YouTubePlaylistJobEntry[];
 }

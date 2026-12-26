@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { ListMusic, Pause, PictureInPicture2, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { clsx } from 'clsx';
 import { formatClock } from '../lib/format';
+import { openMiniPlayer } from '../lib/miniPlayer';
 import { usePlayerStore } from '../lib/playerStore';
 import { useLibrary } from '../lib/queries';
 import { Artwork } from './Artwork';
@@ -209,6 +210,16 @@ export function PlayerBar() {
               ariaValueText={`${Math.round((muted ? 0 : volume) * 100)} percent`}
             />
           </div>
+          <button
+            type="button"
+            className="icon-btn ml-1"
+            onClick={() => void openMiniPlayer()}
+            aria-label="Open mini player"
+            title="Open mini player window"
+            data-testid="open-mini-player"
+          >
+            <PictureInPicture2 size={18} aria-hidden="true" />
+          </button>
           <button
             type="button"
             className={clsx('icon-btn ml-1', onNowPlaying && 'is-active')}

@@ -27,6 +27,7 @@ import { useInvalidateLibrary } from '../lib/queries';
 import { useUiStore } from '../lib/uiStore';
 import type { ImportErrorInfo, ImportRecord, ImportResult, InboxScanReport, InboxStatus } from '../lib/types';
 import { PageTransition } from '../components/Page';
+import { YouTubePlaylistPanel } from '../components/YouTubePlaylistPanel';
 
 const AUDIO_FILE_PATTERN = /\.(mp3|m4a|aac|flac|wav|ogg|oga|opus|wma|aiff?)$/i;
 
@@ -868,6 +869,7 @@ export function AddMusicPage() {
           ) : null}
         </section>
       </div>
+      <YouTubePlaylistPanel />
     </PageTransition>
   );
 }

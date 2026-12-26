@@ -22,7 +22,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 const APP_TITLE: &str = "Galaxy Music Library";
 const READY_PREFIX: &str = "GALAXY_READY ";
@@ -363,6 +365,232 @@ fn show_error_box(message: &str) {
     eprintln!("{message}");
 }
 
+fn bounds_file() -> PathBuf {
+    env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir)
+        .join("GalaxyMusic")
+        .join("mini-player.json")
+}
+
+fn load_mini_bounds() -> Option<(i32, i32)> {
+    let raw = fs::read_to_string(bounds_file()).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    Some((value.get("x")?.as_i64()? as i32, value.get("y")?.as_i64()? as i32))
+}
+
+fn save_mini_bounds(x: i32, y: i32) {
+    let path = bounds_file();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(path, format!("{{\"x\":{x},\"y\":{y}}}"));
+}
+
+/// Snaps a widget rectangle to the nearest work-area edge (within 24 px) and keeps it on screen.
+fn snapped_mini_position(x: i32, y: i32, w: i32, h: i32, mx: i32, my: i32, mw: i32, mh: i32) -> (i32, i32) {
+    let max_x = (mx + mw - w).max(mx);
+    let max_y = (my + mh - h).max(my);
+    let mut sx = x.clamp(mx, max_x);
+    let mut sy = y.clamp(my, max_y);
+    let threshold = 24;
+    if (sx - mx).abs() <= threshold {
+        sx = mx;
+    } else if (sx - max_x).abs() <= threshold {
+        sx = max_x;
+    }
+    if (sy - my).abs() <= threshold {
+        sy = my;
+    } else if (sy - max_y).abs() <= threshold {
+        sy = max_y;
+    }
+    (sx, sy)
+}
+
+#[tauri::command]
+fn open_mini_player(app: tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("mini") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn hide_mini_player(window: tauri::WebviewWindow) {
+    let _ = window.hide();
+}
+
+#[tauri::command]
+fn mini_start_dragging(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.start_dragging().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn mini_snap(window: tauri::WebviewWindow) {
+    if let (Ok(pos), Ok(size), Ok(Some(monitor))) = (window.outer_position(), window.outer_size(), window.current_monitor()) {
+        let monitor_pos = monitor.position();
+        let monitor_size = monitor.size();
+        let (x, y) = snapped_mini_position(
+            pos.x,
+            pos.y,
+            size.width as i32,
+            size.height as i32,
+            monitor_pos.x,
+            monitor_pos.y,
+            monitor_size.width as i32,
+            monitor_size.height as i32,
+        );
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+        save_mini_bounds(x, y);
+    }
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "Show Galaxy", true, None::<&str>)?;
+    let mini = MenuItem::with_id(app, "mini", "Show mini player", true, None::<&str>)?;
+    let play_pause = MenuItem::with_id(app, "play_pause", "Play / Pause", true, None::<&str>)?;
+    let next = MenuItem::with_id(app, "next", "Next track", true, None::<&str>)?;
+    let previous = MenuItem::with_id(app, "previous", "Previous track", true, None::<&str>)?;
+    let hide = MenuItem::with_id(app, "hide_mini", "Hide mini player to tray", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Galaxy", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &mini, &play_pause, &next, &previous, &hide, &quit])?;
+    let mut builder = TrayIconBuilder::with_id("galaxy-tray")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .tooltip("Galaxy Music Library");
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main_window(app),
+            "mini" => {
+                if let Some(window) = app.get_webview_window("mini") {
+                    if window.is_visible().unwrap_or(false) {
+                        let _ = window.hide();
+                    } else {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+            }
+            "hide_mini" => {
+                if let Some(window) = app.get_webview_window("mini") {
+                    let _ = window.hide();
+                }
+            }
+            "quit" => app.exit(0),
+            action => {
+                let _ = app.emit("galaxy://media-command", action.to_string());
+            }
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+fn setup_mini_window(app: &tauri::App, main_url: &tauri::Url) -> tauri::Result<()> {
+    let mini_url = tauri::Url::parse(&format!("{}/mini-player", main_url.as_str().trim_end_matches('/')))
+        .unwrap_or_else(|_| main_url.clone());
+    let window = WebviewWindowBuilder::new(app, "mini", WebviewUrl::External(mini_url))
+        .title("Galaxy Mini Player")
+        .inner_size(408.0, 178.0)
+        .min_inner_size(360.0, 168.0)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .build()?;
+    if let Some((x, y)) = load_mini_bounds() {
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+    } else {
+        let _ = window.center();
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn start_global_shortcuts(app: tauri::AppHandle) {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct Msg {
+        hwnd: *mut c_void,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        time: u32,
+        pt_x: i32,
+        pt_y: i32,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn RegisterHotKey(hwnd: *mut c_void, id: i32, modifiers: u32, vk: u32) -> i32;
+        fn GetMessageW(msg: *mut Msg, hwnd: *mut c_void, min: u32, max: u32) -> i32;
+    }
+
+    const MOD_ALT: u32 = 0x0001;
+    const MOD_CONTROL: u32 = 0x0002;
+    const MOD_NOREPEAT: u32 = 0x4000;
+    const VK_MEDIA_NEXT_TRACK: u32 = 0xB0;
+    const VK_MEDIA_PREV_TRACK: u32 = 0xB1;
+    const VK_MEDIA_PLAY_PAUSE: u32 = 0xB3;
+    const VK_SPACE: u32 = 0x20;
+    const VK_LEFT: u32 = 0x25;
+    const VK_RIGHT: u32 = 0x27;
+    const WM_HOTKEY: u32 = 0x0312;
+
+    thread::spawn(move || {
+        let bindings = [
+            (1, MOD_NOREPEAT, VK_MEDIA_PLAY_PAUSE, "play_pause"),
+            (2, MOD_NOREPEAT, VK_MEDIA_NEXT_TRACK, "next"),
+            (3, MOD_NOREPEAT, VK_MEDIA_PREV_TRACK, "previous"),
+            (4, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE, "play_pause"),
+            (5, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_RIGHT, "next"),
+            (6, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_LEFT, "previous"),
+        ];
+        unsafe {
+            for (id, modifiers, vk, _) in bindings {
+                RegisterHotKey(std::ptr::null_mut(), id, modifiers, vk);
+            }
+            let mut msg: Msg = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                if msg.message == WM_HOTKEY {
+                    let id = msg.wparam as i32;
+                    if let Some((_, _, _, action)) = bindings.iter().find(|(binding_id, ..)| *binding_id == id) {
+                        let _ = app.emit("galaxy://media-command", *action);
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn start_global_shortcuts(_app: tauri::AppHandle) {
+    // Global shortcuts and OS media keys are registered by the Windows shell. On Linux,
+    // OS media keys still use the browser MediaSession handlers in the main window.
+}
+
 fn main() {
     let logs = LogSink::open();
     logs.log(&format!(
@@ -374,6 +602,24 @@ fn main() {
 
     let setup_logs = logs.clone();
     let built = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            open_mini_player,
+            hide_mini_player,
+            mini_start_dragging,
+            mini_snap
+        ])
+        .on_window_event(|window, event| match event {
+            WindowEvent::Moved(_) if window.label() == "mini" => {
+                if let Ok(pos) = window.outer_position() {
+                    save_mini_bounds(pos.x, pos.y);
+                }
+            }
+            WindowEvent::CloseRequested { api, .. } if window.label() == "mini" => {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            _ => {}
+        })
         .setup(move |app| {
             let logs = setup_logs;
             let builder = |url: WebviewUrl| {
@@ -385,42 +631,38 @@ fn main() {
                     .center()
             };
 
-            if is_dev_mode() {
+            let (main_url, dev_mode) = if is_dev_mode() {
                 let url = match app.config().build.dev_url.clone() {
-                    Some(url) => WebviewUrl::External(url),
-                    None => WebviewUrl::App("index.html".into()),
+                    Some(url) => url,
+                    None => tauri::Url::parse("http://localhost:5173/").expect("dev url"),
                 };
                 logs.log(&format!("dev mode: opening {url:?}"));
-                if let Err(err) = builder(url).build() {
-                    fail(
-                        &format!("Could not open the Galaxy window.\n\n{err}"),
+                (url, true)
+            } else {
+                let runtime = match find_runtime_dir(app) {
+                    Some(dir) => dir,
+                    None => fail(
+                        "The bundled runtime folder was not found.\n\nExpected a `runtime` directory next to the executable (or shipped as an app resource) containing node/node.exe, server/index.mjs and tools/bin/ffmpeg.exe.\n\nRun `node scripts/prepare-runtime.mjs` before building.",
                         &logs,
-                    );
-                }
-                return Ok(());
-            }
+                    ),
+                };
+                logs.log(&format!("runtime dir: {}", runtime.display()));
 
-            let runtime = match find_runtime_dir(app) {
-                Some(dir) => dir,
-                None => fail(
-                    "The bundled runtime folder was not found.\n\nExpected a `runtime` directory next to the executable (or shipped as an app resource) containing node/node.exe, server/index.mjs and tools/bin/ffmpeg.exe.\n\nRun `node scripts/prepare-runtime.mjs` before building.",
-                    &logs,
-                ),
+                let (child, port) = match spawn_backend(&runtime, &logs) {
+                    Ok(result) => result,
+                    Err(message) => fail(&message, &logs),
+                };
+                app.manage(BackendState {
+                    child: Mutex::new(Some(child)),
+                });
+
+                let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/"))
+                    .expect("local server URL must parse");
+                logs.log(&format!("backend ready: {url}"));
+                (url, false)
             };
-            logs.log(&format!("runtime dir: {}", runtime.display()));
 
-            let (child, port) = match spawn_backend(&runtime, &logs) {
-                Ok(result) => result,
-                Err(message) => fail(&message, &logs),
-            };
-            app.manage(BackendState {
-                child: Mutex::new(Some(child)),
-            });
-
-            let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/"))
-                .expect("local server URL must parse");
-            logs.log(&format!("backend ready: {url}"));
-            if let Err(err) = builder(WebviewUrl::External(url)).build() {
+            if let Err(err) = builder(WebviewUrl::External(main_url.clone())).build() {
                 if let Some(state) = app.try_state::<BackendState>() {
                     state.shutdown();
                 }
@@ -428,6 +670,19 @@ fn main() {
                     &format!("Could not open the Galaxy window.\n\n{err}"),
                     &logs,
                 );
+            }
+
+            if !dev_mode {
+                if let Err(err) = setup_mini_window(app, &main_url) {
+                    logs.log(&format!("WARN: mini player window was not created: {err}"));
+                }
+            }
+            match setup_tray(app) {
+                Ok(()) => logs.log("tray icon ready"),
+                Err(err) => logs.log(&format!("WARN: tray icon was not created: {err}")),
+            }
+            if !dev_mode {
+                start_global_shortcuts(app.handle().clone());
             }
             Ok(())
         })

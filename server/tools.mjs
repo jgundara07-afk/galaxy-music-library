@@ -510,3 +510,53 @@ export function toolAvailable(binary) {
     return false;
   }
 }
+
+/** Reads public playlist metadata with yt-dlp (no audio download). Used only outside fixture mode. */
+export async function readYouTubePlaylistWithYtDlp(playlistUrl, { timeoutMs = 120000 } = {}) {
+  const ytdlp = resolveTool('yt-dlp');
+  if (!fs.existsSync(ytdlp)) {
+    throw new AppError('missing_ytdlp', 'Playlist preview needs yt-dlp, and it is not installed.', {
+      status: 503,
+      recovery: 'Put yt-dlp.exe in the app tools folder or on PATH, then restart Galaxy Music Library and try again.',
+    });
+  }
+  let result;
+  try {
+    result = await runProcess(
+      ytdlp,
+      ['--flat-playlist', '--dump-single-json', '--no-warnings', '--no-progress', '--skip-download', playlistUrl],
+      { timeoutMs },
+    );
+  } catch (error) {
+    throw new AppError('playlist_failed', 'The playlist could not be read.', {
+      recovery: 'Check that the playlist link opens in your browser, then try again. Nothing was downloaded.',
+      detail: error?.message,
+    });
+  }
+  if (result.code !== 0) {
+    throw new AppError('playlist_failed', 'The playlist could not be read.', {
+      recovery: 'Check that the playlist link opens in your browser, then try again. Nothing was downloaded.',
+      detail: result.stderr.trim().slice(-500),
+    });
+  }
+  let data;
+  try {
+    data = JSON.parse(result.stdout);
+  } catch {
+    throw new AppError('playlist_failed', 'The playlist preview could not be read.', {
+      recovery: 'Try the link again. Nothing was downloaded.',
+    });
+  }
+  return {
+    title: String(data?.title || 'YouTube playlist').slice(0, 200),
+    channel: String(data?.channel || data?.uploader || 'YouTube').slice(0, 200),
+    entries: (Array.isArray(data?.entries) ? data.entries : []).map((entry) => ({
+      videoId: String(entry?.id || '').trim(),
+      title: String(entry?.title || 'Untitled entry').slice(0, 200),
+      channel: String(entry?.channel || entry?.uploader || data?.channel || 'YouTube').slice(0, 200),
+      durationMs: Math.max(0, Math.round(Number(entry?.duration) || 0) * 1000),
+      rightsEvidence: /creative commons/i.test(String(entry?.license || '')) ? 'cc-by' : null,
+      thumbnailUrl: typeof entry?.thumbnail === 'string' && /^https?:\/\//.test(entry.thumbnail) ? entry.thumbnail : null,
+    })),
+  };
+}

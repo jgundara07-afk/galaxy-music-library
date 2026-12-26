@@ -24,6 +24,7 @@ import { api } from '../lib/api';
 import { LIBRARY_KEY, useLibrary, useStatsEvents } from '../lib/queries';
 import { useOnlineStatus, useStandaloneDisplay } from '../lib/pwa';
 import { executePlayerCommand, playerDebugSnapshot, usePlayerStore } from '../lib/playerStore';
+import { tauriGlobal } from '../lib/miniPlayer';
 import { useUiStore } from '../lib/uiStore';
 import { MotionConfig } from 'motion/react';
 import { BrandLockup } from './Logo';
@@ -265,6 +266,55 @@ export function AppShell() {
       // MediaSession is optional.
     }
   }, [currentTrack, currentTrackId, isPlaying]);
+
+  // The mini player and playlist imports can change library rows in this window.
+  useEffect(() => {
+    const onChange = () => {
+      void queryClient.invalidateQueries({ queryKey: ['library'] });
+      void queryClient.invalidateQueries({ queryKey: ['mini-now-playing'] });
+    };
+    window.addEventListener('galaxy:library-changed', onChange);
+    return () => window.removeEventListener('galaxy:library-changed', onChange);
+  }, [queryClient]);
+
+  // Tray menu, global shortcuts and OS media keys in the desktop shell emit this event.
+  // They run the same player store actions as the main UI and MediaSession handlers.
+  useEffect(() => {
+    const events = tauriGlobal()?.event;
+    if (!events?.listen) return;
+    let unlisten: (() => void) | undefined;
+    let stopped = false;
+    const runAction = (raw: unknown) => {
+      const action = typeof raw === 'string' ? raw : String((raw as { action?: string } | null)?.action || '');
+      const player = usePlayerStore.getState();
+      if (action === 'play_pause') {
+        if (player.currentTrackId !== null || player.queue.length > 0) player.togglePlay();
+      } else if (action === 'play') {
+        if (!player.isPlaying && (player.currentTrackId !== null || player.queue.length > 0)) player.togglePlay();
+      } else if (action === 'pause') {
+        if (player.isPlaying) player.pause();
+      } else if (action === 'next') {
+        player.next();
+      } else if (action === 'previous') {
+        player.previous();
+      } else if (action === 'volume_up') {
+        player.setVolume(Math.min(1, Math.round((player.volume + 0.05) * 100) / 100));
+      } else if (action === 'volume_down') {
+        player.setVolume(Math.max(0, Math.round((player.volume - 0.05) * 100) / 100));
+      }
+    };
+    void events
+      .listen('galaxy://media-command', (event: { payload: unknown }) => runAction(event?.payload))
+      .then((stop: () => void) => {
+        if (stopped) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {});
+    return () => {
+      stopped = true;
+      unlisten?.();
+    };
+  }, []);
 
   // MCP playback and EQ commands arrive through the local backend and run in this window.
   useEffect(() => {

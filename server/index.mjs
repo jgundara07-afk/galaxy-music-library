@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
 import { GalaxyStore, foldSearchText, platformDataDir } from './db.mjs';
 import { collectLyrics } from './lyrics.mjs';
+import { createYouTubePlaylistService } from './youtubePlaylist.mjs';
 import { buildM3u8, importM3u8 } from './m3u.mjs';
 import { AppError, toErrorPayload } from './errors.mjs';
 import { Importer } from './importer.mjs';
@@ -298,6 +299,11 @@ export function createGalaxyServer(options = {}) {
     importerOverrides.fetchCoverBytes = async () => null;
   }
   const importer = new Importer(store, importerOverrides);
+  const ytPlaylistOptions = { ...(options.youtubePlaylistOptions || {}) };
+  const ytPlaylistFixture = Boolean(
+    ytPlaylistOptions.fixture ?? (options.offline === true || process.env.GALAXY_OFFLINE === '1'),
+  );
+  const youtubePlaylist = createYouTubePlaylistService(store, importer, { fixture: ytPlaylistFixture, ...ytPlaylistOptions });
   const metadataService = new MetadataService(store, options.metadataOverrides || {});
   const inboxWatcher = new InboxWatcher(store, { offline: options.offline });
   const vaultWatcher = new VaultWatcher(store);
@@ -529,6 +535,24 @@ export function createGalaxyServer(options = {}) {
       sendJson(res, 200, { command: commandBus.peek() });
       return;
     }
+    if (pathname === '/api/player/command' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const payload = { ...(body || {}), type: body?.type || 'control_playback' };
+      const result = await commandBus.send(payload);
+      sendJson(res, 200, { ok: true, result });
+      return;
+    }
+    if (pathname === '/api/player/now-playing' && method === 'GET') {
+      const report = commandBus.nowPlaying();
+      const session = store.getPlayerSession();
+      sendJson(res, 200, {
+        report,
+        session,
+        source: report ? 'live' : 'saved-session',
+        fresh: Boolean(report?.fresh),
+      });
+      return;
+    }
     if (pathname === '/api/player/command/ack' && method === 'POST') {
       const body = await readJsonBody(req);
       sendJson(res, 200, { ok: commandBus.ack(body || {}) });
@@ -646,6 +670,36 @@ export function createGalaxyServer(options = {}) {
 
     if (pathname === '/api/doctor' && method === 'GET') {
               sendJson(res, 200, await buildDoctorReport(store, { version: APP_VERSION, offline: Boolean(options.offline), mcpHttp: mcpHttp.status() }));
+      return;
+    }
+
+    // ---------- YouTube playlist import (fixture stub in proof mode) ----------
+    if (pathname === '/api/youtube/playlists/expand' && method === 'POST') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await youtubePlaylist.expandPlaylist(body?.url));
+      return;
+    }
+    if (pathname === '/api/youtube/playlists/imports' && method === 'POST') {
+      const body = await readJsonBody(req);
+      sendJson(res, 201, { job: await youtubePlaylist.startJob(body || {}) });
+      return;
+    }
+    if (pathname === '/api/youtube/playlists/imports/latest' && method === 'GET') {
+      sendJson(res, 200, { job: youtubePlaylist.getJob() });
+      return;
+    }
+    match = /^\/api\/youtube\/playlists\/imports\/([^/]+)$/.exec(pathname);
+    if (match && method === 'GET') {
+      const job = youtubePlaylist.getJob(decodeURIComponent(match[1]));
+      if (!job) throw new AppError('playlist_job_not_found', 'That playlist import was not found.', { status: 404, recovery: 'Start a new playlist import.' });
+      sendJson(res, 200, { job });
+      return;
+    }
+    match = /^\/api\/youtube\/playlists\/imports\/([^/]+)\/(pause|resume|cancel)$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = decodeURIComponent(match[1]);
+      const job = match[2] === 'pause' ? youtubePlaylist.pauseJob(id) : match[2] === 'resume' ? youtubePlaylist.resumeJob(id) : youtubePlaylist.cancelJob(id);
+      sendJson(res, 200, { job });
       return;
     }
 

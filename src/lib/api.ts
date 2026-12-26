@@ -50,6 +50,10 @@ import type {
   AssetReplacement,
   ReplaceAssetResult,
   UndoBatch,
+  PlayerNowPlayingData,
+  PlayerReport,
+  YouTubePlaylistPreview,
+  YouTubePlaylistJob,
 } from './types';
 
 export class ApiError extends Error {
@@ -166,6 +170,19 @@ export const api = {
   ackPlayerCommand: (payload: { id: string; ok: boolean; result?: unknown; error?: string }) =>
     request<{ ok: boolean }>('/api/player/command/ack', { method: 'POST', body: payload }),
   reportPlayer: (snapshot: Record<string, unknown>) => request<{ ok: boolean }>('/api/player/report', { method: 'POST', body: snapshot }),
+
+  playerNowPlaying: () => request<PlayerNowPlayingData>('/api/player/now-playing'),
+  sendPlayerCommand: (payload: Record<string, unknown>) =>
+    request<{ ok: boolean; result: Record<string, unknown> }>('/api/player/command', { method: 'POST', body: payload }),
+  expandYouTubePlaylist: (url: string) =>
+    request<YouTubePlaylistPreview>('/api/youtube/playlists/expand', { method: 'POST', body: { url } }),
+  startYouTubePlaylistImport: (payload: { url: string; selectedVideoIds: string[] }) =>
+    request<{ job: YouTubePlaylistJob }>('/api/youtube/playlists/imports', { method: 'POST', body: payload }),
+  latestYouTubePlaylistJob: () => request<{ job: YouTubePlaylistJob | null }>('/api/youtube/playlists/imports/latest'),
+  youtubePlaylistJob: (id: string) => request<{ job: YouTubePlaylistJob }>(`/api/youtube/playlists/imports/${encodeURIComponent(id)}`),
+  pauseYouTubePlaylistJob: (id: string) => request<{ job: YouTubePlaylistJob }>(`/api/youtube/playlists/imports/${encodeURIComponent(id)}/pause`, { method: 'POST', body: {} }),
+  resumeYouTubePlaylistJob: (id: string) => request<{ job: YouTubePlaylistJob }>(`/api/youtube/playlists/imports/${encodeURIComponent(id)}/resume`, { method: 'POST', body: {} }),
+  cancelYouTubePlaylistJob: (id: string) => request<{ job: YouTubePlaylistJob }>(`/api/youtube/playlists/imports/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} }),
   vaultGenerate: () => request<VaultReport>('/api/vault/generate', { method: 'POST', body: {} }),
   vaultSync: () => request<VaultReport>('/api/vault/sync', { method: 'POST', body: {} }),
   vaultNote: (trackId: number) => request<VaultNote>(`/api/vault/notes/${trackId}`),

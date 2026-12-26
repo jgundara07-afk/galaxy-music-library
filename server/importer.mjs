@@ -303,6 +303,24 @@ export class Importer {
     return result;
   }
 
+  /** Imports an audio file produced by the playlist import job (sourceType youtube). */
+  async importPlaylistEntry(importId, sourcePath, { sourceUrl, originalName = 'YouTube audio.mp3', temporary = false } = {}) {
+    let result;
+    try {
+      result = await this.#ingest(importId, sourcePath, {
+        originalName,
+        sourceType: 'youtube',
+        sourceUrl,
+      });
+    } catch (error) {
+      result = failedResult(error, { sourceUrl });
+    } finally {
+      if (temporary) safeUnlink(sourcePath);
+    }
+    this.#recordOutcome(importId, result);
+    return { ...result, sourceUrl };
+  }
+
   async importLink(importId, rawUrl, confirmed) {
     // These checks happen before anything is downloaded or counted.
     assertImportPermission(confirmed);

@@ -18,6 +18,7 @@ import { ArtistPage } from './pages/ArtistPage';
 import { NowPlayingPage } from './pages/NowPlayingPage';
 import { StatsPage } from './pages/StatsPage';
 import { TastePage } from './pages/TastePage';
+import { MiniPlayerPage } from './pages/MiniPlayerPage';
 import { UpgradePage } from './pages/UpgradePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { flushForPageHide } from './lib/playStats';
@@ -102,6 +103,7 @@ export function App() {
         </div>
         <AppErrorBoundary>
           <Routes>
+            <Route path="/mini-player" element={<MiniPlayerPage />} />
             <Route element={<AppShell />}>
               <Route path="/" element={<LibraryPage />} />
               <Route path="/albums" element={<AlbumsPage />} />
