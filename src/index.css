@@ -568,7 +568,111 @@ select.field {
 
 .track-list.no-album .track-head,
 .track-list.no-album .track-row {
-  grid-template-columns: 36px minmax(0, 1fr) 52px 36px;
+  grid-template-columns: 36px minmax(0, 1fr) 52px 72px;
+}
+
+.track-head,
+.track-row {
+  grid-template-columns: 36px minmax(0, 2.2fr) minmax(0, 1.25fr) 52px 72px;
+}
+
+.like-btn.is-liked {
+  color: var(--color-bright);
+}
+.like-btn.is-liked:hover:not(:disabled) {
+  color: var(--color-glow);
+}
+
+.search-snippet {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-soft);
+}
+.snippet-mark {
+  background-color: var(--color-raised);
+  color: var(--color-ink);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.lyrics-hit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--color-line);
+  background-color: var(--color-surface);
+  transition:
+    border-color 150ms var(--ease-galaxy),
+    background-color 150ms var(--ease-galaxy);
+}
+.lyrics-hit:hover {
+  border-color: var(--color-glow);
+  background-color: var(--color-raised);
+}
+@media (min-width: 640px) {
+  .lyrics-hit {
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
+  }
+}
+
+/* ---------- lyrics panel ---------- */
+
+.lyrics-scroll {
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+.lyrics-line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border-left: 2px solid transparent;
+  text-align: left;
+  color: var(--color-soft);
+  transition:
+    background-color 150ms var(--ease-galaxy),
+    color 150ms var(--ease-galaxy),
+    border-color 150ms var(--ease-galaxy);
+}
+.lyrics-line:hover {
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+}
+.lyrics-line.is-active {
+  background-color: var(--color-raised);
+  border-left-color: var(--color-bright);
+  color: var(--color-ink);
+}
+.lyrics-time {
+  flex-shrink: 0;
+  width: 40px;
+  font-size: 12px;
+  color: var(--color-glow);
+  opacity: 0.75;
+}
+.lyrics-text {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.lyrics-line.is-active .lyrics-text {
+  font-weight: 600;
+}
+.lyrics-plain {
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--color-ink);
+  max-height: 300px;
+  overflow-y: auto;
 }
 
 .track-index-btn {
@@ -646,7 +750,7 @@ select.field {
 @media (max-width: 767px) {
   .track-head,
   .track-row {
-    grid-template-columns: 32px minmax(0, 1fr) 36px;
+    grid-template-columns: 32px minmax(0, 1fr) 72px;
     column-gap: 8px;
     padding-left: 8px;
     padding-right: 8px;
@@ -659,7 +763,7 @@ select.field {
   }
   .track-list.no-album .track-head,
   .track-list.no-album .track-row {
-    grid-template-columns: 32px minmax(0, 1fr) 36px;
+    grid-template-columns: 32px minmax(0, 1fr) 72px;
   }
   .track-index-btn {
     width: 28px;

@@ -102,6 +102,17 @@ async function getJson(baseUrl, pathname) {
   return response.json();
 }
 
+async function postJson(baseUrl, pathname, body, method = 'POST') {
+  const response = await fetch(`${baseUrl}${pathname}`, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  });
+  const text = await response.text();
+  assert.ok(response.status === 200 || response.status === 201, `${method} ${pathname} -> ${response.status}: ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
 function parseClock(text) {
   const [minutes, seconds] = String(text).trim().split(':').map(Number);
   return (minutes || 0) * 60 + (seconds || 0);
@@ -711,6 +722,24 @@ async function main() {
     assert.match(await page.locator('[data-testid="top-tracks"]').innerText(), /First Light/);
     assert.equal(await page.locator('[data-testid="daily-chart"] > div').count(), 14);
     assert.ok((await page.locator('[data-testid="recent-plays"] li').count()) >= 1);
+
+    // Library at a glance: unplayed, lossless, liked, and library hours are real numbers.
+    const libraryNow = await getJson(baseUrl, '/api/library');
+    const statsNow = await getJson(baseUrl, '/api/stats');
+    assert.equal(Number(await page.locator('[data-testid="stat-unplayed"]').innerText()), statsNow.summary.unplayedTracks);
+    assert.equal(Number(await page.locator('[data-testid="stat-lossless"]').innerText()), statsNow.summary.losslessTracks);
+    assert.equal(Number(await page.locator('[data-testid="stat-liked"]').innerText()), statsNow.summary.likedTracks);
+    assert.notEqual((await page.locator('[data-testid="stat-library-time"]').innerText()).trim(), '');
+    assert.ok(statsNow.summary.libraryTracks === libraryNow.tracks.length, 'library track count matches');
+    assert.ok(statsNow.summary.unplayedTracks >= 1 && statsNow.summary.unplayedTracks <= statsNow.summary.libraryTracks);
+
+    // 30-day chart toggle: 30 bars, then back to the default 14.
+    await page.locator('[data-testid="chart-range-30"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="daily-chart"] > div').count()) === 30, '30-day chart bars');
+    assert.equal(await page.locator('[data-testid="chart-range-30"]').getAttribute('aria-pressed'), 'true');
+    assert.match(await page.locator('[data-testid="stats-content"]').innerText(), /Last 30 days/);
+    await page.locator('[data-testid="chart-range-14"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="daily-chart"] > div').count()) === 14, '14-day chart bars restored');
   });
 
   await step('settings: MP3 conversion toggle, JSON backup export, and folder move', async () => {
@@ -973,11 +1002,248 @@ async function main() {
     await page.waitForSelector('[data-testid="batch-dialog"]', { state: 'hidden' });
   });
 
+  console.log('\nPhase 2c — full-text search with lyrics, likes, smart views, artist view, M3U8, lyrics panel');
+
+  await step('FTS5 search: sidecar lyrics are indexed, lyric phrase matches, highlighted, timed, and badged', async () => {
+    const library = await getJson(baseUrl, '/api/library');
+    const firstLight = library.tracks.find((track) => track.title === 'First Light');
+    assert.ok(firstLight, 'First Light exists');
+    const trackFile = app.store.getTrackFile(firstLight.id);
+    assert.ok(trackFile?.file_path, 'managed file for First Light exists');
+    assert.ok(fs.existsSync(trackFile.file_path), `managed file exists on disk: ${trackFile.file_path}`);
+    const sidecar = trackFile.file_path.replace(/\.[^./\\]+$/, '.lrc');
+    fs.writeFileSync(
+      sidecar,
+      '[00:00.50]City lights are waking\n[00:02.50]Silver on the water\n[00:05.00]We were only passing through\n[00:08.00]First light, first light\n',
+      'utf8',
+    );
+    const resolved = await postJson(baseUrl, `/api/tracks/${firstLight.id}/lyrics/resolve`, { online: false });
+    assert.equal(resolved.hasLyrics, true);
+    assert.equal(resolved.source, 'sidecar');
+    assert.equal(resolved.synced.length, 4);
+    const lyrics = await getJson(baseUrl, `/api/tracks/${firstLight.id}/lyrics`);
+    assert.equal(lyrics.source, 'sidecar');
+    assert.equal(lyrics.offsetMs, 0);
+
+    await gotoPage(page, baseUrl, '/search');
+    const input = page.locator('[data-testid="search-input"]');
+    await input.fill('passing through');
+    await page.waitForSelector('[data-testid="search-results"]');
+    await waitFor(async () => /1 result for “passing through”/.test(await page.locator('[data-testid="search-count"]').innerText()), 'lyric phrase counts one track');
+    const hitText = await page.locator('[data-testid="lyrics-hits"]').innerText();
+    assert.match(hitText, /First Light/);
+    assert.match(hitText, /passing/);
+    assert.match(hitText, /through/);
+    assert.equal(await page.locator(`[data-testid="lyrics-hit-${firstLight.id}"]`).count(), 1);
+    assert.equal(await page.locator(`[data-testid="track-row-${firstLight.id}"] [data-testid="track-lyrics-badge-${firstLight.id}"]`).count(), 1, 'lyrics badge on the track row');
+    assert.match(await page.locator('[data-testid="search-timing"]').innerText(), /index time \d+(\.\d+)? ms/);
+    // Accents and punctuation are ignored by the index.
+    await input.fill('we were only passing thru');
+    await page.waitForSelector('[data-testid="search-no-results"]');
+  });
+
+  await step('liked tracks, heart button, and smart views', async () => {
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    const library = await getJson(baseUrl, '/api/library');
+    const firstLight = library.tracks.find((track) => track.title === 'First Light');
+    const likeBtn = page.locator(`[data-testid="track-like-${firstLight.id}"]`);
+    await likeBtn.waitFor({ state: 'visible' });
+    assert.equal(await likeBtn.getAttribute('aria-pressed'), 'false');
+    await likeBtn.click();
+    await waitFor(async () => (await likeBtn.getAttribute('aria-pressed')) === 'true', 'heart fills optimistically');
+    await waitFor(async () => {
+      const current = await getJson(baseUrl, '/api/library');
+      return current.tracks.find((track) => track.id === firstLight.id)?.liked === true;
+    }, 'like saved to the library');
+
+    // Smart view chips on the Library are read from /api/smart-views.
+    const views = (await getJson(baseUrl, '/api/smart-views')).views;
+    assert.deepEqual(views.map((view) => view.key), ['liked', 'most-played', 'recently-added', 'lossless', 'unplayed', 'needs-review']);
+    assert.deepEqual(views.find((view) => view.key === 'liked').trackIds, [firstLight.id]);
+    await page.waitForSelector('[data-testid="smart-view-chips"]');
+    await page.locator('[data-testid="smart-view-liked"]').click();
+    await page.waitForURL('**/views/liked');
+    await page.waitForSelector('[data-testid="smart-view-tracklist"]');
+    assert.equal(await page.locator('[data-testid="smart-view-count"]').innerText(), '1 track');
+    assert.deepEqual(await rowTitles(page, '[data-testid="smart-view-tracklist"]'), ['First Light']);
+
+    // Unplayed: history was cleared earlier, so every track is unplayed.
+    await gotoPage(page, baseUrl, '/views/unplayed');
+    await page.waitForSelector('[data-testid="smart-view-tracklist"]');
+    assert.equal(await page.locator('[data-testid="smart-view-count"]').innerText(), '13 tracks');
+
+    // Most Played is empty right after clearing history and explains itself.
+    await gotoPage(page, baseUrl, '/views/most-played');
+    await page.waitForSelector('[data-testid="smart-view-empty"]');
+    assert.match(await page.locator('[data-testid="smart-view-empty"]').innerText(), /Most Played is empty/);
+  });
+
+  await step('artist view: top tracks, discography, and navigation from search', async () => {
+    const library = await getJson(baseUrl, '/api/library');
+    const firstLight = library.tracks.find((track) => track.title === 'First Light');
+    const artist = library.artists.find((entry) => entry.id === firstLight.artistId);
+    assert.ok(artist, 'First Light artist exists');
+    const artistAlbums = library.albums.filter((album) => album.artistId === artist.id || album.artist === artist.name);
+
+    await gotoPage(page, baseUrl, '/search');
+    await page.locator('[data-testid="search-input"]').fill(artist.name);
+    await page.waitForSelector('[data-testid="search-artists"]');
+    await page.locator(`[data-testid="artist-result-${artist.id}"]`).click();
+    await page.waitForURL(`**/artists/${artist.id}`);
+    await page.waitForSelector('[data-testid="artist-all-tracks"]');
+    assert.equal(await page.locator('[data-testid="page-title"]').innerText(), artist.name);
+    assert.ok((await page.locator('[data-testid="artist-top-tracks"] [data-testid^="track-row-"]').count()) >= 1, 'artist shows top tracks');
+    assert.ok((await page.locator('[data-testid="artist-all-tracks"] [data-testid^="track-row-"]').count()) >= 1, 'artist lists all tracks');
+    if (artistAlbums.length > 0) {
+      assert.equal(await page.locator('[data-testid="artist-albums"] [data-testid^="album-card-"]').count(), artistAlbums.length, 'discography lists the artist albums');
+    }
+  });
+
+  await step('M3U8 export and import: relative paths, metadata comments, imported playlist, and missing-file report', async () => {
+    const library = await getJson(baseUrl, '/api/library');
+    const playlist = library.playlists.find((entry) => entry.name === 'Ferry finds');
+    const nightFerry = library.tracks.find((track) => track.title === 'Night Ferry');
+    assert.ok(playlist && nightFerry, 'Ferry finds and Night Ferry exist');
+
+    await gotoPage(page, baseUrl, `/playlists/${playlist.id}`);
+    await page.waitForSelector('[data-testid="export-m3u8"]');
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-testid="export-m3u8"]').click()]);
+    const downloadPath = await download.path();
+    const exported = fs.readFileSync(downloadPath, 'utf8');
+    assert.match(exported, /^#EXTM3U/);
+    assert.match(exported, /#PLAYLIST:Ferry finds/);
+    assert.match(exported, /#EXTINF:\d+,.+ - /);
+    assert.match(exported, /#GALAXY:track_id=\d+;album=.*;album_artist=.*;year=.*;genre=/);
+    const pathLine = exported.split(/\r?\n/).find((line) => /\.(mp3|flac)$/i.test(line));
+    assert.ok(pathLine && !path.isAbsolute(pathLine) && !pathLine.includes('\\'), `relative POSIX path expected, got ${pathLine}`);
+    assert.match(download.suggestedFilename(), /\.m3u8$/);
+
+    const importText = `${exported.replace('#PLAYLIST:Ferry finds', '#PLAYLIST:Ferry finds copy')}#EXTINF:200,Ghost Artist - Missing Track\nGhost Artist/Nowhere/99 - Missing Track.mp3\n#EXTINF:120,Some Artist - Outside\n/etc/hosts.mp3\n`;
+    await gotoPage(page, baseUrl, '/playlists');
+    await page.waitForSelector('[data-testid="playlist-grid"]');
+    await page.locator('[data-testid="import-m3u8-open"]').click();
+    await page.waitForSelector('[data-testid="import-m3u8-dialog"]');
+    await page.locator('[data-testid="m3u8-content"]').fill(importText);
+    await page.locator('[data-testid="m3u8-name"]').fill('Ferry finds copy');
+    await page.locator('[data-testid="m3u8-submit"]').click();
+    await page.waitForSelector('[data-testid="m3u8-result"]', { timeout: 10000 });
+    const resultText = await page.locator('[data-testid="m3u8-result"]').innerText();
+    assert.match(resultText, /Imported 1 of 3 entries into “Ferry finds copy”/, `import result: ${resultText}`);
+    assert.equal(await page.locator('[data-testid="m3u8-missing"] li').count(), 2);
+    const missingText = await page.locator('[data-testid="m3u8-missing"]').innerText();
+    assert.match(missingText, /Ghost Artist\/Nowhere\/99 - Missing Track\.mp3/);
+    assert.match(missingText, /No matching track in your library/);
+    assert.match(missingText, /\/etc\/hosts\.mp3/);
+    assert.match(missingText, /Absolute paths are not used/);
+
+    await page.locator('[data-testid="m3u8-open-playlist"]').click();
+    await page.waitForURL(/\/playlists\/\d+$/);
+    await page.waitForSelector('[data-testid="playlist-tracklist"]');
+    assert.deepEqual(await rowTitles(page, '[data-testid="playlist-tracklist"]'), ['Night Ferry']);
+    const after = await getJson(baseUrl, '/api/library');
+    const copy = after.playlists.find((entry) => entry.name === 'Ferry finds copy');
+    assert.ok(copy, 'imported playlist saved');
+    assert.deepEqual(copy.trackIds, [nightFerry.id]);
+  });
+
+  await step('lyrics panel: synced lines, active line, click-to-seek, offset, and offline search message', async () => {
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    const library = await getJson(baseUrl, '/api/library');
+    const firstLight = library.tracks.find((track) => track.title === 'First Light');
+    const afterglow = library.tracks.find((track) => track.title === 'Afterglow');
+    await page.locator(`[data-testid="track-play-${firstLight.id}"]`).click();
+    await waitFor(async () => (await page.locator('[data-testid="player-toggle"]').getAttribute('aria-label')) === 'Pause', 'First Light playing', 8000);
+    await page.locator('[data-testid="open-queue"]').click();
+    await page.waitForURL('**/now-playing');
+    await page.waitForSelector('[data-testid="lyrics-synced"]');
+    assert.equal(await page.locator('[data-testid^="lyric-line-"]').count(), 4);
+    const panelText = await page.locator('[data-testid="lyrics-panel"]').innerText();
+    assert.match(panelText, /\.lrc file/);
+    assert.match(panelText, /We were only passing through/);
+
+    // The active line follows the player clock.
+    await waitFor(
+      async () =>
+        (await page.locator('[data-testid="lyric-line-1"]').getAttribute('aria-current')) === 'true' ||
+        (await page.locator('[data-testid="lyric-line-2"]').getAttribute('aria-current')) === 'true',
+      'active lyric line advances with playback',
+      14000,
+    );
+
+    // Clicking a line seeks the player to that timestamp.
+    await page.locator('[data-testid="lyric-line-3"]').click();
+    await waitFor(async () => parseClock(await page.locator('[data-testid="player-current-time"]').innerText()) >= 7, 'clicking a lyric line seeks the player', 8000);
+
+    // Offset: +500 ms is persisted per track.
+    await page.locator('[data-testid="lyrics-offset-plus"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="lyrics-offset-value"]').innerText()).trim() === '+500 ms', 'offset shows +500 ms');
+    const persisted = await waitFor(async () => {
+      const payload = await getJson(baseUrl, `/api/tracks/${firstLight.id}/lyrics`);
+      return payload.offsetMs === 500 ? payload : null;
+    }, 'offset persisted to the API', 5000);
+    assert.equal(persisted.source, 'sidecar');
+
+    // A track with no lyrics shows the empty state; searching online is blocked while offline.
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    await page.locator(`[data-testid="track-play-${afterglow.id}"]`).click();
+    await waitFor(async () => /Afterglow/.test(await page.locator('[data-testid="player-bar"]').innerText()), 'Afterglow playing', 8000);
+    await page.locator('[data-testid="open-queue"]').click();
+    await page.waitForURL('**/now-playing');
+    await page.waitForSelector('[data-testid="lyrics-empty"]');
+    const emptyText = await page.locator('[data-testid="lyrics-empty"]').innerText();
+    assert.match(emptyText, /No lyrics found\./);
+    assert.match(emptyText, /Add a \.lrc file beside the track or search online\./);
+    // Pause first so the short fixture does not end and hand over to the next queue track mid-check.
+    if ((await page.locator('[data-testid="player-toggle"]').getAttribute('aria-label')) === 'Pause') await page.locator('[data-testid="player-toggle"]').click();
+    await page.locator('[data-testid="lyrics-search-online"]').click();
+    await page.waitForSelector('[data-testid="lyrics-notice"]');
+    assert.match(await page.locator('[data-testid="lyrics-notice"]').innerText(), /[Oo]ffline/);
+    assert.equal(await page.locator('[data-testid="lyrics-empty"]').count(), 1, 'still no lyrics in offline mode');
+  });
+
+  await step('restart persistence: like, lyrics, offset, search index, and imported playlist survive another restart', async () => {
+    await app.close();
+    app = createGalaxyServer({ dataDir, port: 0, offline: true });
+    await app.start(0);
+    baseUrl = app.url;
+    await page.goto(baseUrl + '/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="library-count"]', { timeout: 15000 });
+    const library = await waitFor(async () => {
+      const payload = await getJson(baseUrl, '/api/library');
+      return payload.tracks.length === 13 ? payload : null;
+    }, 'library after second restart');
+    const firstLight = library.tracks.find((track) => track.title === 'First Light');
+    assert.equal(firstLight.liked, true, 'like persisted');
+    const lyrics = await getJson(baseUrl, `/api/tracks/${firstLight.id}/lyrics`);
+    assert.equal(lyrics.hasLyrics, true);
+    assert.equal(lyrics.source, 'sidecar');
+    assert.equal(lyrics.synced.length, 4);
+    assert.equal(lyrics.offsetMs, 500);
+    const search = await getJson(baseUrl, `/api/search?q=${encodeURIComponent('passing through')}`);
+    assert.equal(search.total, 1);
+    assert.equal(search.tracks[0].id, firstLight.id);
+    const views = (await getJson(baseUrl, '/api/smart-views')).views;
+    assert.deepEqual(views.find((view) => view.key === 'liked').trackIds, [firstLight.id]);
+    assert.ok(library.playlists.some((entry) => entry.name === 'Ferry finds copy'), 'imported playlist persisted');
+    const likeBtn = page.locator(`[data-testid="track-like-${firstLight.id}"]`);
+    await likeBtn.waitFor({ state: 'visible' });
+    assert.equal(await likeBtn.getAttribute('aria-pressed'), 'true', 'heart is still filled after restart');
+
+    // Searching after the restart still finds the lyric line in the UI.
+    await gotoPage(page, baseUrl, '/search');
+    await page.locator('[data-testid="search-input"]').fill('passing through');
+    await page.waitForSelector('[data-testid="search-results"]');
+    await waitFor(async () => /1 result for “passing through”/.test(await page.locator('[data-testid="search-count"]').innerText()), 'lyrics search after restart');
+  });
+
   console.log('\nPhase 3 — responsive checks at 375 px');
 
   await step('mobile layout: no horizontal overflow, drawer navigation, and player stickiness', async () => {
     await page.setViewportSize({ width: 375, height: 812 });
-    const routes = ['/', '/albums', '/playlists', '/review', '/search', '/add', '/now-playing', '/stats', '/settings'];
+    const routes = ['/', '/albums', '/playlists', '/review', '/views/liked', '/views/unplayed', '/search', '/add', '/now-playing', '/stats', '/settings'];
     for (const route of routes) {
       await gotoPage(page, baseUrl, route);
       await page.waitForTimeout(450);

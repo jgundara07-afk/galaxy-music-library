@@ -131,6 +131,12 @@ async function capturePopulated(context, baseUrl, label) {
   await page.waitForFunction(() => /for “tidal”/.test(document.querySelector('[data-testid="search-count"]')?.textContent || ''), null, { timeout: 10000 });
   await shot(page, `${label}-search`);
 
+  // Search that matches a lyric line from a sidecar .lrc file
+  await page.locator('[data-testid="search-input"]').fill('passing through');
+  await page.waitForSelector('[data-testid="lyrics-hits"]');
+  await page.waitForFunction(() => /1 result for “passing through”/.test(document.querySelector('[data-testid="search-count"]')?.textContent || ''), null, { timeout: 10000 });
+  await shot(page, `${label}-search-lyrics`);
+
   // Add Music (both dropzone and the permitted-link form)
   await open(page, baseUrl, '/add', '[data-testid="dropzone"]');
   await page.waitForSelector('[data-testid="youtube-url"]');
@@ -161,6 +167,12 @@ async function capturePopulated(context, baseUrl, label) {
     )
     .catch(() => {});
   await shot(page, `${label}-now-playing`);
+
+  // Lyrics panel with synced lines and offset controls
+  await page.waitForSelector('[data-testid="lyrics-synced"]', { timeout: 10000 }).catch(() => {});
+  await page.locator('[data-testid="lyrics-panel"]').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(450);
+  await shot(page, `${label}-lyrics`);
   const nowToggle = page.locator('[data-testid="now-playing-toggle"]');
   if ((await nowToggle.getAttribute('aria-label')) === 'Pause') await nowToggle.click();
   await page.waitForTimeout(300);
@@ -168,6 +180,9 @@ async function capturePopulated(context, baseUrl, label) {
   // Stats
   await open(page, baseUrl, '/stats', '[data-testid="stats-content"]');
   await shot(page, `${label}-stats`);
+  await page.locator('[data-testid="chart-range-30"]').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="daily-chart"] > div').length === 30, null, { timeout: 5000 });
+  await shot(page, `${label}-stats-30-days`);
 
   // Settings
   await open(page, baseUrl, '/settings', '[data-testid="library-dir"]');
@@ -204,6 +219,36 @@ async function capturePopulated(context, baseUrl, label) {
   await shot(page, `${label}-batch-editor`);
   await page.locator('[data-testid="batch-dialog"]').getByRole('button', { name: 'Close', exact: true }).click();
   await page.waitForSelector('[data-testid="batch-dialog"]', { state: 'hidden' });
+
+  // Smart view: Liked Songs
+  await open(page, baseUrl, '/views/liked', '[data-testid="smart-view-tracklist"]');
+  await shot(page, `${label}-smart-view`);
+
+  // Artist view reached from search
+  await open(page, baseUrl, '/search', '[data-testid="search-input"]');
+  await page.locator('[data-testid="search-input"]').fill('Mira Sol');
+  await page.waitForSelector('[data-testid="search-artists"]');
+  await page.locator('[data-testid^="artist-result-"]').first().click();
+  await page.waitForSelector('[data-testid="artist-all-tracks"]');
+  await page.waitForTimeout(450);
+  await shot(page, `${label}-artist`);
+
+  // M3U8 import with a missing-file report
+  const libraryNow = await (await fetch(`${baseUrl}/api/library`)).json();
+  const ferryNow = libraryNow.playlists.find((entry) => entry.name === 'Ferry finds');
+  const exportedM3u = await (await fetch(`${baseUrl}/api/playlists/${ferryNow.id}/export.m3u8`)).text();
+  const importText = `${exportedM3u.replace('#PLAYLIST:Ferry finds', '#PLAYLIST:Ferry finds copy')}#EXTINF:200,Ghost Artist - Missing Track\nGhost Artist/Nowhere/99 - Missing Track.mp3\n`;
+  await open(page, baseUrl, '/playlists', '[data-testid="playlist-grid"]');
+  await page.locator('[data-testid="import-m3u8-open"]').click();
+  await page.waitForSelector('[data-testid="import-m3u8-dialog"]');
+  await page.locator('[data-testid="m3u8-content"]').fill(importText);
+  await page.locator('[data-testid="m3u8-name"]').fill('Ferry finds copy');
+  await page.locator('[data-testid="m3u8-submit"]').click();
+  await page.waitForSelector('[data-testid="m3u8-result"]', { timeout: 10000 });
+  await page.waitForTimeout(350);
+  await shot(page, `${label}-playlist-import`);
+  await page.locator('[data-testid="import-m3u8-dialog"]').getByRole('button', { name: 'Close', exact: true }).click();
+  await page.waitForSelector('[data-testid="import-m3u8-dialog"]', { state: 'hidden' });
 
   if (isMobile) {
     await open(page, baseUrl, '/', '[data-testid="library-count"]');
@@ -327,6 +372,26 @@ async function main() {
   for (const [sessionId, title] of seededPlays) {
     const result = app.store.recordPlay({ sessionId, trackId: trackByTitle(title).id, msPlayedDelta: 45000, completed: true });
     assert.equal(result.counted, true);
+  }
+
+  // Sidecar lyrics for First Light so search-by-lyrics and the lyrics panel show real synced content.
+  const firstLightBasics = trackByTitle('First Light');
+  const firstLightFile = app.store.getTrackFile(firstLightBasics.id);
+  const lrcPath = firstLightFile.file_path.replace(/\.[^.]+$/, '.lrc');
+  fs.writeFileSync(
+    lrcPath,
+    '[00:00.50]City lights are waking\n[00:02.50]Silver on the water\n[00:05.00]We were only passing through\n[00:08.00]First light, first light\n[00:11.00]Hold the morning steady\n',
+    'utf8',
+  );
+  const resolvedLyrics = await api.post(`/api/tracks/${firstLightBasics.id}/lyrics/resolve`, { online: false });
+  assert.equal(resolvedLyrics.status, 200);
+  assert.equal(resolvedLyrics.body.source, 'sidecar');
+  assert.equal(resolvedLyrics.body.synced.length, 5);
+
+  // Two liked tracks so Liked Songs has real content.
+  for (const title of ['First Light', 'Salt Air']) {
+    const liked = await api.patch(`/api/tracks/${trackByTitle(title).id}/like`, { liked: true });
+    assert.equal(liked.status, 200);
   }
 
   const browser = await chromium.launch({

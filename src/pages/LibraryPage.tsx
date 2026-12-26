@@ -1,16 +1,23 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
   ArrowRight,
+  CircleDashed,
+  Clock3,
   Disc3,
+  FileAudio,
   FolderPlus,
+  Heart,
+  ListChecks,
   Pencil,
   Search,
   Shuffle,
+  TrendingUp,
   X,
 } from 'lucide-react';
-import { ApiError } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { pluralize } from '../lib/format';
 import { useLibrary, useStats } from '../lib/queries';
 import { normalizeSearchText } from '../lib/search';
@@ -24,6 +31,14 @@ import { EmptyState, ErrorState, LibrarySkeleton } from '../components/States';
 
 const FILTERS: TrackFilter[] = ['all', 'review', 'local', 'links'];
 const SORTS: TrackSort[] = ['recent', 'title', 'artist', 'album', 'duration', 'plays'];
+const SMART_VIEW_ICONS: Record<string, typeof Heart> = {
+  liked: Heart,
+  'most-played': TrendingUp,
+  'recently-added': Clock3,
+  lossless: FileAudio,
+  unplayed: CircleDashed,
+  'needs-review': ListChecks,
+};
 
 function matchesQuery(track: Track, tokens: string[]): boolean {
   if (tokens.length === 0) return true;
@@ -37,6 +52,8 @@ export function LibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const playTrack = usePlayerStore((state) => state.playTrack);
   const [batchOpen, setBatchOpen] = useState(false);
+  const smartViewsQuery = useQuery({ queryKey: ['smart-views'], queryFn: api.smartViews, staleTime: 15_000 });
+  const smartViews = smartViewsQuery.data?.views ?? [];
 
   const rawQ = searchParams.get('q') ?? '';
   const rawFilter = searchParams.get('filter');
@@ -210,6 +227,22 @@ export function LibraryPage() {
                 )}
               </div>
             </div>
+
+            {smartViews.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Smart views" data-testid="smart-view-chips">
+                <span className="mr-1 font-mono text-[12px] uppercase tracking-[0.08em] text-soft">Smart views</span>
+                {smartViews.map((view) => {
+                  const Icon = SMART_VIEW_ICONS[view.key] || Heart;
+                  return (
+                    <Link key={view.key} to={`/views/${view.key}`} className="chip" data-testid={`smart-view-${view.key}`}>
+                      <Icon size={13} aria-hidden="true" className="text-glow" />
+                      {view.label}
+                      <span className="chip-count">{view.count}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            ) : null}
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter tracks">

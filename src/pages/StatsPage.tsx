@@ -32,6 +32,9 @@ export function StatsPage() {
   const showToast = useUiStore((state) => state.showToast);
   const playTrack = usePlayerStore((state) => state.playTrack);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [chartRange, setChartRange] = useState<14 | 30>(14);
+  const chartDays = useMemo(() => (chartRange === 30 ? stats?.daily30 ?? [] : stats?.daily ?? []), [chartRange, stats]);
+  const chartMax = useMemo(() => Math.max(1, ...chartDays.map((day) => day.plays)), [chartDays]);
 
   const clearMutation = useMutation({
     mutationFn: () => api.clearStats(),
@@ -46,7 +49,6 @@ export function StatsPage() {
   });
 
   const trackMap = useMemo(() => new Map((library?.tracks ?? []).map((track) => [track.id, track])), [library]);
-  const maxDaily = useMemo(() => (stats ? Math.max(1, ...stats.daily.map((day) => day.plays)) : 1), [stats]);
   const topTrackIds = useMemo(() => (stats?.topTracks ?? []).map((item) => item.trackId).filter((id) => trackMap.has(id)), [stats, trackMap]);
 
   const errorMessage = error instanceof ApiError ? error.message : 'Your listening stats could not be loaded.';
@@ -54,7 +56,7 @@ export function StatsPage() {
 
   const summary = stats?.summary;
   const hasHistory = Boolean(summary && summary.totalPlays > 0);
-  const dailyTotal = stats?.daily.reduce((sum, day) => sum + day.plays, 0) ?? 0;
+  const dailyTotal = chartDays.reduce((sum, day) => sum + day.plays, 0);
 
   return (
     <PageTransition>
@@ -133,38 +135,83 @@ export function StatsPage() {
             </div>
           </section>
 
+          <section aria-label="Library at a glance" className="grid grid-cols-2 gap-4 xl:grid-cols-4" data-testid="library-glance">
+            <div className="panel px-5 py-4">
+              <div className="font-mono text-[12px] uppercase tracking-[0.08em] text-glow">Library time</div>
+              <div className="mt-2 break-words text-[24px] font-semibold leading-none tracking-[-0.02em] text-ink" data-testid="stat-library-time">
+                {formatListeningTime(summary.libraryMs)}
+              </div>
+              <div className="mt-2 text-[12px] text-glow">across {pluralize(summary.libraryTracks, 'track')}</div>
+            </div>
+            <div className="panel px-5 py-4">
+              <div className="font-mono text-[12px] uppercase tracking-[0.08em] text-glow">Unplayed</div>
+              <div className="mt-2 text-[24px] font-semibold leading-none tracking-[-0.02em] text-ink" data-testid="stat-unplayed">
+                {summary.unplayedTracks}
+              </div>
+              <div className="mt-2 text-[12px] text-glow">tracks with no counted play</div>
+            </div>
+            <div className="panel px-5 py-4">
+              <div className="font-mono text-[12px] uppercase tracking-[0.08em] text-glow">Lossless files</div>
+              <div className="mt-2 text-[24px] font-semibold leading-none tracking-[-0.02em] text-ink" data-testid="stat-lossless">
+                {summary.losslessTracks}
+              </div>
+              <div className="mt-2 text-[12px] text-glow">FLAC, WAV, AIFF, and similar formats</div>
+            </div>
+            <div className="panel px-5 py-4">
+              <div className="font-mono text-[12px] uppercase tracking-[0.08em] text-glow">Liked songs</div>
+              <div className="mt-2 text-[24px] font-semibold leading-none tracking-[-0.02em] text-ink" data-testid="stat-liked">
+                {summary.likedTracks}
+              </div>
+              <div className="mt-2 text-[12px] text-glow">marked with the heart</div>
+            </div>
+          </section>
+
           <section aria-labelledby="daily-heading">
-            <SectionHeading
-              title="Last 14 days"
-              count={dailyTotal > 0 ? `${pluralize(dailyTotal, 'play')}` : 'No plays yet'}
-              id="daily-heading"
-            />
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <SectionHeading
+                title={`Last ${chartRange} days`}
+                count={dailyTotal > 0 ? `${pluralize(dailyTotal, 'play')}` : 'No plays yet'}
+                id="daily-heading"
+              />
+              <div className="flex items-center gap-1.5" role="group" aria-label="Chart range">
+                <button type="button" className="chip" aria-pressed={chartRange === 14} onClick={() => setChartRange(14)} data-testid="chart-range-14">
+                  14 days
+                </button>
+                <button type="button" className="chip" aria-pressed={chartRange === 30} onClick={() => setChartRange(30)} data-testid="chart-range-30">
+                  30 days
+                </button>
+              </div>
+            </div>
             <div className="panel px-5 py-5">
               <div
                 className="flex h-44 items-end gap-1.5 sm:gap-2"
                 role="img"
-                aria-label={`Plays per day for the last 14 days: ${stats.daily.map((day) => `${formatDateKey(day.date)} ${pluralize(day.plays, 'play')}`).join(', ')}`}
+                aria-label={`Plays per day for the last ${chartRange} days: ${chartDays.map((day) => `${formatDateKey(day.date)} ${pluralize(day.plays, 'play')}`).join(', ')}`}
                 data-testid="daily-chart"
               >
-                {stats.daily.map((day) => {
-                  const heightPct = day.plays === 0 ? 0 : Math.max(6, Math.round((day.plays / maxDaily) * 100));
+                {chartDays.map((day) => {
+                  const heightPct = day.plays === 0 ? 0 : Math.max(6, Math.round((day.plays / chartMax) * 100));
                   return (
                     <div key={day.date} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5" title={`${formatDateKey(day.date)}: ${pluralize(day.plays, 'play')}`}>
-                      {day.plays > 0 ? <span className="font-mono text-[12px] leading-none text-glow">{day.plays}</span> : null}
+                      {day.plays > 0 && chartRange === 14 ? <span className="font-mono text-[12px] leading-none text-glow">{day.plays}</span> : null}
                       <div className="flex w-full flex-1 items-end justify-center">
                         <div
-                          className={clsx('w-full max-w-[26px] rounded-t-[4px] transition-[height] duration-250 ease-[cubic-bezier(.2,.8,.2,1)]', day.plays > 0 ? 'bg-glow' : 'bg-line')}
+                          className={clsx(
+                            'w-full rounded-t-[4px] transition-[height] duration-250 ease-[cubic-bezier(.2,.8,.2,1)]',
+                            chartRange === 14 ? 'max-w-[26px]' : 'max-w-[12px]',
+                            day.plays > 0 ? 'bg-glow' : 'bg-line',
+                          )}
                           style={{ height: day.plays === 0 ? '2px' : `${heightPct}%` }}
                         />
                       </div>
-                      <span className="font-mono text-[12px] leading-none text-soft">{weekdayLetter(day.date)}</span>
+                      {chartRange === 14 ? <span className="font-mono text-[12px] leading-none text-soft">{weekdayLetter(day.date)}</span> : null}
                     </div>
                   );
                 })}
               </div>
               <div className="mt-3 flex items-center justify-between font-mono text-[12px] text-soft">
-                <span>{stats.daily[0] ? formatDateKey(stats.daily[0].date) : ''}</span>
-                <span>{stats.daily.length > 0 ? formatDateKey(stats.daily[stats.daily.length - 1].date) : ''}</span>
+                <span>{chartDays[0] ? formatDateKey(chartDays[0].date) : ''}</span>
+                <span>{chartDays.length > 0 ? formatDateKey(chartDays[chartDays.length - 1].date) : ''}</span>
               </div>
             </div>
           </section>

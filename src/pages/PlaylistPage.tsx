@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ListMusic, Pencil, Play, Plus, Search, Shuffle, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Download, ListMusic, Pencil, Play, Plus, Search, Shuffle, Trash2, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { formatClock, formatTotalDuration, pluralize } from '../lib/format';
 import { LIBRARY_KEY, useLibrary } from '../lib/queries';
@@ -83,6 +83,22 @@ export function PlaylistDetailPage() {
       navigate('/playlists');
     },
     onError: (err: unknown) => setDeleteError(errorCopy(err, 'The playlist could not be deleted. Try again.')),
+  });
+
+  const exportMutation = useMutation({
+    mutationFn: () => api.exportPlaylistM3u8(numericId),
+    onSuccess: ({ blob, filename }) => {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`Exported “${playlist?.name ?? 'playlist'}” as ${filename}.`, 'success');
+    },
+    onError: (err: unknown) => showToast(errorCopy(err, 'The playlist could not be exported. Try again.'), 'error'),
   });
 
   if (isPending) {
@@ -179,6 +195,17 @@ export function PlaylistDetailPage() {
             <button type="button" className="btn btn-secondary" onClick={() => openEditPlaylist(playlist.id)}>
               <Pencil size={16} aria-hidden="true" />
               Edit
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => exportMutation.mutate()}
+              disabled={tracks.length === 0 || exportMutation.isPending}
+              title="Download this playlist as an .m3u8 file with relative paths in your library"
+              data-testid="export-m3u8"
+            >
+              <Download size={16} aria-hidden="true" />
+              {exportMutation.isPending ? 'Exporting…' : 'Export M3U8'}
             </button>
             <button
               type="button"

@@ -228,7 +228,78 @@ const MIGRATIONS = [
   },
 ];
 
+MIGRATIONS.push({
+  version: 3,
+  name: 'v3-fts-search-lyrics',
+  up(db) {
+    if (!hasColumn(db, 'tracks', 'lyrics_offset_ms')) db.exec('ALTER TABLE tracks ADD COLUMN lyrics_offset_ms INTEGER NOT NULL DEFAULT 0');
+    db.exec(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(
+        title, artist, album_artist, album, genre, year, lyrics_plain,
+        tokenize = 'unicode61 remove_diacritics 2'
+      );
+      CREATE TABLE IF NOT EXISTS lyrics_cache (
+        cache_key TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        fetched_at TEXT NOT NULL
+      );
+    `);
+    // Backfill the full-text index from the existing library.
+    db.exec(`
+      INSERT INTO tracks_fts(rowid, title, artist, album_artist, album, genre, year, lyrics_plain)
+      SELECT t.id, t.title, COALESCE(ar.name, ''),
+             COALESCE(t.album_artist, ar.name, ''),
+             COALESCE(al.title, ''), COALESCE(t.genre, ''),
+             COALESCE(CAST(t.year AS TEXT), ''), COALESCE(t.lyrics_plain, '')
+      FROM tracks t
+      JOIN artists ar ON ar.id = t.artist_id
+      LEFT JOIN albums al ON al.id = t.album_id
+      WHERE NOT EXISTS (SELECT 1 FROM tracks_fts WHERE tracks_fts.rowid = t.id);
+    `);
+  },
+});
+
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
+
+export const LOSSLESS_FORMATS = new Set(['flac', 'wav', 'aiff', 'aif', 'ape', 'wv', 'dsf', 'dff', 'alac']);
+
+export function isLosslessFormat(format) {
+  return LOSSLESS_FORMATS.has(String(format || '').toLowerCase());
+}
+
+/** Accent and punctuation folding shared by search helpers. Keeps Unicode letters. */
+export function foldSearchText(value) {
+  return String(value ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[\u2019']/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+export function ftsTokens(query) {
+  return foldSearchText(String(query ?? '').replace(/"/g, ' '))
+    .split(' ')
+    .filter((token) => token.length > 0);
+}
+
+/**
+ * Builds an FTS5 MATCH expression. Quoted input becomes an exact phrase;
+ * otherwise every word is ANDed and prefix-matched.
+ */
+export function buildFtsQuery(query) {
+  const raw = String(query ?? '').trim();
+  if (!raw) return '';
+  const phraseMatch = /"([^"]+)"/.exec(raw);
+  if (phraseMatch) {
+    const tokens = ftsTokens(phraseMatch[1]);
+    if (tokens.length > 0) return `"${tokens.join(' ')}"`;
+  }
+  const tokens = ftsTokens(raw);
+  if (tokens.length === 0) return '';
+  return tokens.map((token) => `"${token}"*`).join(' ');
+}
 
 export class GalaxyStore {
   constructor(dataDir = platformDataDir()) {
@@ -524,6 +595,156 @@ export class GalaxyStore {
     return rows.map((row) => this.#mapTrack(row));
   }
 
+  // ---------- full-text search (FTS5) ----------
+
+  /** Keeps one row of tracks_fts in sync with the tracks table. */
+  #syncFts(trackId) {
+    const id = Number(trackId);
+    this.db.prepare('DELETE FROM tracks_fts WHERE rowid = ?').run(id);
+    const row = this.db
+      .prepare(
+        `SELECT t.id, t.title, COALESCE(ar.name, '') AS artist,
+                COALESCE(t.album_artist, ar.name, '') AS album_artist,
+                COALESCE(al.title, '') AS album, COALESCE(t.genre, '') AS genre,
+                COALESCE(CAST(t.year AS TEXT), '') AS year, COALESCE(t.lyrics_plain, '') AS lyrics_plain
+         FROM tracks t
+         JOIN artists ar ON ar.id = t.artist_id
+         LEFT JOIN albums al ON al.id = t.album_id
+         WHERE t.id = ?`,
+      )
+      .get(id);
+    if (!row) return;
+    this.db
+      .prepare('INSERT INTO tracks_fts(rowid, title, artist, album_artist, album, genre, year, lyrics_plain) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, row.title || '', row.artist || '', row.album_artist || '', row.album || '', row.genre || '', row.year || '', row.lyrics_plain || '');
+  }
+
+  /** Rebuilds the full-text index from the tracks table. */
+  rebuildFts() {
+    return this.transaction(() => {
+      this.db.exec('DELETE FROM tracks_fts');
+      const rows = this.db.prepare('SELECT id FROM tracks ORDER BY id').all();
+      for (const row of rows) this.#syncFts(row.id);
+      return rows.length;
+    });
+  }
+
+  /**
+   * Ranked full-text search over title, artist, album artist, album, genre,
+   * year, and lyrics. Titles rank above artists, albums, and lyrics.
+   */
+  searchTracks(query, options = {}) {
+    const limit = Math.max(1, Math.min(1000, Number(options.limit) || 200));
+    const started = performance.now();
+    const match = buildFtsQuery(query);
+    if (!match) return { tracks: [], snippets: {}, total: 0, tookMs: 0, match: '' };
+    const rows = this.db
+      .prepare(
+        `SELECT t.*, ar.name AS artist_name, al.title AS album_title, al.cover_file AS album_cover_file,
+                al.updated_at AS album_cover_updated_at,
+                (SELECT ar2.name FROM artists ar2 WHERE ar2.id = al.artist_id) AS album_artist_name,
+                bm25(tracks_fts, 10.0, 6.0, 4.0, 4.0, 2.0, 1.0, 1.0) AS fts_rank,
+                snippet(tracks_fts, 6, '[', ']', '…', 14) AS lyrics_snippet
+         FROM tracks_fts
+         JOIN tracks t ON t.id = tracks_fts.rowid
+         JOIN artists ar ON ar.id = t.artist_id
+         LEFT JOIN albums al ON al.id = t.album_id
+         WHERE tracks_fts MATCH ?
+         ORDER BY fts_rank, t.title COLLATE NOCASE, t.id
+         LIMIT ?`,
+      )
+      .all(match, limit);
+    const total = Number(this.db.prepare('SELECT COUNT(*) AS c FROM tracks_fts WHERE tracks_fts MATCH ?').get(match)?.c || rows.length);
+    const tokens = ftsTokens(query);
+    const tracks = [];
+    const snippets = {};
+    const hasToken = (haystack) => {
+      const folded = ` ${foldSearchText(haystack)} `;
+      return tokens.some((token) => folded.includes(token));
+    };
+    for (const row of rows) {
+      const track = this.#mapTrack(row);
+      tracks.push(track);
+      const fields = [];
+      if (hasToken(track.title)) fields.push('title');
+      if (hasToken(track.artist)) fields.push('artist');
+      if (track.album && hasToken(track.album)) fields.push('album');
+      if (track.albumArtist && hasToken(track.albumArtist)) fields.push('album_artist');
+      if (track.genre && hasToken(track.genre)) fields.push('genre');
+      if (track.year && tokens.some((token) => String(track.year).includes(token))) fields.push('year');
+      const lyricsMatched = Boolean(row.lyrics_plain) && hasToken(row.lyrics_plain);
+      if (lyricsMatched) fields.push('lyrics');
+      snippets[track.id] = {
+        fields,
+        lyricsSnippet: lyricsMatched && row.lyrics_snippet ? String(row.lyrics_snippet) : null,
+      };
+    }
+    return { tracks, snippets, total, tookMs: Math.round((performance.now() - started) * 100) / 100, match };
+  }
+
+  // ---------- lyrics ----------
+
+  getTrackLyrics(trackId) {
+    const row = this.db.prepare('SELECT id, lyrics_plain, lyrics_synced, lyrics_source, lyrics_offset_ms FROM tracks WHERE id = ?').get(Number(trackId));
+    if (!row) return null;
+    let synced = [];
+    if (row.lyrics_synced) {
+      try {
+        const parsed = JSON.parse(row.lyrics_synced);
+        if (Array.isArray(parsed)) synced = parsed.filter((line) => line && Number.isFinite(Number(line.timeMs))).map((line) => ({ timeMs: Number(line.timeMs), text: String(line.text ?? '') }));
+      } catch {
+        synced = [];
+      }
+    }
+    return {
+      trackId: Number(row.id),
+      plain: row.lyrics_plain || null,
+      synced,
+      source: row.lyrics_source || null,
+      offsetMs: Number(row.lyrics_offset_ms || 0),
+      hasLyrics: Boolean(row.lyrics_plain) || synced.length > 0,
+    };
+  }
+
+  setTrackLyrics(trackId, { plain = null, syncedJson = null, source = null } = {}) {
+    const id = Number(trackId);
+    return this.transaction(() => {
+      const info = this.db
+        .prepare('UPDATE tracks SET lyrics_plain = ?, lyrics_synced = ?, lyrics_source = ?, updated_at = ? WHERE id = ?')
+        .run(plain || null, syncedJson || null, source || null, nowIso(), id);
+      if (!info.changes) {
+        throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Pick another track from the library.' });
+      }
+      this.#syncFts(id);
+      return this.getTrackLyrics(id);
+    });
+  }
+
+  setLyricsOffset(trackId, offsetMs) {
+    const clamped = Math.max(-60000, Math.min(60000, Math.round(Number(offsetMs) || 0)));
+    const info = this.db.prepare('UPDATE tracks SET lyrics_offset_ms = ? WHERE id = ?').run(clamped, Number(trackId));
+    if (!info.changes) {
+      throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Pick another track from the library.' });
+    }
+    return clamped;
+  }
+
+  getLyricsCache(cacheKey) {
+    const row = this.db.prepare('SELECT payload_json FROM lyrics_cache WHERE cache_key = ?').get(String(cacheKey));
+    if (!row) return null;
+    try {
+      return JSON.parse(row.payload_json);
+    } catch {
+      return null;
+    }
+  }
+
+  setLyricsCache(cacheKey, payload) {
+    this.db
+      .prepare('INSERT INTO lyrics_cache (cache_key, payload_json, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at')
+      .run(String(cacheKey), JSON.stringify(payload), nowIso());
+  }
+
   listTracks() {
     const rows = this.db.prepare(`${this.#trackSelect()} ORDER BY t.added_at DESC, t.id DESC`).all();
     return rows.map((row) => this.#mapTrack(row));
@@ -706,6 +927,7 @@ export class GalaxyStore {
     if (record.coverFile && record.albumId) {
       this.db.prepare('UPDATE albums SET cover_file = COALESCE(cover_file, ?) WHERE id = ?').run(record.coverFile, record.albumId);
     }
+    this.#syncFts(id);
     return id;
   }
 
@@ -782,6 +1004,7 @@ export class GalaxyStore {
         if (year) this.db.prepare('UPDATE albums SET year = COALESCE(year, ?) WHERE id = ?').run(year, albumId);
       }
       this.cleanupOrphans();
+      this.#syncFts(trackId);
       return Number(trackId);
     });
   }
@@ -804,6 +1027,7 @@ export class GalaxyStore {
       const row = this.db.prepare('SELECT * FROM tracks WHERE id = ?').get(Number(trackId));
       if (!row) return null;
       this.db.prepare('DELETE FROM tracks WHERE id = ?').run(Number(trackId));
+      this.db.prepare('DELETE FROM tracks_fts WHERE rowid = ?').run(Number(trackId));
       this.cleanupOrphans();
       return { ...row, id: Number(row.id) };
     });
@@ -1011,6 +1235,27 @@ export class GalaxyStore {
       const key = dayKey(started);
       if (dailyMap.has(key)) dailyMap.set(key, dailyMap.get(key) + 1);
     }
+    const daily30Map = new Map();
+    for (let i = 29; i >= 0; i -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      daily30Map.set(dayKey(d), 0);
+    }
+    for (const row of allCounted) {
+      const key = dayKey(new Date(row.started_at));
+      if (daily30Map.has(key)) daily30Map.set(key, daily30Map.get(key) + 1);
+    }
+
+    const libraryCounts = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                COALESCE(SUM(duration_ms), 0) AS total_ms,
+                COALESCE(SUM(CASE WHEN liked = 1 THEN 1 ELSE 0 END), 0) AS liked,
+                COALESCE(SUM(CASE WHEN lower(format) IN ('flac','wav','aiff','aif','ape','wv','dsf','dff','alac') THEN 1 ELSE 0 END), 0) AS lossless,
+                COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM plays p WHERE p.track_id = tracks.id AND p.counted = 1) THEN 1 ELSE 0 END), 0) AS unplayed,
+                COALESCE(SUM(CASE WHEN needs_review = 1 THEN 1 ELSE 0 END), 0) AS needs_review
+         FROM tracks`,
+      )
+      .get();
 
     const recent = allCounted.slice(0, 8).map((row) => ({
       trackId: Number(row.track_id),
@@ -1026,11 +1271,18 @@ export class GalaxyStore {
         listeningMs: totalMs,
         uniqueTracks,
         topArtist: topArtists[0]?.artist || null,
+        libraryTracks: Number(libraryCounts.total || 0),
+        libraryMs: Number(libraryCounts.total_ms || 0),
+        likedTracks: Number(libraryCounts.liked || 0),
+        losslessTracks: Number(libraryCounts.lossless || 0),
+        unplayedTracks: Number(libraryCounts.unplayed || 0),
+        needsReviewTracks: Number(libraryCounts.needs_review || 0),
       },
       topTracks,
       topArtists,
       topAlbums,
       daily: [...dailyMap.entries()].map(([date, plays]) => ({ date, plays })),
+      daily30: [...daily30Map.entries()].map(([date, plays]) => ({ date, plays })),
       recent,
     };
   }
@@ -1038,6 +1290,116 @@ export class GalaxyStore {
   clearPlays() {
     const info = this.db.prepare('DELETE FROM plays').run();
     return Number(info.changes);
+  }
+
+  /** Listening history for the history API and MCP. */
+  getHistory(options = {}) {
+    const days = Math.max(1, Math.min(3650, Number(options.days) || 30));
+    const limit = Math.max(1, Math.min(1000, Number(options.limit) || 100));
+    const since = new Date(Date.now() - days * 86400000).toISOString();
+    const rows = this.db
+      .prepare(
+        `SELECT p.session_id, p.track_id, p.started_at, p.ms_played, p.completed, p.counted,
+                t.title, ar.name AS artist, al.title AS album
+         FROM plays p
+         JOIN tracks t ON t.id = p.track_id
+         JOIN artists ar ON ar.id = t.artist_id
+         LEFT JOIN albums al ON al.id = t.album_id
+         WHERE p.started_at >= ?
+         ORDER BY p.started_at DESC
+         LIMIT ?`,
+      )
+      .all(since, limit);
+    return {
+      days,
+      limit,
+      plays: rows.map((row) => ({
+        sessionId: row.session_id,
+        trackId: Number(row.track_id),
+        title: row.title,
+        artist: row.artist,
+        album: row.album || null,
+        startedAt: row.started_at,
+        msPlayed: Number(row.ms_played),
+        completed: Boolean(row.completed),
+        counted: Boolean(row.counted),
+      })),
+    };
+  }
+
+  /** Built-in smart views. Read-only lists; only the liked heart changes them. */
+  getSmartViews() {
+    const tracks = this.listTracks();
+    const playRows = this.db
+      .prepare('SELECT track_id, COUNT(*) AS plays, MAX(started_at) AS last_played FROM plays WHERE counted = 1 GROUP BY track_id')
+      .all();
+    const playMap = new Map(playRows.map((row) => [Number(row.track_id), { plays: Number(row.plays), lastPlayedAt: row.last_played || '' }]));
+    const byTitle = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true }) || a.id - b.id;
+    const byRecent = (a, b) => String(b.addedAt || '').localeCompare(String(a.addedAt || '')) || b.id - a.id;
+    const views = [
+      {
+        key: 'liked',
+        label: 'Liked Songs',
+        description: 'Tracks you marked with the heart button.',
+        list: tracks.filter((track) => track.liked).sort(byRecent),
+      },
+      {
+        key: 'most-played',
+        label: 'Most Played',
+        description: 'Ranked by counted plays from your listening history.',
+        list: tracks
+          .map((track) => ({ track, plays: playMap.get(track.id) || { plays: 0, lastPlayedAt: '' } }))
+          .filter((entry) => entry.plays.plays > 0)
+          .sort((a, b) => b.plays.plays - a.plays.plays || String(b.plays.lastPlayedAt).localeCompare(String(a.plays.lastPlayedAt)) || byTitle(a.track, b.track))
+          .map((entry) => entry.track),
+      },
+      {
+        key: 'recently-added',
+        label: 'Recently Added',
+        description: 'Newest imports first.',
+        list: [...tracks].sort(byRecent),
+      },
+      {
+        key: 'lossless',
+        label: 'Lossless Only',
+        description: 'FLAC, WAV, AIFF, APE, WV, and DSD files. Lossy MP3 and AAC tracks are left out.',
+        list: tracks.filter((track) => isLosslessFormat(track.format)).sort(byTitle),
+      },
+      {
+        key: 'unplayed',
+        label: 'Unplayed',
+        description: 'Tracks with no counted play yet.',
+        list: tracks.filter((track) => !((playMap.get(track.id)?.plays || 0) > 0)).sort(byRecent),
+      },
+      {
+        key: 'needs-review',
+        label: 'Needs Review',
+        description: 'Tracks with missing or uncertain tags.',
+        list: tracks.filter((track) => track.needsReview).sort((a, b) => a.metadataConfidence - b.metadataConfidence || byTitle(a, b)),
+      },
+    ];
+    return {
+      views: views.map((view) => ({
+        key: view.key,
+        label: view.label,
+        description: view.description,
+        count: view.list.length,
+        trackIds: view.list.map((track) => track.id),
+      })),
+    };
+  }
+
+  /** Playlist tracks in order, with managed file paths, for M3U8 export. */
+  getPlaylistEntries(playlistId) {
+    const playlist = this.getPlaylist(playlistId);
+    if (!playlist) return null;
+    const entries = [];
+    for (const trackId of playlist.trackIds) {
+      const track = this.getTrack(trackId);
+      const file = this.getTrackFile(trackId);
+      if (track && file) entries.push({ track, filePath: file.file_path });
+    }
+    return { playlist, entries };
   }
 
   // ---------- imports ----------
@@ -1275,6 +1637,10 @@ export class GalaxyStore {
         bitrate: row.bitrate,
         sampleRate: row.sample_rate,
         sizeBytes: Number(row.size_bytes),
+        lyricsPlain: row.lyrics_plain || null,
+        lyricsSynced: row.lyrics_synced || null,
+        lyricsSource: row.lyrics_source || null,
+        lyricsOffsetMs: Number(row.lyrics_offset_ms || 0),
         fileHash: row.file_hash,
         sourceHash: row.source_hash,
         relativePath: rel.startsWith('..') ? null : rel.split(path.sep).join('/'),

@@ -2,16 +2,21 @@ import type {
   BatchApplyResult,
   BatchPreview,
   DoctorReport,
+  HistoryData,
   ImportRecord,
   ImportResult,
   InboxScanReport,
   InboxStatus,
   LibraryData,
+  LyricsData,
+  M3U8ImportResult,
   MetadataCandidate,
   MetadataReview,
   MetadataSavePayload,
   Playlist,
+  SearchData,
   SettingsData,
+  SmartViewsData,
   StatsData,
   Track,
   TrackEditFields,
@@ -95,6 +100,17 @@ function fileToBase64(file: Blob): Promise<string> {
 
 export const api = {
   library: () => request<LibraryData>('/api/library'),
+  search: (query: string, limit = 200) => {
+    const params = new URLSearchParams({ q: query, limit: String(limit) });
+    return request<SearchData>(`/api/search?${params.toString()}`);
+  },
+  smartViews: () => request<SmartViewsData>('/api/smart-views'),
+  history: (days = 30, limit = 100) => request<HistoryData>(`/api/history?days=${days}&limit=${limit}`),
+  trackLyrics: (trackId: number) => request<LyricsData>(`/api/tracks/${trackId}/lyrics`),
+  resolveLyrics: (trackId: number, online = false) =>
+    request<LyricsData>(`/api/tracks/${trackId}/lyrics/resolve`, { method: 'POST', body: { online } }),
+  setLyricsOffset: (trackId: number, offsetMs: number) =>
+    request<LyricsData>(`/api/tracks/${trackId}/lyrics/offset`, { method: 'POST', body: { offsetMs } }),
   stats: () => request<StatsData>('/api/stats'),
   clearStats: () => request<{ cleared: number }>('/api/stats', { method: 'DELETE' }),
   settings: () => request<SettingsData>('/api/settings'),
@@ -179,6 +195,30 @@ export const api = {
       method: 'PATCH',
       body: { direction },
     }),
+
+  async exportPlaylistM3u8(playlistId: number): Promise<{ blob: Blob; filename: string }> {
+    let response: Response;
+    try {
+      response = await fetch(`/api/playlists/${playlistId}/export.m3u8`);
+    } catch {
+      throw new ApiError('Galaxy Music Library could not be reached on this PC.', 'network', 'Make sure the app is still running, then try again.', 0);
+    }
+    if (!response.ok) throw await parseError(response);
+    const disposition = response.headers.get('content-disposition') || '';
+    const star = /filename\*=UTF-8''([^;]+)/.exec(disposition);
+    const plain = /filename="([^"]+)"/.exec(disposition);
+    let filename = plain?.[1] || 'playlist.m3u8';
+    if (star?.[1]) {
+      try {
+        filename = decodeURIComponent(star[1]);
+      } catch {
+        // keep the ASCII name
+      }
+    }
+    return { blob: await response.blob(), filename };
+  },
+  importPlaylistM3u8: (content: string, name = '') =>
+    request<M3U8ImportResult>('/api/playlists/import-m3u8', { method: 'POST', body: { content, name } }),
 
   readImageFile: fileToBase64,
 };

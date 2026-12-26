@@ -1,10 +1,12 @@
-import { useDeferredValue, useEffect, useMemo, useRef } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { FolderPlus, ListMusic, Search, SearchX, X } from 'lucide-react';
-import { ApiError } from '../lib/api';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { FolderPlus, ListMusic, Music2, Search, SearchX, UserRound, X } from 'lucide-react';
+import { api, ApiError } from '../lib/api';
 import { pluralize } from '../lib/format';
 import { useLibrary } from '../lib/queries';
-import { createSearchIndex, runSearch } from '../lib/search';
+import { splitSnippet } from '../lib/lyrics';
+import { usePlayerStore } from '../lib/playerStore';
 import { AlbumCard, PageHeader, PageTransition } from '../components/Page';
 import { Artwork } from '../components/Artwork';
 import { TrackList } from '../components/TrackList';
@@ -14,13 +16,26 @@ export function SearchPage() {
   const { data: library, isPending, isError, error, refetch } = useLibrary();
   const [searchParams, setSearchParams] = useSearchParams();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const playTrack = usePlayerStore((state) => state.playTrack);
 
   const query = searchParams.get('q') ?? '';
   const deferredQuery = useDeferredValue(query);
+  const [indexedQuery, setIndexedQuery] = useState(deferredQuery);
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
+
+  // Short pause before each server search so fast typing stays smooth.
+  useEffect(() => {
+    const trimmed = deferredQuery.trim();
+    if (!trimmed) {
+      setIndexedQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => setIndexedQuery(trimmed), 120);
+    return () => window.clearTimeout(timer);
+  }, [deferredQuery]);
 
   const setQuery = (value: string) => {
     const next = new URLSearchParams(searchParams);
@@ -29,11 +44,13 @@ export function SearchPage() {
     setSearchParams(next, { replace: true });
   };
 
-  const index = useMemo(
-    () => (library ? createSearchIndex({ tracks: library.tracks, albums: library.albums, playlists: library.playlists }) : null),
-    [library],
-  );
-  const results = useMemo(() => (index ? runSearch(index, deferredQuery) : null), [index, deferredQuery]);
+  const searchQuery = useQuery({
+    queryKey: ['search', indexedQuery],
+    queryFn: () => api.search(indexedQuery),
+    enabled: indexedQuery.length > 0 && Boolean(library && library.tracks.length > 0),
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
+  });
 
   const suggestions = useMemo(() => {
     if (!library) return [];
@@ -55,14 +72,28 @@ export function SearchPage() {
   }, [library]);
 
   const trimmed = deferredQuery.trim();
+  const results = trimmed && indexedQuery && searchQuery.data?.query === indexedQuery ? searchQuery.data : null;
+  const searching = trimmed.length > 0 && !results && (searchQuery.isFetching || Boolean(trimmed && indexedQuery !== trimmed));
   const trackIds = useMemo(() => results?.tracks.map((track) => track.id) ?? [], [results]);
   const trackMap = useMemo(() => new Map((library?.tracks ?? []).map((track) => [track.id, track])), [library]);
+
+  const lyricsHits = useMemo(() => {
+    if (!results) return [];
+    return results.tracks
+      .filter((track) => results.snippets?.[track.id]?.lyricsSnippet)
+      .slice(0, 5)
+      .map((track) => ({ track, snippet: results.snippets[track.id].lyricsSnippet as string }));
+  }, [results]);
 
   const libraryEmpty = Boolean(library && library.tracks.length === 0 && library.playlists.length === 0);
 
   return (
     <PageTransition>
-      <PageHeader eyebrow="Find anything" title="Search" subtitle="Search across your tracks, albums, and playlists. Results update as you type." />
+      <PageHeader
+        eyebrow="Find anything"
+        title="Search"
+        subtitle="Full-text search across titles, artists, albums, genres, years, lyrics, and playlists. Results update as you type."
+      />
 
       <div role="search" className="mb-6">
         <label htmlFor="search-input" className="sr-only">
@@ -75,7 +106,7 @@ export function SearchPage() {
             id="search-input"
             type="search"
             className="field h-12 rounded-[12px] pl-12 pr-24 text-[14px]"
-            placeholder="Search titles, artists, albums, playlists"
+            placeholder="Search titles, artists, albums, lyrics, playlists"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -115,7 +146,7 @@ export function SearchPage() {
         <EmptyState
           icon={SearchX}
           title="Nothing to search yet"
-          description="Once you add music, you can search it here by title, artist, album, or playlist."
+          description="Once you add music, you can search it here by title, artist, album, lyrics, or playlist."
           testId="search-empty-state"
         >
           <Link to="/add" className="btn btn-primary">
@@ -127,7 +158,8 @@ export function SearchPage() {
         <div className="panel px-5 py-6">
           <h2 className="section-title">Start typing</h2>
           <p className="mt-1.5 text-[14px] leading-relaxed text-glow">
-            Search looks at track titles, artists, albums, and playlist names and descriptions. Press <kbd>/</kbd> from anywhere in the app to jump
+            Search looks at track titles, artists, albums, genres, years, and lyrics, plus playlist names and descriptions. Put words in quotes for an
+            exact phrase, for example <span className="font-mono text-ink">“silver lantern”</span>. Press <kbd>/</kbd> from anywhere in the app to jump
             back here.
           </p>
           {suggestions.length > 0 ? (
@@ -152,11 +184,20 @@ export function SearchPage() {
             </>
           ) : null}
         </div>
+      ) : searchQuery.isError && !results ? (
+        <ErrorState
+          title="Search could not run"
+          message={searchQuery.error instanceof ApiError ? searchQuery.error.message : 'The search index could not be read.'}
+          recovery={searchQuery.error instanceof ApiError ? searchQuery.error.recovery : 'Try again in a moment.'}
+          onRetry={() => void searchQuery.refetch()}
+        />
+      ) : searching && !results ? (
+        <LoadingState label={`Searching for “${trimmed}”`} />
       ) : results && results.total === 0 ? (
         <EmptyState
           icon={SearchX}
-          title={`Nothing matched “${trimmed}”`}
-          description="Check the spelling, or try an artist, album, or track title. Search also ignores accents and punctuation."
+          title={`Nothing matched “${results.query}”`}
+          description="Check the spelling, or try an artist, album, track title, or lyric line. Search also ignores accents and punctuation."
           testId="search-no-results"
         >
           <button type="button" className="btn btn-secondary" onClick={() => { setQuery(''); inputRef.current?.focus(); }}>
@@ -166,19 +207,62 @@ export function SearchPage() {
         </EmptyState>
       ) : results ? (
         <div className="flex flex-col gap-9" aria-live="polite" data-testid="search-results">
-          <p className="font-mono text-[12px] text-soft" data-testid="search-count">
-            {pluralize(results.total, 'result')} for “{trimmed}”
-          </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="font-mono text-[12px] text-soft" data-testid="search-count">
+              {pluralize(results.total, 'result')} for “{results.query}”
+            </p>
+            <span className="font-mono text-[12px] text-glow" data-testid="search-timing" title="Time the full-text index took on this PC">
+              index time {results.tookMs} ms
+            </span>
+          </div>
+
+          {lyricsHits.length > 0 ? (
+            <section aria-labelledby="search-lyrics-heading" data-testid="lyrics-hits">
+              <SectionHeading title="Matched in lyrics" count={String(lyricsHits.length)} id="search-lyrics-heading" />
+              <ul className="flex flex-col gap-1.5">
+                {lyricsHits.map(({ track, snippet }) => (
+                  <li key={track.id}>
+                    <button
+                      type="button"
+                      className="lyrics-hit w-full"
+                      onClick={() => playTrack(track.id, trackIds, `Search: ${results.query}`)}
+                      data-testid={`lyrics-hit-${track.id}`}
+                    >
+                      <span className="flex min-w-0 shrink-0 items-center gap-2 sm:max-w-[240px]">
+                        <Music2 size={14} className="shrink-0 text-glow" aria-hidden="true" />
+                        <span className="min-w-0 text-left">
+                          <span className="block truncate text-[14px] font-medium text-ink">{track.title}</span>
+                          <span className="block truncate text-[12px] text-soft">{track.artist}</span>
+                        </span>
+                      </span>
+                      <span className="min-w-0 flex-1 text-left text-[12px] leading-relaxed text-soft">
+                        {splitSnippet(snippet).map((part, index) =>
+                          part.highlight ? (
+                            <mark key={index} className="snippet-mark">
+                              {part.text}
+                            </mark>
+                          ) : (
+                            <span key={index}>{part.text}</span>
+                          ),
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           {results.tracks.length > 0 ? (
             <section aria-labelledby="search-tracks-heading">
-              <SectionHeading title="Tracks" count={String(results.tracks.length)} id="search-tracks-heading" />
+              <SectionHeading title="Tracks" count={String(results.trackTotal)} id="search-tracks-heading" />
               <TrackList
                 tracks={results.tracks}
                 contextIds={trackIds}
-                contextLabel={`Search: ${trimmed}`}
+                contextLabel={`Search: ${results.query}`}
                 testId="search-tracklist"
-                ariaLabel={`Track results for ${trimmed}`}
+                ariaLabel={`Track results for ${results.query}`}
+                snippets={results.snippets}
               />
             </section>
           ) : null}
@@ -191,6 +275,30 @@ export function SearchPage() {
                   <AlbumCard key={album.id} album={album} />
                 ))}
               </div>
+            </section>
+          ) : null}
+
+          {results.artists.length > 0 ? (
+            <section aria-labelledby="search-artists-heading">
+              <SectionHeading title="Artists" count={String(results.artists.length)} id="search-artists-heading" />
+              <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="search-artists">
+                {results.artists.map((artist) => (
+                  <li key={artist.id}>
+                    <Link
+                      to={`/artists/${artist.id}`}
+                      className="panel group flex items-center gap-3 px-4 py-3 transition-[border-color,transform] duration-150 ease-[cubic-bezier(.2,.8,.2,1)] hover:-translate-y-0.5 hover:border-glow"
+                      data-testid={`artist-result-${artist.id}`}
+                    >
+                      <Artwork src={null} alt={`${artist.name} artwork`} className="h-11 w-11" rounded="control" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[14px] font-semibold text-ink transition-colors group-hover:text-glow">{artist.name}</div>
+                        <div className="truncate text-[12px] text-glow">{pluralize(artist.trackCount, 'track')}</div>
+                      </div>
+                      <UserRound size={16} className="shrink-0 text-glow" aria-hidden="true" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
             </section>
           ) : null}
 

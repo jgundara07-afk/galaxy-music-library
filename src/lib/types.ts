@@ -282,12 +282,96 @@ export interface StatsData {
     listeningMs: number;
     uniqueTracks: number;
     topArtist: string | null;
+    libraryTracks: number;
+    libraryMs: number;
+    likedTracks: number;
+    losslessTracks: number;
+    unplayedTracks: number;
+    needsReviewTracks: number;
   };
   topTracks: TopTrackStat[];
   topArtists: TopArtistStat[];
   topAlbums: TopAlbumStat[];
   daily: Array<{ date: string; plays: number }>;
+  daily30: Array<{ date: string; plays: number }>;
   recent: Array<{ trackId: number; title: string; artist: string; playedAt: string; msPlayed: number }>;
+}
+
+export interface SearchSnippet {
+  fields: string[];
+  lyricsSnippet: string | null;
+}
+
+export interface SearchData {
+  query: string;
+  match: string;
+  tookMs: number;
+  total: number;
+  tracks: Track[];
+  trackTotal: number;
+  snippets: Record<string, SearchSnippet>;
+  albums: Album[];
+  artists: Artist[];
+  playlists: Playlist[];
+}
+
+export interface SmartView {
+  key: string;
+  label: string;
+  description: string;
+  count: number;
+  trackIds: number[];
+}
+
+export interface SmartViewsData {
+  views: SmartView[];
+}
+
+export interface LyricLine {
+  timeMs: number;
+  text: string;
+}
+
+export interface LyricsData {
+  trackId: number;
+  plain: string | null;
+  synced: LyricLine[];
+  source: string | null;
+  offsetMs: number;
+  hasLyrics: boolean;
+  onlineBlocked?: boolean;
+  message?: string;
+}
+
+export interface M3U8Missing {
+  path: string;
+  title: string | null;
+  reason: string;
+}
+
+export interface M3U8ImportResult {
+  playlist: Playlist;
+  imported: number;
+  total: number;
+  missing: M3U8Missing[];
+}
+
+export interface HistoryEntry {
+  sessionId: string;
+  trackId: number;
+  title: string;
+  artist: string;
+  album: string | null;
+  startedAt: string;
+  msPlayed: number;
+  completed: boolean;
+  counted: boolean;
+}
+
+export interface HistoryData {
+  days: number;
+  limit: number;
+  plays: HistoryEntry[];
 }
 
 export interface MetadataSavePayload {

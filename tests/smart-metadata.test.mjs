@@ -69,7 +69,7 @@ test('migration backs up the database, upgrades the current schema, and is idemp
   const store = new GalaxyStore(dataDir);
   try {
     assert.equal(store.schemaVersion(), SCHEMA_VERSION);
-    const backups = fs.readdirSync(path.join(dataDir, 'Backups')).filter((f) => f.startsWith('galaxy-pre-v2-') && f.endsWith('.db'));
+    const backups = fs.readdirSync(path.join(dataDir, 'Backups')).filter((f) => f.startsWith(`galaxy-pre-v${SCHEMA_VERSION}-`) && f.endsWith('.db'));
     assert.equal(backups.length, 1, 'pre-migration database backup exists');
     const backup = new DatabaseSync(path.join(dataDir, 'Backups', backups[0]));
     assert.equal(backup.prepare('PRAGMA table_info(tracks)').all().some((c) => c.name === 'album_artist'), false, 'backup is the old schema');
@@ -101,7 +101,7 @@ test('migration backs up the database, upgrades the current schema, and is idemp
   const again = new GalaxyStore(dataDir);
   try {
     assert.equal(again.schemaVersion(), SCHEMA_VERSION);
-    const backups = fs.readdirSync(path.join(dataDir, 'Backups')).filter((f) => f.startsWith('galaxy-pre-v2-'));
+    const backups = fs.readdirSync(path.join(dataDir, 'Backups')).filter((f) => f.startsWith(`galaxy-pre-v${SCHEMA_VERSION}-`));
     assert.equal(backups.length, 1, 'migration is idempotent');
   } finally {
     again.close();

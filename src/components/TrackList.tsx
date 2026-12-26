@@ -1,12 +1,58 @@
 import { useRef, type ReactNode } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AlertCircle, Link2, Play } from 'lucide-react';
+import { AlertCircle, Heart, Link2, Music2, Play } from 'lucide-react';
 import { clsx } from 'clsx';
-import type { Track } from '../lib/types';
+import { api, ApiError } from '../lib/api';
+import { LIBRARY_KEY, STATS_KEY } from '../lib/queries';
+import type { LibraryData, SearchSnippet, Track } from '../lib/types';
 import { formatClock } from '../lib/format';
 import { usePlayerStore } from '../lib/playerStore';
+import { useUiStore } from '../lib/uiStore';
 import { Artwork } from './Artwork';
 import { TrackActionsMenu } from './TrackActionsMenu';
+
+function LikeButton({ track }: { track: Track }) {
+  const queryClient = useQueryClient();
+  const showToast = useUiStore((state) => state.showToast);
+  const mutation = useMutation({
+    mutationFn: (liked: boolean) => api.setLiked(track.id, liked),
+    onMutate: async (liked) => {
+      await queryClient.cancelQueries({ queryKey: LIBRARY_KEY });
+      const previous = queryClient.getQueryData<LibraryData>(LIBRARY_KEY);
+      queryClient.setQueryData<LibraryData>(LIBRARY_KEY, (current) =>
+        current ? { ...current, tracks: current.tracks.map((item) => (item.id === track.id ? { ...item, liked } : item)) } : current,
+      );
+      return { previous };
+    },
+    onError: (error, _liked, context) => {
+      if (context?.previous) queryClient.setQueryData(LIBRARY_KEY, context.previous);
+      showToast(error instanceof ApiError ? error.message : 'That like could not be saved. Try again.', 'error');
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
+      void queryClient.invalidateQueries({ queryKey: STATS_KEY });
+      void queryClient.invalidateQueries({ queryKey: ['smart-views'] });
+    },
+  });
+  return (
+    <button
+      type="button"
+      className={clsx('icon-btn like-btn h-8 w-8', track.liked && 'is-liked')}
+      aria-label={track.liked ? `Unlike ${track.title}` : `Like ${track.title}`}
+      aria-pressed={track.liked}
+      title={track.liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+      data-testid={`track-like-${track.id}`}
+      disabled={mutation.isPending}
+      onClick={(event) => {
+        event.stopPropagation();
+        mutation.mutate(!track.liked);
+      }}
+    >
+      <Heart size={16} fill={track.liked ? 'currentColor' : 'none'} aria-hidden="true" />
+    </button>
+  );
+}
 
 interface TrackListProps {
   tracks: Track[];
@@ -22,6 +68,7 @@ interface TrackListProps {
   testId?: string;
   ariaLabel?: string;
   virtualizeThreshold?: number;
+  snippets?: Record<number, SearchSnippet>;
 }
 
 function TrackHead({ showAlbum, showArtwork }: { showAlbum: boolean; showArtwork: boolean }) {
@@ -57,6 +104,7 @@ interface TrackRowProps {
   canMoveDown?: boolean;
   onMove?: (trackId: number, direction: 'up' | 'down') => void;
   onRemoveFromPlaylist?: (trackId: number) => void;
+  snippets?: Record<number, SearchSnippet>;
 }
 
 function TrackRow({
@@ -72,8 +120,12 @@ function TrackRow({
   canMoveDown,
   onMove,
   onRemoveFromPlaylist,
+  snippets,
 }: TrackRowProps) {
   const currentTrackId = usePlayerStore((state) => state.currentTrackId);
+  const snippet = snippets?.[track.id];
+  const lyricsMatch = Boolean(snippet?.fields?.includes('lyrics'));
+  const lyricsHitText = snippet?.lyricsSnippet ? snippet.lyricsSnippet.replace(/\[([^\]]+)\]/g, '$1') : undefined;
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const playTrack = usePlayerStore((state) => state.playTrack);
   const togglePlay = usePlayerStore((state) => state.togglePlay);
@@ -143,6 +195,12 @@ function TrackRow({
                 Link
               </span>
             ) : null}
+            {lyricsMatch ? (
+              <span className="badge badge-glow" title={lyricsHitText ? `Lyrics match: ${lyricsHitText}` : 'Matched in lyrics'} data-testid={`track-lyrics-badge-${track.id}`}>
+                <Music2 size={11} aria-hidden="true" />
+                Lyrics
+              </span>
+            ) : null}
           </div>
         </div>
       </div>
@@ -157,7 +215,8 @@ function TrackRow({
         {formatClock(track.durationMs)}
       </div>
 
-      <div role="cell" className="flex items-center justify-end">
+      <div role="cell" className="flex items-center justify-end gap-0.5">
+        <LikeButton track={track} />
         <TrackActionsMenu
           track={track}
           playlistId={playlistId}
@@ -185,6 +244,7 @@ export function TrackList({
   testId,
   ariaLabel,
   virtualizeThreshold = 40,
+  snippets,
 }: TrackListProps) {
   const parentRef = useRef<HTMLDivElement | null>(null);
   const shouldVirtualize = tracks.length > virtualizeThreshold;
@@ -226,6 +286,7 @@ export function TrackList({
               canMoveDown={index < tracks.length - 1}
               onMove={onMove}
               onRemoveFromPlaylist={onRemoveFromPlaylist}
+              snippets={snippets}
             />
           ))}
         </div>
@@ -269,6 +330,7 @@ export function TrackList({
                   canMoveDown={virtualRow.index < tracks.length - 1}
                   onMove={onMove}
                   onRemoveFromPlaylist={onRemoveFromPlaylist}
+                  snippets={snippets}
                 />
               </div>
             );

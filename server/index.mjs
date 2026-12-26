@@ -4,7 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 import { spawn } from 'node:child_process';
-import { GalaxyStore, platformDataDir } from './db.mjs';
+import { GalaxyStore, foldSearchText, platformDataDir } from './db.mjs';
+import { collectLyrics } from './lyrics.mjs';
+import { buildM3u8, importM3u8 } from './m3u.mjs';
 import { AppError, toErrorPayload } from './errors.mjs';
 import { Importer } from './importer.mjs';
 import { MetadataService, saveTrackMetadata } from './metadata.mjs';
@@ -360,6 +362,87 @@ export function createGalaxyServer(options = {}) {
       return;
     }
 
+    let match = null;
+
+    // ---------- search (FTS5 including lyrics), smart views, history ----------
+    if (pathname === '/api/search' && method === 'GET') {
+      const q = (url.searchParams.get('q') || '').slice(0, 200);
+      const limit = Math.max(1, Math.min(500, Number(url.searchParams.get('limit')) || 200));
+      const found = store.searchTracks(q, { limit });
+      const tokens = foldSearchText(q).split(' ').filter(Boolean);
+      const matchesAll = (haystack) => {
+        if (tokens.length === 0) return false;
+        const folded = ` ${foldSearchText(haystack)} `;
+        return tokens.every((token) => folded.includes(token));
+      };
+      const library = store.listLibrary();
+      const albums = library.albums.filter((album) => matchesAll(`${album.title} ${album.artist}`));
+      const artists = library.artists.filter((artist) => matchesAll(artist.name));
+      const playlists = library.playlists.filter((playlist) => matchesAll(`${playlist.name} ${playlist.description || ''}`));
+      sendJson(res, 200, {
+        query: q,
+        match: found.match,
+        tookMs: found.tookMs,
+        total: found.total + albums.length + artists.length + playlists.length,
+        tracks: found.tracks,
+        trackTotal: found.total,
+        snippets: found.snippets,
+        albums,
+        artists,
+        playlists,
+      });
+      return;
+    }
+    if (pathname === '/api/smart-views' && method === 'GET') {
+      sendJson(res, 200, store.getSmartViews());
+      return;
+    }
+    if (pathname === '/api/history' && method === 'GET') {
+      const days = Number(url.searchParams.get('days')) || 30;
+      const limit = Number(url.searchParams.get('limit')) || 100;
+      sendJson(res, 200, store.getHistory({ days, limit }));
+      return;
+    }
+
+    // ---------- lyrics ----------
+    match = /^\/api\/tracks\/(\d+)\/lyrics$/.exec(pathname);
+    if (match && method === 'GET') {
+      const id = intParam(match[1], 'track');
+      const current = store.getTrackLyrics(id);
+      if (!current) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Pick another track from the library.' });
+      if (!current.hasLyrics) {
+        const collected = await collectLyrics(store, id, { offline: Boolean(options.offline), deps: options.lyricsOverrides || {} });
+        sendJson(res, 200, { ...(collected || current), onlineBlocked: false });
+        return;
+      }
+      sendJson(res, 200, { ...current, onlineBlocked: false });
+      return;
+    }
+    match = /^\/api\/tracks\/(\d+)\/lyrics\/resolve$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = intParam(match[1], 'track');
+      const body = await readJsonBody(req);
+      const result = await collectLyrics(store, id, {
+        offline: Boolean(options.offline),
+        online: Boolean(body.online),
+        deps: options.lyricsOverrides || {},
+      });
+      if (!result) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Pick another track from the library.' });
+      sendJson(res, 200, result);
+      return;
+    }
+    match = /^\/api\/tracks\/(\d+)\/lyrics\/offset$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = intParam(match[1], 'track');
+      const body = await readJsonBody(req);
+      const current = store.getTrackLyrics(id);
+      if (!current) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Pick another track from the library.' });
+      const target = body.offsetMs !== undefined ? Number(body.offsetMs) : current.offsetMs + Number(body.deltaMs || 0);
+      store.setLyricsOffset(id, target);
+      sendJson(res, 200, { ...store.getTrackLyrics(id), onlineBlocked: false });
+      return;
+    }
+
     if (pathname === '/api/doctor' && method === 'GET') {
       sendJson(res, 200, buildDoctorReport(store, { version: APP_VERSION, offline: Boolean(options.offline) }));
       return;
@@ -374,7 +457,7 @@ export function createGalaxyServer(options = {}) {
       return;
     }
 
-    let match = /^\/api\/imports\/([^/]+)$/.exec(pathname);
+    match = /^\/api\/imports\/([^/]+)$/.exec(pathname);
     if (match && method === 'GET') {
       const row = store.getImport(decodeURIComponent(match[1]));
       if (!row) throw new AppError('import_not_found', 'That import could not be found.', { status: 404, recovery: 'Start a new import from Add music.' });
@@ -692,6 +775,34 @@ export function createGalaxyServer(options = {}) {
     // ---------- playlists ----------
     if (pathname === '/api/playlists' && method === 'GET') {
       sendJson(res, 200, store.listPlaylists());
+      return;
+    }
+    if (pathname === '/api/playlists/import-m3u8' && method === 'POST') {
+      const body = await readJsonBody(req);
+      if (typeof body.content !== 'string' || body.content.length === 0) {
+        throw new AppError('empty_m3u8', 'This file has no track entries.', { status: 400, recovery: 'Choose an .m3u8 file that lists track paths.' });
+      }
+      if (Buffer.byteLength(body.content, 'utf8') > 1024 * 1024) {
+        throw new AppError('m3u8_too_large', 'That playlist file is too large.', { status: 413, recovery: 'Use an .m3u8 file smaller than 1 MB.' });
+      }
+      const result = importM3u8(store, body.content, typeof body.name === 'string' ? body.name : '');
+      sendJson(res, 201, result);
+      return;
+    }
+    match = /^\/api\/playlists\/(\d+)\/export\.m3u8$/.exec(pathname);
+    if (match && method === 'GET') {
+      const id = intParam(match[1], 'playlist');
+      const bundle = store.getPlaylistEntries(id);
+      if (!bundle) throw new AppError('playlist_not_found', 'That playlist no longer exists.', { status: 404, recovery: 'Go back to your playlists.' });
+      const text = buildM3u8(bundle.playlist, bundle.entries, store.libraryDir);
+      const asciiName = (bundle.playlist.name.replace(/[^a-zA-Z0-9._ -]+/g, '').trim().slice(0, 60) || 'playlist') + '.m3u8';
+      res.writeHead(200, {
+        'Content-Type': 'audio/x-mpegurl; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(`${bundle.playlist.name}.m3u8`)}`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(text);
       return;
     }
     if (pathname === '/api/playlists' && method === 'POST') {

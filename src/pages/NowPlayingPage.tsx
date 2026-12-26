@@ -26,6 +26,7 @@ import { usePlayerStore } from '../lib/playerStore';
 import { useUiStore } from '../lib/uiStore';
 import { Artwork } from '../components/Artwork';
 import { Slider } from '../components/Slider';
+import { LyricsPanel } from '../components/LyricsPanel';
 import { PageTransition } from '../components/Page';
 import { EmptyState, LoadingState, SectionHeading } from '../components/States';
 
@@ -287,6 +288,8 @@ export function NowPlayingPage() {
           </div>
         </div>
       </section>
+
+      <LyricsPanel trackId={currentTrack.id} trackTitle={currentTrack.title} currentTimeMs={currentTimeMs} isPlaying={isPlaying} onSeek={seek} />
 
       <section className="mt-10 border-t border-line pt-7" aria-labelledby="queue-heading">
         <SectionHeading

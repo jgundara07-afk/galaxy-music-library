@@ -15,6 +15,7 @@ import {
   sha256File,
 } from './tools.mjs';
 import { coverExtensionFor, fetchCoverBytes, searchRecordings } from './musicbrainz.mjs';
+import { collectLyrics } from './lyrics.mjs';
 
 export const INBOX_IGNORED_DIRS = new Set(['temporary', 'covers', 'vault', 'backups']);
 export const PARTIAL_EXTENSIONS = new Set(['.part', '.crdownload', '.tmp', '.download', '.partial', '.opdownload', '.filepart', '.ytdl']);
@@ -438,6 +439,13 @@ export async function scanInbox(store, options = {}) {
         if (stagedIndex >= 0) artifacts.splice(stagedIndex, 1);
         const coverIndex = artifacts.indexOf(coverFinal);
         if (coverIndex >= 0) artifacts.splice(coverIndex, 1);
+
+        // Embedded lyric tags and .lrc sidecars are stored right away. No network call here.
+        try {
+          await collectLyrics(store, trackId, { offline: true });
+        } catch {
+          // Lyrics are optional; an inbox copy never fails because of them.
+        }
 
         report.copied += 1;
         if (suggestion.needsReview) report.needsReview += 1;

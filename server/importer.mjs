@@ -6,6 +6,7 @@ import { moveFileSync, safeUnlink } from './fsUtil.mjs';
 import { assertImportPermission, validateYouTubeLink } from './links.mjs';
 import { coverExtensionFor, fetchCoverBytes, searchRecordings } from './musicbrainz.mjs';
 import { safeSegment } from './text.mjs';
+import { collectLyrics } from './lyrics.mjs';
 import {
   AUDIO_EXTENSIONS,
   convertToMp3,
@@ -256,6 +257,12 @@ export class Importer {
       }
 
       committed = true;
+      // Embedded lyric tags and .lrc sidecars are stored right away. No network call here.
+      try {
+        await collectLyrics(this.store, insertedId, { offline: true });
+      } catch {
+        // Lyrics are optional; an import never fails because of them.
+      }
       return {
         status: 'imported',
         track: this.store.getTrack(insertedId),
