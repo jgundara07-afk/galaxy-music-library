@@ -18,7 +18,7 @@ import {
 import { api, ApiError } from '../lib/api';
 import { LIBRARY_KEY, SETTINGS_KEY } from '../lib/queries';
 import { useUiStore } from '../lib/uiStore';
-import type { DoctorReport, InboxScanReport, SettingsData } from '../lib/types';
+import type { DoctorReport, EnrichmentStatus, InboxScanReport, SettingsData } from '../lib/types';
 import { AppDialog } from '../components/Dialog';
 import { McpPanel } from '../components/McpPanel';
 import { PageTransition } from '../components/Page';
@@ -36,6 +36,22 @@ export function SettingsPage() {
     queryKey: SETTINGS_KEY,
     queryFn: api.settings,
     staleTime: 30_000,
+  });
+  const enrichment = useQuery<EnrichmentStatus>({
+    queryKey: ['enrichment-status'],
+    queryFn: api.enrichmentStatus,
+    staleTime: 10_000,
+    retry: false,
+  });
+  const runEnrichment = useMutation({
+    mutationFn: () => api.runEnrichment({ limit: 1000 }),
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: ['enrichment-status'] });
+      void queryClient.invalidateQueries({ queryKey: ['reviews'] });
+      void queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
+      showToast(`Enrichment batch ${result.batchId}: ${result.processed} of ${result.total} tracks processed, ${result.appliedFields} fields applied, ${result.queuedFields} queued for review${result.failed ? `, ${result.failed} failed` : ''}.`, result.failed ? 'error' : 'success');
+    },
+    onError: (err: unknown) => showToast(apiMessage(err, 'Enrichment could not run. Try again.'), 'error'),
   });
   const doctor = useQuery<DoctorReport>({
     queryKey: ['doctor'],
@@ -423,11 +439,35 @@ export function SettingsPage() {
             </h2>
           </div>
           <p className="mt-1.5 text-[14px] leading-relaxed text-glow">
-            Metadata enrichment, open-model research and quality analysis arrive in later slices. This build adds the storage fields and readiness checks only.
+            Enrichment runs deterministic rules and official structured sources in a resumable batch. Every field it fills carries a provenance row. Unknown values stay unknown.
           </p>
-          <p className="mt-3 font-mono text-[12px] leading-relaxed text-ink" data-testid="enrichment-empty">
-            No enrichment jobs yet. Nothing has been filled automatically.
-          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => runEnrichment.mutate()} disabled={runEnrichment.isPending} data-testid="enrichment-run">
+              {runEnrichment.isPending ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}
+              {runEnrichment.isPending ? 'Enriching library…' : 'Enrich library'}
+            </button>
+            {enrichment.data ? (
+              <span className="font-mono text-[12px] text-glow" data-testid="enrichment-status">
+                {Object.entries(enrichment.data.statusCounts).map(([status, count]) => `${count} ${status}`).join(' / ') || '0 tracks'}
+                {` / ${enrichment.data.pendingReviews} pending review`}
+                {enrichment.data.officialOffline || enrichment.data.offline ? ' / offline: deterministic rules only' : ''}
+              </span>
+            ) : null}
+          </div>
+          {enrichment.data && enrichment.data.recentJobs.length > 0 ? (
+            <ul className="mt-3 flex flex-col gap-1 font-mono text-[12px] text-glow" data-testid="enrichment-jobs">
+              {enrichment.data.recentJobs.slice(0, 5).map((job) => (
+                <li key={job.id}>
+                  #{job.id} {job.kind} / {job.status} / track {job.trackId ?? 'batch'} / lane {job.lane || 'deterministic'}
+                  {job.error ? ` / ${job.error}` : ''}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-3 font-mono text-[12px] leading-relaxed text-ink" data-testid="enrichment-empty">
+              No enrichment jobs yet. Nothing has been filled automatically.
+            </p>
+          )}
           {doctor.data ? (
             <dl className="mt-4 grid gap-2 text-[12px] sm:grid-cols-[140px_minmax(0,1fr)] sm:gap-x-4">
               <dt className="font-mono text-glow">Fingerprint tool</dt>

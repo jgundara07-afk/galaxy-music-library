@@ -2,6 +2,9 @@ import type {
   BatchApplyResult,
   BatchPreview,
   DoctorReport,
+  EnrichSummary,
+  EnrichmentStatus,
+  ExplainResponse,
   TrackMetadataExtra,
   EqActiveState,
   EqPreset,
@@ -154,6 +157,12 @@ export const api = {
   settings: () => request<SettingsData>('/api/settings'),
   doctor: () => request<DoctorReport>('/api/doctor'),
   trackMetadataExtra: (trackId: number) => request<TrackMetadataExtra>(`/api/tracks/${trackId}/metadata-extra`),
+  explainTrack: (trackId: number) => request<ExplainResponse>(`/api/tracks/${trackId}/explain`),
+  revertField: (trackId: number, field: string) => request<{ field: string; value: unknown; track: Track }>(`/api/tracks/${trackId}/provenance/revert`, { method: 'POST', body: { field } }),
+  enrichTrack: (trackId: number) => request<EnrichSummary>(`/api/tracks/${trackId}/enrich`, { method: 'POST', body: {} }),
+  runEnrichment: (body: { limit?: number; force?: boolean; trackIds?: number[] } = {}) =>
+    request<{ batchId: string; total: number; processed: number; appliedFields: number; queuedFields: number; failed: number; status: EnrichmentStatus }>('/api/enrichment/run', { method: 'POST', body }),
+  enrichmentStatus: () => request<EnrichmentStatus>('/api/enrichment/status'),
   updateSettings: (patch: {
     convertToMp3?: boolean;
     inboxDir?: string;

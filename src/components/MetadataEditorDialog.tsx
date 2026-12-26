@@ -5,15 +5,19 @@ import {
   AlertTriangle,
   CheckCircle2,
   ImagePlus,
+  Info,
   LoaderCircle,
+  RotateCcw,
   Search,
+  Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { LIBRARY_KEY, STATS_KEY, useLibrary } from '../lib/queries';
 import { usePlayerStore } from '../lib/playerStore';
 import { useUiStore } from '../lib/uiStore';
-import type { MetadataCandidate } from '../lib/types';
+import type { ExplainField, MetadataCandidate } from '../lib/types';
 import { AppDialog } from './Dialog';
 import { Artwork } from './Artwork';
 
@@ -69,6 +73,14 @@ export function MetadataEditorDialog() {
     staleTime: 10_000,
     retry: false,
   });
+  const explain = useQuery({
+    queryKey: ['track-explain', editorTrackId],
+    queryFn: () => api.explainTrack(editorTrackId as number),
+    enabled: editorTrackId !== null && Boolean(track),
+    staleTime: 5_000,
+    retry: false,
+  });
+  const [explainField, setExplainField] = useState<string | null>(null);
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [cover, setCover] = useState<CoverState>(EMPTY_COVER);
@@ -97,8 +109,56 @@ export function MetadataEditorDialog() {
     setLookupDone(false);
     setLookupError(null);
     setUsingCandidate(null);
+    setExplainField(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editorTrackId, track?.id]);
+
+  const refreshKnowledge = (trackId: number) => {
+    void queryClient.invalidateQueries({ queryKey: ['track-metadata-extra', trackId] });
+    void queryClient.invalidateQueries({ queryKey: ['track-explain', trackId] });
+    void queryClient.invalidateQueries({ queryKey: ['reviews'] });
+    void queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
+    void queryClient.invalidateQueries({ queryKey: STATS_KEY });
+  };
+
+  const applyTrackToForm = (next: { title?: string; artist?: string; album?: string | null; year?: number | null; genre?: string | null; trackNumber?: number | null } | undefined) => {
+    if (!next) return;
+    setForm((current) => ({
+      ...current,
+      ...(next.title !== undefined ? { title: next.title } : {}),
+      ...(next.artist !== undefined ? { artist: next.artist } : {}),
+      ...(next.album !== undefined ? { album: next.album || '' } : {}),
+      ...(next.year !== undefined ? { year: next.year != null ? String(next.year) : '' } : {}),
+      ...(next.genre !== undefined ? { genre: next.genre || '' } : {}),
+      ...(next.trackNumber !== undefined ? { trackNumber: next.trackNumber != null ? String(next.trackNumber) : '' } : {}),
+    }));
+  };
+
+  const enrichMutation = useMutation({
+    mutationFn: (trackId: number) => api.enrichTrack(trackId),
+    onSuccess: (summary, trackId) => {
+      refreshKnowledge(trackId);
+      applyTrackToForm((summary as { track?: Parameters<typeof applyTrackToForm>[0] }).track);
+      const label = summary.error
+        ? `Enrichment failed: ${summary.error}`
+        : summary.offline
+          ? `Offline mode: deterministic rules ran. ${summary.applied.length} fields applied with provenance, ${summary.queued.length} queued for review.`
+          : `Enriched: ${summary.applied.length} fields applied with provenance, ${summary.queued.length} queued for review, ${summary.rejected} alternatives rejected.`;
+      showToast(label, summary.error ? 'error' : summary.degraded ? 'info' : 'success');
+    },
+    onError: (err: unknown) => setError(describeError(err, 'Enrichment could not run for this track. Try again.')),
+  });
+
+  const revertMutation = useMutation({
+    mutationFn: ({ trackId, field }: { trackId: number; field: string }) => api.revertField(trackId, field),
+    onSuccess: (result, variables) => {
+      refreshKnowledge(variables.trackId);
+      applyTrackToForm(result.track);
+      setExplainField(null);
+      showToast(`Reverted ${variables.field.replace(/_/g, ' ')}. Your choice outranks automatic fills.`, 'success');
+    },
+    onError: (err: unknown) => setError(describeError(err, 'That field could not be reverted. Try again.')),
+  });
 
   const saveMutation = useMutation({
     mutationFn: async (trackId: number) => {
@@ -147,6 +207,22 @@ export function MetadataEditorDialog() {
   if (editorTrackId === null) return null;
 
   const update = (key: keyof FormState, value: string) => setForm((current) => ({ ...current, [key]: value }));
+
+  const explainFields = explain.data?.fields ?? [];
+  const activeExplain: ExplainField | undefined = explainField ? explainFields.find((entry) => entry.field === explainField) : undefined;
+  const completeness = explain.data?.completeness || extra.data?.completeness;
+
+  const editFromExplain = (entry: ExplainField) => {
+    const raw = entry.value == null ? '' : typeof entry.value === 'object' ? JSON.stringify(entry.value) : String(entry.value);
+    if (entry.field === 'title') update('title', raw);
+    else if (entry.field === 'artist') update('artist', raw);
+    else if (entry.field === 'album') update('album', raw);
+    else if (entry.field === 'year') update('year', raw);
+    else if (entry.field === 'genre') update('genre', raw);
+    else if (entry.field === 'track_number') update('trackNumber', raw);
+    setExplainField(null);
+    showToast(`Copied the ${entry.field.replace(/_/g, ' ')} value into the form. Save to make it yours.`, 'info');
+  };
 
   const handleCoverFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -473,10 +549,63 @@ export function MetadataEditorDialog() {
           </div>
 
           <div className="panel-raised px-4 py-4" data-testid="metadata-extra">
-            <h3 className="text-[14px] font-semibold text-ink">Library knowledge</h3>
-            <p className="mt-1 text-[12px] leading-relaxed text-glow">
-              Dates, credits, samples, musical estimates, quality and provenance live here after enrichment. Nothing has been filled automatically yet.
-            </p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-[14px] font-semibold text-ink">Library knowledge</h3>
+                <p className="mt-1 text-[12px] leading-relaxed text-glow">
+                  Dates, credits, samples, musical estimates, quality and provenance live here. Every auto-filled field carries a source row.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => track && enrichMutation.mutate(track.id)}
+                disabled={enrichMutation.isPending}
+                data-testid="enrich-track"
+              >
+                {enrichMutation.isPending ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}
+                {enrichMutation.isPending ? 'Enriching…' : 'Enrich'}
+              </button>
+            </div>
+            {completeness ? (
+              <div className="mt-3" data-testid="completeness-score">
+                <div className="flex items-center justify-between gap-3 text-[12px]">
+                  <span className="font-mono text-glow">Completeness</span>
+                  <span className="font-mono text-ink">{completeness.score} / 100</span>
+                </div>
+                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-ground" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={completeness.score} aria-label="Metadata completeness">
+                  <div className="h-full rounded-full bg-bright" style={{ width: `${Math.max(0, Math.min(100, completeness.score))}%` }} />
+                </div>
+                {completeness.missing.length > 0 ? (
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-glow" data-testid="completeness-missing">
+                    Missing: {completeness.missing.map((item) => item.replace(/_/g, ' ')).join(', ')}
+                  </p>
+                ) : (
+                  <p className="mt-1.5 text-[12px] text-glow" data-testid="completeness-missing">
+                    Nothing missing.
+                  </p>
+                )}
+              </div>
+            ) : null}
+            {explainFields.length > 0 ? (
+              <div className="mt-3" data-testid="explain-fields">
+                <h4 className="label !mb-1">Explain a field</h4>
+                <div className="flex flex-wrap gap-1.5">
+                  {explainFields.map((entry) => (
+                    <button
+                      key={entry.field}
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setExplainField(entry.field)}
+                      data-testid={`explain-field-${entry.field}`}
+                    >
+                      <Info size={13} aria-hidden="true" />
+                      {entry.field.replace(/_/g, ' ')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
             {extra.isPending ? (
               <p className="mt-3 text-[12px] text-glow">Reading track details…</p>
             ) : extra.isError || !extra.data ? (
@@ -536,6 +665,110 @@ export function MetadataEditorDialog() {
               </div>
             )}
           </div>
+
+          {explainField !== null ? (
+            <section
+              className="mt-4 rounded-[12px] border border-line bg-ground p-4 shadow-lg sm:p-5"
+              aria-label="Why this value"
+              data-testid="explain-drawer"
+            >
+              <div className="sticky top-0 z-10 -mx-4 -mt-4 flex items-start justify-between gap-3 border-b border-line bg-ground px-4 py-3 sm:-mx-5 sm:-mt-5 sm:px-5">
+                <div>
+                  <div className="font-mono text-[11px] uppercase tracking-[0.12em] text-glow">Why this value</div>
+                  <h3 className="mt-1 text-[18px] font-semibold text-ink">{explainField.replace(/_/g, ' ')}</h3>
+                </div>
+                <button type="button" className="icon-btn" aria-label="Close explain drawer" onClick={() => setExplainField(null)} data-testid="explain-close">
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+              {explain.isPending ? (
+                <p className="mt-4 text-[14px] text-glow">Reading provenance…</p>
+              ) : explain.isError || !activeExplain ? (
+                <p className="mt-4 text-[14px] text-rose" role="alert">
+                  Provenance could not be read for this field. Close and try again.
+                </p>
+              ) : (
+                <div className="mt-4 flex flex-col gap-4 text-[14px]">
+                  <div>
+                    <div className="label !mb-1">Current value</div>
+                    <div className="break-words font-mono text-[16px] text-ink" data-testid="explain-value">
+                      {activeExplain.value == null || activeExplain.value === '' ? 'Not set' : typeof activeExplain.value === 'object' ? JSON.stringify(activeExplain.value) : String(activeExplain.value)}
+                    </div>
+                    <div className="mt-1 font-mono text-[12px] text-glow" data-testid="explain-tier">
+                      Tier: {activeExplain.tier || 'none'}
+                      {activeExplain.confidence != null ? ` / Confidence: ${activeExplain.confidence} / 100` : ''}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="label !mb-1">Source</div>
+                    <div className="text-ink" data-testid="explain-source">{activeExplain.sourceName || 'No source row yet'}{activeExplain.sourceType ? ` (${activeExplain.sourceType.replace(/_/g, ' ')})` : ''}</div>
+                    {activeExplain.sourceUrl ? (
+                      <a className="mt-1 block break-all text-[12px] text-bright underline underline-offset-2" href={activeExplain.sourceUrl} target="_blank" rel="noreferrer noopener" data-testid="explain-source-link">
+                        {activeExplain.sourceUrl}
+                      </a>
+                    ) : (
+                      <p className="mt-1 text-[12px] text-glow">No external link for this source.</p>
+                    )}
+                  </div>
+                  <div>
+                    <div className="label !mb-1">Evidence quote</div>
+                    <blockquote className="rounded-[8px] border border-line bg-raised px-3 py-2 text-[14px] leading-relaxed text-ink" data-testid="explain-quote">
+                      {activeExplain.quote || 'No quote stored.'}
+                    </blockquote>
+                    <p className="mt-1 text-[12px] text-glow">Retrieved: {activeExplain.retrievedAt || 'not recorded'}</p>
+                    {activeExplain.note ? <p className="mt-1 text-[12px] text-glow">Note: {activeExplain.note}</p> : null}
+                  </div>
+                  {activeExplain.rejected.length > 0 ? (
+                    <div data-testid="explain-rejected">
+                      <div className="label !mb-1">Alternatives rejected</div>
+                      <ul className="flex flex-col gap-2">
+                        {activeExplain.rejected.map((item) => (
+                          <li key={item.id} className="rounded-[8px] border border-line bg-ground px-3 py-2 text-[12px] leading-relaxed">
+                            <div className="font-mono text-ink">{item.value == null ? 'blank' : typeof item.value === 'object' ? JSON.stringify(item.value) : String(item.value)}</div>
+                            <div className="text-glow">{item.sourceName || item.sourceType} / tier {item.tier || 'none'} / confidence {item.confidence ?? 'n a'}</div>
+                            {item.quote ? <div className="mt-0.5 text-soft">“{item.quote}”</div> : null}
+                            {item.note ? <div className="mt-0.5 font-mono text-glow">{item.note}</div> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {activeExplain.history.length > 0 ? (
+                    <div>
+                      <div className="label !mb-1">Earlier applied values</div>
+                      <ul className="flex flex-col gap-1 font-mono text-[12px] text-glow">
+                        {activeExplain.history.map((item) => (
+                          <li key={item.id}>{item.value == null ? 'blank' : String(typeof item.value === 'object' ? JSON.stringify(item.value) : item.value)} / {item.sourceName || item.sourceType}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  <div className="flex flex-wrap gap-2 border-t border-line pt-4">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => editFromExplain(activeExplain)}
+                      disabled={!['title', 'artist', 'album', 'year', 'genre', 'track_number'].includes(activeExplain.field)}
+                      title={['title', 'artist', 'album', 'year', 'genre', 'track_number'].includes(activeExplain.field) ? 'Copy this value into the form above, then save it as your edit.' : 'Edit this field directly in the form above.'}
+                      data-testid="explain-edit"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => track && revertMutation.mutate({ trackId: track.id, field: activeExplain.field })}
+                      disabled={revertMutation.isPending}
+                      data-testid="explain-revert"
+                    >
+                      {revertMutation.isPending ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <RotateCcw size={14} aria-hidden="true" />}
+                      Revert field
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          ) : null}
 
           {error ? (
             <div className="flex items-start gap-2 rounded-[8px] border border-line bg-raised px-3 py-2.5 text-[14px] text-rose" role="alert" data-testid="metadata-error">

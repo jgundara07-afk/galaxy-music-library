@@ -15,6 +15,8 @@ import { searchRecordings, fetchCoverBytes } from './musicbrainz.mjs';
 import { randomId, toolReport } from './tools.mjs';
 import { safeUnlink } from './fsUtil.mjs';
 import { buildDoctorReport } from './doctor.mjs';
+import { enrichTrack, runEnrichmentBatch, enrichmentStatus, completenessForTrack } from './enrichment.mjs';
+import { explainTrack, revertField } from './provenance.mjs';
 import crypto from 'node:crypto';
 import { VaultWatcher, applyVaultMarkdown, generateVault, readVaultNote, syncVault, vaultStatus } from './vault.mjs';
 import {
@@ -746,9 +748,56 @@ export function createGalaxyServer(options = {}) {
     // ---------- tracks & metadata ----------
     match = /^\/api\/tracks\/(\d+)\/metadata-extra$/.exec(pathname);
     if (match && method === 'GET') {
-      const extra = store.getMetadataExtra(intParam(match[1], 'track'));
+      const id = intParam(match[1], 'track');
+      const extra = store.getMetadataExtra(id);
       if (!extra) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
-      sendJson(res, 200, extra);
+      sendJson(res, 200, { ...extra, completeness: completenessForTrack(store, id) });
+      return;
+    }
+
+    match = /^\/api\/tracks\/(\d+)\/explain$/.exec(pathname);
+    if (match && method === 'GET') {
+      const id = intParam(match[1], 'track');
+      if (!store.getTrack(id)) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      sendJson(res, 200, { ...explainTrack(store, id), completeness: completenessForTrack(store, id) });
+      return;
+    }
+
+    match = /^\/api\/tracks\/(\d+)\/provenance\/revert$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = intParam(match[1], 'track');
+      if (!store.getTrack(id)) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      const body = await readJsonBody(req);
+      const result = revertField(store, id, String(body.field || ''));
+      store.addMcpAudit({ transport: 'api', tool: 'revert_field', permission: 'write', argsSummary: `track ${id} field ${body.field}`, result: 'reverted', status: 'ok' });
+      sendJson(res, 200, { ...result, track: store.getTrack(id), explain: explainTrack(store, id), completeness: completenessForTrack(store, id) });
+      return;
+    }
+
+    match = /^\/api\/tracks\/(\d+)\/enrich$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = intParam(match[1], 'track');
+      if (!store.getTrack(id)) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      const summary = await enrichTrack(store, id, { ...(options.enrichmentOptions || {}), offline: options.enrichmentOptions?.offline ?? Boolean(options.offline) });
+      sendJson(res, 200, { ...summary, track: store.getTrack(id), extra: store.getMetadataExtra(id), explain: explainTrack(store, id) });
+      return;
+    }
+
+    if (pathname === '/api/enrichment/run' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const summary = await runEnrichmentBatch(store, {
+        ...(options.enrichmentOptions || {}),
+        offline: options.enrichmentOptions?.offline ?? Boolean(options.offline),
+        trackIds: Array.isArray(body.trackIds) ? body.trackIds : undefined,
+        limit: body.limit,
+        force: body.force === true,
+      });
+      sendJson(res, 200, { ...summary, status: enrichmentStatus(store) });
+      return;
+    }
+
+    if (pathname === '/api/enrichment/status' && method === 'GET') {
+      sendJson(res, 200, enrichmentStatus(store));
       return;
     }
 

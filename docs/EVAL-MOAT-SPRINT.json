@@ -1,0 +1,2147 @@
+{
+  "eval": "Galaxy Metadata Eval50",
+  "generatedAt": "2026-12-26T10:52:45.595Z",
+  "manifestExpectedRecordedAt": "2026-12-26T10:00:00.000Z",
+  "manifestSha256": "7ceac0e77f295a21094d3698fdb660af41171cdf1943c6f247c17a01b6425c64",
+  "schemaVersion": 6,
+  "modelLane": "none (deterministic rules + fixture official sources; no model, no live network)",
+  "costCents": 0,
+  "elapsedMs": 870,
+  "trackCount": 50,
+  "metrics": {
+    "titleAccuracy": {
+      "correct": 50,
+      "total": 50,
+      "pct": 100,
+      "target": 98
+    },
+    "artistAccuracy": {
+      "correct": 50,
+      "total": 50,
+      "pct": 100,
+      "target": 98
+    },
+    "titleArtistAccuracy": {
+      "correct": 100,
+      "total": 100,
+      "pct": 100,
+      "target": 98
+    },
+    "displayYearAccuracy": {
+      "correct": 49,
+      "total": 50,
+      "pct": 98,
+      "target": 95
+    },
+    "versionAccuracy": {
+      "correct": 50,
+      "total": 50,
+      "pct": 100,
+      "target": 90
+    },
+    "producerRecall": {
+      "found": 4,
+      "expected": 4,
+      "pct": 100,
+      "target": 80,
+      "tracksWithProducerSource": 3
+    },
+    "fabricatedFields": {
+      "count": 0,
+      "target": 0
+    },
+    "reviewRate": {
+      "queuedFields": 1,
+      "evaluatedFields": 300,
+      "pct": 0.3,
+      "targetMax": 25
+    },
+    "provenanceCoverage": {
+      "autofilledFields": 152,
+      "withAppliedProvenance": 152,
+      "pct": 100,
+      "target": 100,
+      "missing": []
+    },
+    "duplicateDetection": {
+      "correct": 2,
+      "expected": 2,
+      "pct": 100,
+      "falseDuplicates": 0
+    }
+  },
+  "deltas": [
+    {
+      "metric": "titleArtistAccuracy %",
+      "actual": 100,
+      "target": 98,
+      "operator": ">=",
+      "pass": true,
+      "delta": 2
+    },
+    {
+      "metric": "displayYearAccuracy %",
+      "actual": 98,
+      "target": 95,
+      "operator": ">=",
+      "pass": true,
+      "delta": 3
+    },
+    {
+      "metric": "versionAccuracy %",
+      "actual": 100,
+      "target": 90,
+      "operator": ">=",
+      "pass": true,
+      "delta": 10
+    },
+    {
+      "metric": "producerRecall %",
+      "actual": 100,
+      "target": 80,
+      "operator": ">=",
+      "pass": true,
+      "delta": 20
+    },
+    {
+      "metric": "fabricatedFields",
+      "actual": 0,
+      "target": 0,
+      "operator": "<=",
+      "pass": true,
+      "delta": 0
+    },
+    {
+      "metric": "reviewRate %",
+      "actual": 0.3,
+      "target": 25,
+      "operator": "<=",
+      "pass": true,
+      "delta": -24.7
+    },
+    {
+      "metric": "provenanceCoverage %",
+      "actual": 100,
+      "target": 100,
+      "operator": ">=",
+      "pass": true,
+      "delta": 0
+    }
+  ],
+  "byCategory": {
+    "unreleased_leak_dates": {
+      "count": 5,
+      "title": 5,
+      "artist": 5,
+      "displayYear": 4,
+      "version": 5,
+      "failures": 1
+    },
+    "featured": {
+      "count": 4,
+      "title": 4,
+      "artist": 4,
+      "displayYear": 4,
+      "version": 4,
+      "failures": 0
+    },
+    "compilations": {
+      "count": 3,
+      "title": 3,
+      "artist": 3,
+      "displayYear": 3,
+      "version": 3,
+      "failures": 0
+    },
+    "versions": {
+      "count": 8,
+      "title": 8,
+      "artist": 8,
+      "displayYear": 8,
+      "version": 8,
+      "failures": 0
+    },
+    "messy_youtube_names": {
+      "count": 6,
+      "title": 6,
+      "artist": 6,
+      "displayYear": 6,
+      "version": 6,
+      "failures": 0
+    },
+    "missing_covers": {
+      "count": 3,
+      "title": 3,
+      "artist": 3,
+      "displayYear": 3,
+      "version": 3,
+      "failures": 0
+    },
+    "duplicate_versions": {
+      "count": 4,
+      "title": 4,
+      "artist": 4,
+      "displayYear": 4,
+      "version": 4,
+      "failures": 0
+    },
+    "non_english": {
+      "count": 3,
+      "title": 3,
+      "artist": 3,
+      "displayYear": 3,
+      "version": 3,
+      "failures": 0
+    },
+    "explicit_clean": {
+      "count": 3,
+      "title": 3,
+      "artist": 3,
+      "displayYear": 3,
+      "version": 3,
+      "failures": 0
+    },
+    "samples": {
+      "count": 2,
+      "title": 2,
+      "artist": 2,
+      "displayYear": 2,
+      "version": 2,
+      "failures": 0
+    },
+    "producer_credits": {
+      "count": 3,
+      "title": 3,
+      "artist": 3,
+      "displayYear": 3,
+      "version": 3,
+      "failures": 0
+    },
+    "era": {
+      "count": 2,
+      "title": 2,
+      "artist": 2,
+      "displayYear": 2,
+      "version": 2,
+      "failures": 0
+    },
+    "wrong_embedded_year": {
+      "count": 4,
+      "title": 4,
+      "artist": 4,
+      "displayYear": 4,
+      "version": 4,
+      "failures": 0
+    }
+  },
+  "duplicateResults": [
+    {
+      "kind": "fingerprint",
+      "pair": [
+        30,
+        31
+      ],
+      "relation": "same_recording",
+      "found": true,
+      "detectedRelation": "same_recording"
+    },
+    {
+      "kind": "fuzzy",
+      "pair": [
+        30,
+        32
+      ],
+      "relation": "duplicate_candidate",
+      "found": true,
+      "detectedRelation": "duplicate_candidate"
+    }
+  ],
+  "falseDuplicates": [],
+  "failures": [
+    {
+      "id": 5,
+      "category": "unreleased_leak_dates",
+      "field": "displayYear",
+      "expected": 2022,
+      "actual": 2024,
+      "note": "leaked date sources differ by more than one year; must queue both citations and keep embedded year"
+    }
+  ],
+  "perTrack": [
+    {
+      "id": 1,
+      "category": "unreleased_leak_dates",
+      "trackId": 1,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "releaseStatus": true
+      },
+      "applied": [
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "recorded_date",
+        "leaked_date",
+        "uploaded_date",
+        "release_status",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 2,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Lost Signal",
+        "artist": "Nova Vale",
+        "album": "Vault Tapes",
+        "year": 2022,
+        "versionType": "studio",
+        "releaseStatus": "leaked",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 2,
+      "category": "unreleased_leak_dates",
+      "trackId": 2,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "releaseStatus": true
+      },
+      "applied": [
+        "version_type",
+        "release_status"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Lantern (Unreleased Snippet)",
+        "artist": "Ada Line",
+        "album": null,
+        "year": null,
+        "versionType": "unreleased",
+        "releaseStatus": "unreleased",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 3,
+      "category": "unreleased_leak_dates",
+      "trackId": 3,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "releaseStatus": true
+      },
+      "applied": [
+        "version_type",
+        "release_status"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Static Bloom (leak)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": 2020,
+        "versionType": "leak",
+        "releaseStatus": "leaked",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 4,
+      "category": "unreleased_leak_dates",
+      "trackId": 4,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "releaseStatus": true
+      },
+      "applied": [
+        "version_type",
+        "musicbrainz_recording_id",
+        "recorded_date",
+        "release_status",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 2,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Orbit Sketches 4",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": 2020,
+        "versionType": "studio",
+        "releaseStatus": "unreleased",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 5,
+      "category": "unreleased_leak_dates",
+      "trackId": 5,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": false,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type",
+        "release_status"
+      ],
+      "queued": [
+        "leaked_date"
+      ],
+      "rejected": 2,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": "leaked date sources differ by more than one year; must queue both citations and keep embedded year",
+      "final": {
+        "title": "Echo Chamber",
+        "artist": "Ada Line",
+        "album": null,
+        "year": 2024,
+        "versionType": "studio",
+        "releaseStatus": "leaked",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 6,
+      "category": "featured",
+      "trackId": 6,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "title",
+        "credits",
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Two of Us",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 7,
+      "category": "featured",
+      "trackId": 7,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "title",
+        "credits",
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Night Drive",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 8,
+      "category": "featured",
+      "trackId": 8,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "artist",
+        "credits",
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Slow Motion",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 9,
+      "category": "featured",
+      "trackId": 9,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "title",
+        "credits",
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 2,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Afterglow",
+        "artist": "The Lantern Set",
+        "album": "Afterglow",
+        "year": 2022,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 10,
+      "category": "compilations",
+      "trackId": 10,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "version_type",
+        "musicbrainz_recording_id",
+        "released_date",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Midnight Metro",
+        "artist": "Kai",
+        "album": "Late Night Compilation",
+        "year": 2020,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 11,
+      "category": "compilations",
+      "trackId": 11,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "version_type",
+        "musicbrainz_recording_id",
+        "released_date"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Neon Bus",
+        "artist": "Lune",
+        "album": "City Lights Vol. 2",
+        "year": 2020,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 12,
+      "category": "compilations",
+      "trackId": 12,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Last Train",
+        "artist": "Sol Reyes",
+        "album": "Night Atlas",
+        "year": 2023,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 13,
+      "category": "versions",
+      "trackId": 13,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "First Light (Live at Orion)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "live",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 14,
+      "category": "versions",
+      "trackId": 14,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "First Light - Remix",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "remix",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 15,
+      "category": "versions",
+      "trackId": 15,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "First Light (Acoustic)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "acoustic",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 16,
+      "category": "versions",
+      "trackId": 16,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "First Light (Demo)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "demo",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 17,
+      "category": "versions",
+      "trackId": 17,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "First Light (Remastered 2024)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "remaster",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 18,
+      "category": "versions",
+      "trackId": 18,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "First Light (Sped Up)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "sped_up",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 19,
+      "category": "versions",
+      "trackId": 19,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "First Light (Slowed + Reverb)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "slowed",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 20,
+      "category": "versions",
+      "trackId": 20,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "First Light (Instrumental)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "instrumental",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 21,
+      "category": "messy_youtube_names",
+      "trackId": 21,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "title",
+        "artist",
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 2,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "First Light",
+        "artist": "Nova Vale",
+        "album": "First Light",
+        "year": 2021,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 22,
+      "category": "messy_youtube_names",
+      "trackId": 22,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "title",
+        "artist",
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 2,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Paper Planes",
+        "artist": "Ada Line",
+        "album": "Night Atlas",
+        "year": 2020,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 23,
+      "category": "messy_youtube_names",
+      "trackId": 23,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "title",
+        "artist",
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 2,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Silver Thread",
+        "artist": "The Lantern Set",
+        "album": "Night Atlas",
+        "year": 2023,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 24,
+      "category": "messy_youtube_names",
+      "trackId": 24,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "title",
+        "artist",
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Low Gravity",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": 2021,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 25,
+      "category": "messy_youtube_names",
+      "trackId": 25,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "title",
+        "artist",
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Neon Bus",
+        "artist": "Lune",
+        "album": null,
+        "year": 2022,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 26,
+      "category": "messy_youtube_names",
+      "trackId": 26,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "title",
+        "artist",
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 2,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Afterglow",
+        "artist": "Sol Reyes",
+        "album": "Afterglow",
+        "year": 2022,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 27,
+      "category": "missing_covers",
+      "trackId": 27,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "cover"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Glass Hours",
+        "artist": "Nova Vale",
+        "album": "Glass Hours",
+        "year": 2021,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 28,
+      "category": "missing_covers",
+      "trackId": 28,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "cover"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Tidal Bloom",
+        "artist": "Ada Line",
+        "album": "Night Atlas",
+        "year": 2020,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 29,
+      "category": "missing_covers",
+      "trackId": 29,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type",
+        "musicbrainz_recording_id"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "No Cover Yet",
+        "artist": "Lune",
+        "album": null,
+        "year": null,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 30,
+      "category": "duplicate_versions",
+      "trackId": 30,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Paper Planes",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 31,
+      "category": "duplicate_versions",
+      "trackId": 31,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Paper Planes (copy)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 32,
+      "category": "duplicate_versions",
+      "trackId": 32,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Paper Planes",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 33,
+      "category": "duplicate_versions",
+      "trackId": 33,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Paper Planes - Live",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "live",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 34,
+      "category": "non_english",
+      "trackId": 34,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "title",
+        "credits",
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Été",
+        "artist": "Beyoncé",
+        "album": null,
+        "year": null,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 35,
+      "category": "non_english",
+      "trackId": 35,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "夜明け",
+        "artist": "坂本 龍一",
+        "album": null,
+        "year": 2018,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 36,
+      "category": "non_english",
+      "trackId": 36,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Café del Mar",
+        "artist": "Sigur Rós",
+        "album": "Ágætis",
+        "year": 2015,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 37,
+      "category": "explicit_clean",
+      "trackId": 37,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "explicit": true
+      },
+      "applied": [
+        "version_type",
+        "explicit"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Midnight Run (Explicit)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "explicit",
+        "releaseStatus": "unknown",
+        "explicit": 1,
+        "era": null
+      }
+    },
+    {
+      "id": 38,
+      "category": "explicit_clean",
+      "trackId": 38,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "explicit": true
+      },
+      "applied": [
+        "version_type",
+        "explicit"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Midnight Run (Clean)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "clean",
+        "releaseStatus": "unknown",
+        "explicit": 0,
+        "era": null
+      }
+    },
+    {
+      "id": 39,
+      "category": "explicit_clean",
+      "trackId": 39,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "explicit": true
+      },
+      "applied": [
+        "version_type",
+        "explicit"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Neon Bus (Dirty)",
+        "artist": "Lune",
+        "album": null,
+        "year": null,
+        "versionType": "explicit",
+        "releaseStatus": "unknown",
+        "explicit": 1,
+        "era": null
+      }
+    },
+    {
+      "id": 40,
+      "category": "samples",
+      "trackId": 40,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "First Light",
+        "artist": "Nova Vale",
+        "album": "First Light",
+        "year": 2021,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 41,
+      "category": "samples",
+      "trackId": 41,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Vault Song",
+        "artist": "Ada Line",
+        "album": null,
+        "year": 2021,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 42,
+      "category": "producer_credits",
+      "trackId": 42,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "title",
+        "credits",
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [
+          "Nova Sound"
+        ],
+        "found": [
+          "nova sound"
+        ],
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Low Gravity",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 43,
+      "category": "producer_credits",
+      "trackId": 43,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "title",
+        "credits",
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [
+          "Kai",
+          "Lune"
+        ],
+        "found": [
+          "kai",
+          "lune"
+        ],
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Paper Planes",
+        "artist": "Ada Line",
+        "album": null,
+        "year": null,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 44,
+      "category": "producer_credits",
+      "trackId": 44,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "title",
+        "credits",
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [
+          "Metro"
+        ],
+        "found": [
+          "metro"
+        ],
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Silent Echo",
+        "artist": "The Lantern Set",
+        "album": null,
+        "year": null,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 45,
+      "category": "era",
+      "trackId": 45,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true,
+        "era": true
+      },
+      "applied": [
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "era"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "First Light",
+        "artist": "Nova Vale",
+        "album": "First Light",
+        "year": 2021,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": "2020s"
+      }
+    },
+    {
+      "id": 46,
+      "category": "era",
+      "trackId": 46,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {},
+      "applied": [
+        "version_type"
+      ],
+      "queued": [],
+      "rejected": 1,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Old Tape",
+        "artist": "Lune",
+        "album": null,
+        "year": 1975,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 47,
+      "category": "wrong_embedded_year",
+      "trackId": 47,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 2,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Paper Planes",
+        "artist": "Ada Line",
+        "album": "Night Atlas",
+        "year": 2020,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 48,
+      "category": "wrong_embedded_year",
+      "trackId": 48,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 2,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": null,
+      "final": {
+        "title": "Silver Thread",
+        "artist": "The Lantern Set",
+        "album": "Night Atlas",
+        "year": 2023,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 49,
+      "category": "wrong_embedded_year",
+      "trackId": 49,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 2,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": "embedded year tag outranked by sourced release date; old tag stored as rejected alternative",
+      "final": {
+        "title": "Midnight Metro",
+        "artist": "Kai",
+        "album": "Late Night Compilation",
+        "year": 2020,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    },
+    {
+      "id": 50,
+      "category": "wrong_embedded_year",
+      "trackId": 50,
+      "checks": {
+        "title": true,
+        "artist": true,
+        "displayYear": true,
+        "version": true
+      },
+      "extraChecks": {
+        "album": true
+      },
+      "applied": [
+        "version_type",
+        "album",
+        "musicbrainz_recording_id",
+        "released_date",
+        "year"
+      ],
+      "queued": [],
+      "rejected": 2,
+      "producers": {
+        "expected": [],
+        "found": null,
+        "fabricated": []
+      },
+      "fabricated": [],
+      "expectedReview": "embedded year tag outranked by sourced release date; old tag stored as rejected alternative",
+      "final": {
+        "title": "Tidal Bloom",
+        "artist": "Ada Line",
+        "album": "Night Atlas",
+        "year": 2020,
+        "versionType": "studio",
+        "releaseStatus": "unknown",
+        "explicit": null,
+        "era": null
+      }
+    }
+  ]
+}

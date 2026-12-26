@@ -13,6 +13,7 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { createGalaxyServer } from '../server/index.mjs';
 import { FIXTURES, ROOT, apiClient, createFakeYtDlp, fixturePath, importFixtureSet, tempDir } from '../tests/helpers.mjs';
+import { applyFieldWithProvenance, recordRejected } from '../server/provenance.mjs';
 
 process.env.GALAXY_OFFLINE = '1';
 
@@ -232,10 +233,33 @@ async function capturePopulated(context, baseUrl, label) {
   await page.waitForSelector('[data-testid="metadata-dialog"]');
   await page.waitForTimeout(500);
   await shot(page, `${label}-metadata-editor`);
-  // Library knowledge empty states (schema v6) further down the dialog.
+  // Library knowledge further down the dialog.
   await page.locator('[data-testid="metadata-extra"]').scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
   await shot(page, `${label}-track-details`);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
+
+  // Explain drawer on an enriched track with a citation and a rejected alternative.
+  await open(page, baseUrl, '/', '[data-testid="library-count"]');
+  await page.waitForFunction(() => document.querySelector('[data-testid="library-count"]')?.textContent === '13 tracks', null, { timeout: 15000 });
+  const afterglowRow = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'Afterglow' }).first();
+  await afterglowRow.scrollIntoViewIfNeeded();
+  const afterglowId = await afterglowRow.getAttribute('data-track-id');
+  await afterglowRow.locator(`[data-testid="track-menu-${afterglowId}"]`).click();
+  await page.getByRole('menuitem', { name: 'Edit metadata' }).click();
+  await page.waitForSelector('[data-testid="metadata-dialog"]');
+  await page.waitForSelector('[data-testid="completeness-score"]', { timeout: 10000 });
+  await page.locator('[data-testid="metadata-extra"]').scrollIntoViewIfNeeded();
+  await page.waitForSelector('[data-testid="explain-field-leaked_date"]', { timeout: 10000 });
+  await page.locator('[data-testid="explain-field-leaked_date"]').click();
+  await page.waitForSelector('[data-testid="explain-drawer"]');
+  await page.locator('[data-testid="explain-drawer"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await page.evaluate((offset) => window.scrollBy(0, -offset), isMobile ? 156 : 10);
+  await page.waitForTimeout(450);
+  await shot(page, `${label}-explain-drawer`);
+  await page.locator('[data-testid="explain-close"]').click();
+  await page.waitForSelector('[data-testid="explain-drawer"]', { state: 'detached' });
   await page.getByRole('button', { name: 'Cancel' }).click();
   await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
 
@@ -419,6 +443,78 @@ async function main() {
   assert.equal(resolvedLyrics.status, 200);
   assert.equal(resolvedLyrics.body.source, 'sidecar');
   assert.equal(resolvedLyrics.body.synced.length, 5);
+
+  // Slice 2 provenance for the explain drawer: leaked date with citation, year rule, rejected alternative.
+  const afterglow = trackByTitle('Afterglow');
+  const retrievedAt = '2026-12-26T10:00:00.000Z';
+  applyFieldWithProvenance(app.store, afterglow.id, {
+    field: 'leaked_date',
+    value: '2022',
+    candidate: {
+      sourceType: 'musicbrainz',
+      sourceName: 'MusicBrainz',
+      sourceUrl: 'https://musicbrainz.org/recording/shot-afterglow',
+      evidenceTier: 'structured',
+      confidence: 92,
+      quote: 'First circulated in 2022 per MusicBrainz annotation',
+      retrievedAt,
+    },
+    confidence: 92,
+    note: 'leaked date from official structured source',
+  });
+  recordRejected(app.store, {
+    trackId: afterglow.id,
+    field: 'leaked_date',
+    value: '2025',
+    sourceType: 'musicbrainz',
+    sourceName: 'Wikipedia',
+    evidenceTier: 'reference',
+    confidence: 60,
+    quote: 'Leaked 2025 per article',
+    reason: 'date_conflict_over_one_year',
+  });
+  applyFieldWithProvenance(app.store, afterglow.id, {
+    field: 'year',
+    value: 2022,
+    candidate: {
+      sourceType: 'deterministic_rule',
+      sourceName: 'Display year rule (leaked)',
+      sourceUrl: null,
+      evidenceTier: 'structured',
+      confidence: 90,
+      quote: 'Display year from leaked date: 2022',
+      retrievedAt,
+    },
+    confidence: 90,
+    note: 'display year cache from dates',
+  });
+
+  // Review queue citation example: a low-confidence genre candidate with its official source.
+  app.store.createReview({
+    trackId: trackByTitle('Salt Air').id,
+    kind: 'enrichment',
+    confidence: 80,
+    current: { genre: trackByTitle('Salt Air').genre },
+    candidate: { genre: 'Dream Pop' },
+    candidates: [
+      {
+        field: 'genre',
+        value: 'Dream Pop',
+        source: 'MusicBrainz',
+        sourceType: 'musicbrainz',
+        url: 'https://musicbrainz.org/release-group/shot-rg-salt-air',
+        quote: 'Genres: Dream Pop, Shoegaze',
+        evidenceTier: 'structured',
+        confidence: 80,
+        retrievedAt,
+      },
+    ],
+  });
+
+  // Run the real offline enrichment batch so Settings shows jobs and provenance rows exist.
+  const enrichmentRun = await api.post('/api/enrichment/run', {});
+  assert.equal(enrichmentRun.status, 200);
+  assert.ok(enrichmentRun.body.processed >= 13, `enrichment processed ${enrichmentRun.body.processed} tracks`);
 
   // Two liked tracks so Liked Songs has real content.
   for (const title of ['First Light', 'Salt Air']) {

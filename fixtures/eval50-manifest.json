@@ -1,0 +1,1484 @@
+{
+  "name": "Galaxy Metadata Eval50",
+  "recordedAt": "2026-12-26T10:00:00.000Z",
+  "note": "Expected values recorded before the rules were tuned against them. Official source responses are fixture data in this manifest (labeled fixture, not live network). Unknown correct answers are marked in expected.unknown.",
+  "mbUrl": "https://musicbrainz.org/recording/",
+  "entries": [
+    {
+      "id": 1,
+      "category": "unreleased_leak_dates",
+      "track": {
+        "title": "Lost Signal",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": 2024,
+        "originalName": "lost_signal_2024.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e1",
+              "title": "Lost Signal",
+              "artist": "Nova Vale",
+              "album": "Vault Tapes",
+              "year": null,
+              "score": 96,
+              "source": "MusicBrainz"
+            }
+          ],
+          "dates": {
+            "recorded": {
+              "value": "2021",
+              "citation": {
+                "source": "MusicBrainz",
+                "url": "https://musicbrainz.org/recording/mb-e1",
+                "quote": "Recorded 2021"
+              }
+            },
+            "leaked": {
+              "value": "2022",
+              "citation": {
+                "source": "MusicBrainz",
+                "url": "https://musicbrainz.org/recording/mb-e1",
+                "quote": "First circulated 2022"
+              }
+            },
+            "uploaded": {
+              "value": "2024",
+              "citation": {
+                "source": "YouTube upload metadata",
+                "url": "https://www.youtube.com/watch?v=e1",
+                "quote": "Uploaded 2024"
+              }
+            }
+          },
+          "releaseStatus": "leaked"
+        }
+      },
+      "expected": {
+        "title": "Lost Signal",
+        "artist": "Nova Vale",
+        "displayYear": 2022,
+        "versionType": "studio",
+        "releaseStatus": "leaked",
+        "unknown": [
+          "genre"
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "category": "unreleased_leak_dates",
+      "track": {
+        "title": "Lantern (Unreleased Snippet)",
+        "artist": "Ada Line",
+        "album": null,
+        "year": null,
+        "originalName": "ada_line_lantern_snippet.m4a"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Lantern (Unreleased Snippet)",
+        "artist": "Ada Line",
+        "displayYear": null,
+        "versionType": "unreleased",
+        "releaseStatus": "unreleased",
+        "unknown": [
+          "album",
+          "displayYear"
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "category": "unreleased_leak_dates",
+      "track": {
+        "title": "Static Bloom (leak)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": 2020,
+        "originalName": "static bloom leak.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Static Bloom (leak)",
+        "artist": "Nova Vale",
+        "displayYear": 2020,
+        "versionType": "leak",
+        "releaseStatus": "leaked",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "category": "unreleased_leak_dates",
+      "track": {
+        "title": "Orbit Sketches 4",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": 2023,
+        "originalName": "orbit sketches 4.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e4",
+              "title": "Orbit Sketches 4",
+              "artist": "Nova Vale",
+              "album": null,
+              "year": null,
+              "score": 95,
+              "source": "MusicBrainz"
+            }
+          ],
+          "dates": {
+            "recorded": {
+              "value": "2020",
+              "citation": {
+                "source": "MusicBrainz",
+                "url": "https://musicbrainz.org/recording/mb-e4",
+                "quote": "Recorded 2020"
+              }
+            }
+          },
+          "releaseStatus": "unreleased"
+        }
+      },
+      "expected": {
+        "title": "Orbit Sketches 4",
+        "artist": "Nova Vale",
+        "displayYear": 2020,
+        "versionType": "studio",
+        "releaseStatus": "unreleased",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "category": "unreleased_leak_dates",
+      "track": {
+        "title": "Echo Chamber",
+        "artist": "Ada Line",
+        "album": null,
+        "year": 2024,
+        "originalName": "echo chamber.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [],
+          "dates": {
+            "leaked": {
+              "value": "2022",
+              "citation": {
+                "source": "MusicBrainz",
+                "url": "https://musicbrainz.org/r/e5",
+                "quote": "Leaked 2022 per MusicBrainz"
+              },
+              "alternatives": [
+                {
+                  "value": "2025",
+                  "citation": {
+                    "source": "Wikipedia",
+                    "url": "https://en.wikipedia.org/wiki/Echo_Chamber",
+                    "quote": "Leaked 2025 per article"
+                  }
+                }
+              ]
+            }
+          },
+          "releaseStatus": "leaked"
+        }
+      },
+      "expected": {
+        "title": "Echo Chamber",
+        "artist": "Ada Line",
+        "displayYear": 2022,
+        "versionType": "studio",
+        "review": "leaked date sources differ by more than one year; must queue both citations and keep embedded year"
+      }
+    },
+    {
+      "id": 6,
+      "category": "featured",
+      "track": {
+        "title": "Two of Us (feat. Ada Line)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "two of us.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Two of Us",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "studio",
+        "featured": [
+          "Ada Line"
+        ],
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "category": "featured",
+      "track": {
+        "title": "Night Drive ft. Kai & Lune",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "night drive.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Night Drive",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "studio",
+        "featured": [
+          "Kai",
+          "Lune"
+        ],
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "category": "featured",
+      "track": {
+        "title": "Slow Motion",
+        "artist": "Nova Vale feat. Ada Line",
+        "album": null,
+        "year": null,
+        "originalName": "slow motion.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Slow Motion",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "studio",
+        "featured": [
+          "Ada Line"
+        ],
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "category": "featured",
+      "track": {
+        "title": "Afterglow (feat. Sol Reyes)",
+        "artist": "The Lantern Set",
+        "album": null,
+        "year": 2021,
+        "originalName": "afterglow.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e9",
+              "title": "Afterglow",
+              "artist": "The Lantern Set",
+              "album": "Afterglow",
+              "year": 2022,
+              "score": 96,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "Afterglow",
+        "artist": "The Lantern Set",
+        "album": "Afterglow",
+        "displayYear": 2022,
+        "versionType": "studio",
+        "featured": [
+          "Sol Reyes"
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "category": "compilations",
+      "track": {
+        "title": "Midnight Metro",
+        "artist": "Kai",
+        "album": "Late Night Compilation",
+        "year": null,
+        "originalName": "midnight metro.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e10",
+              "title": "Midnight Metro",
+              "artist": "Kai",
+              "album": "Late Night Compilation",
+              "year": 2020,
+              "score": 92,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "Midnight Metro",
+        "artist": "Kai",
+        "album": "Late Night Compilation",
+        "displayYear": 2020,
+        "versionType": "studio"
+      }
+    },
+    {
+      "id": 11,
+      "category": "compilations",
+      "track": {
+        "title": "Neon Bus",
+        "artist": "Lune",
+        "album": "City Lights Vol. 2",
+        "year": 2020,
+        "originalName": "neon bus.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e11",
+              "title": "Neon Bus",
+              "artist": "Lune",
+              "album": "City Lights Vol. 2",
+              "year": 2020,
+              "score": 94,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "Neon Bus",
+        "artist": "Lune",
+        "album": "City Lights Vol. 2",
+        "displayYear": 2020,
+        "versionType": "studio"
+      }
+    },
+    {
+      "id": 12,
+      "category": "compilations",
+      "track": {
+        "title": "Last Train",
+        "artist": "Sol Reyes",
+        "album": null,
+        "year": null,
+        "originalName": "last train.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e12",
+              "title": "Last Train",
+              "artist": "Sol Reyes",
+              "album": "Night Atlas",
+              "year": 2023,
+              "score": 91,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "Last Train",
+        "artist": "Sol Reyes",
+        "album": "Night Atlas",
+        "displayYear": 2023,
+        "versionType": "studio"
+      }
+    },
+    {
+      "id": 13,
+      "category": "versions",
+      "track": {
+        "title": "First Light (Live at Orion)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "first light live.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "First Light (Live at Orion)",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "live",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "category": "versions",
+      "track": {
+        "title": "First Light - Remix",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "first light remix.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "First Light - Remix",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "remix",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 15,
+      "category": "versions",
+      "track": {
+        "title": "First Light (Acoustic)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "first light acoustic.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "First Light (Acoustic)",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "acoustic",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 16,
+      "category": "versions",
+      "track": {
+        "title": "First Light (Demo)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "first light demo.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "First Light (Demo)",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "demo",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 17,
+      "category": "versions",
+      "track": {
+        "title": "First Light (Remastered 2024)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "first light remastered.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "First Light (Remastered 2024)",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "remaster",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 18,
+      "category": "versions",
+      "track": {
+        "title": "First Light (Sped Up)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "first light sped up.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "First Light (Sped Up)",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "sped_up",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 19,
+      "category": "versions",
+      "track": {
+        "title": "First Light (Slowed + Reverb)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "first light slowed.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "First Light (Slowed + Reverb)",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "slowed",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 20,
+      "category": "versions",
+      "track": {
+        "title": "First Light (Instrumental)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "first light instrumental.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "First Light (Instrumental)",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "instrumental",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 21,
+      "category": "messy_youtube_names",
+      "track": {
+        "title": "Nova Vale - First Light (Official Video) [HD]",
+        "artist": "Unknown artist",
+        "album": null,
+        "year": 2024,
+        "originalName": "Nova_Vale_-_First_Light_(Official_Video)_[HD].mp4",
+        "sourceType": "youtube"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e21",
+              "title": "First Light",
+              "artist": "Nova Vale",
+              "album": "First Light",
+              "year": 2021,
+              "score": 96,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "First Light",
+        "artist": "Nova Vale",
+        "album": "First Light",
+        "displayYear": 2021,
+        "versionType": "studio"
+      }
+    },
+    {
+      "id": 22,
+      "category": "messy_youtube_names",
+      "track": {
+        "title": "Ada Line - Paper Planes | AdaLineVEVO - Topic",
+        "artist": "Unknown artist",
+        "album": null,
+        "year": 2023,
+        "originalName": "Ada_Line_-_Paper_Planes_|_AdaLineVEVO_-_Topic.mp3",
+        "sourceType": "youtube"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e22",
+              "title": "Paper Planes",
+              "artist": "Ada Line",
+              "album": "Night Atlas",
+              "year": 2020,
+              "score": 94,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "Paper Planes",
+        "artist": "Ada Line",
+        "album": "Night Atlas",
+        "displayYear": 2020,
+        "versionType": "studio"
+      }
+    },
+    {
+      "id": 23,
+      "category": "messy_youtube_names",
+      "track": {
+        "title": "05 - The Lantern Set - Silver Thread (Lyric Video) [HD]",
+        "artist": "Unknown artist",
+        "album": null,
+        "year": 2022,
+        "originalName": "05 - The Lantern Set - Silver Thread (Lyric Video) [HD].mp3",
+        "sourceType": "youtube"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e23",
+              "title": "Silver Thread",
+              "artist": "The Lantern Set",
+              "album": "Night Atlas",
+              "year": 2023,
+              "score": 95,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "Silver Thread",
+        "artist": "The Lantern Set",
+        "album": "Night Atlas",
+        "displayYear": 2023,
+        "versionType": "studio"
+      }
+    },
+    {
+      "id": 24,
+      "category": "messy_youtube_names",
+      "track": {
+        "title": "Nova Vale - Low Gravity (Official Audio)",
+        "artist": "Unknown artist",
+        "album": null,
+        "year": 2021,
+        "originalName": "Nova Vale - Low Gravity (Official Audio).mp3",
+        "sourceType": "youtube"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Low Gravity",
+        "artist": "Nova Vale",
+        "displayYear": 2021,
+        "versionType": "studio",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 25,
+      "category": "messy_youtube_names",
+      "track": {
+        "title": "Lune - Neon Bus (Visualizer)",
+        "artist": "Unknown artist",
+        "album": null,
+        "year": 2022,
+        "originalName": "Lune - Neon Bus (Visualizer).mp3",
+        "sourceType": "youtube"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Neon Bus",
+        "artist": "Lune",
+        "displayYear": 2022,
+        "versionType": "studio",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 26,
+      "category": "messy_youtube_names",
+      "track": {
+        "title": "Sol_Reyes_-_Afterglow_Official_Lyric_Video_1080p",
+        "artist": "Unknown artist",
+        "album": null,
+        "year": 2020,
+        "originalName": "Sol_Reyes_-_Afterglow_Official_Lyric_Video_1080p.mp3",
+        "sourceType": "youtube"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e26",
+              "title": "Afterglow",
+              "artist": "Sol Reyes",
+              "album": "Afterglow",
+              "year": 2022,
+              "score": 93,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "Afterglow",
+        "artist": "Sol Reyes",
+        "album": "Afterglow",
+        "displayYear": 2022,
+        "versionType": "studio"
+      }
+    },
+    {
+      "id": 27,
+      "category": "missing_covers",
+      "track": {
+        "title": "Glass Hours",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": 2021,
+        "originalName": "glass hours.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e27",
+              "title": "Glass Hours",
+              "artist": "Nova Vale",
+              "album": "Glass Hours",
+              "year": 2021,
+              "score": 95,
+              "releaseGroupId": "rg-27",
+              "coverUrl": "https://coverartarchive.org/release-group/rg-27/front-500",
+              "source": "MusicBrainz"
+            }
+          ]
+        },
+        "coverBytes": true
+      },
+      "expected": {
+        "title": "Glass Hours",
+        "artist": "Nova Vale",
+        "album": "Glass Hours",
+        "displayYear": 2021,
+        "versionType": "studio",
+        "cover": true
+      }
+    },
+    {
+      "id": 28,
+      "category": "missing_covers",
+      "track": {
+        "title": "Tidal Bloom",
+        "artist": "Ada Line",
+        "album": null,
+        "year": 2020,
+        "originalName": "tidal bloom.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e28",
+              "title": "Tidal Bloom",
+              "artist": "Ada Line",
+              "album": "Night Atlas",
+              "year": 2020,
+              "score": 95,
+              "releaseGroupId": "rg-28",
+              "coverUrl": "https://coverartarchive.org/release-group/rg-28/front-500",
+              "source": "MusicBrainz"
+            }
+          ]
+        },
+        "coverBytes": true
+      },
+      "expected": {
+        "title": "Tidal Bloom",
+        "artist": "Ada Line",
+        "album": "Night Atlas",
+        "displayYear": 2020,
+        "versionType": "studio",
+        "cover": true
+      }
+    },
+    {
+      "id": 29,
+      "category": "missing_covers",
+      "track": {
+        "title": "No Cover Yet",
+        "artist": "Lune",
+        "album": null,
+        "year": null,
+        "originalName": "no cover yet.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e29",
+              "title": "No Cover Yet",
+              "artist": "Lune",
+              "album": null,
+              "year": null,
+              "score": 95,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "No Cover Yet",
+        "artist": "Lune",
+        "displayYear": null,
+        "versionType": "studio",
+        "cover": false,
+        "unknown": [
+          "cover",
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 30,
+      "category": "duplicate_versions",
+      "track": {
+        "title": "Paper Planes",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "paper planes.mp3",
+        "durationMs": 200000,
+        "fileHash": "dupe-hash-a",
+        "sourceHash": "dupe-src-a",
+        "musicbrainzRecordingId": "mb-shared"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Paper Planes",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "studio",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 31,
+      "category": "duplicate_versions",
+      "track": {
+        "title": "Paper Planes (copy)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "paper planes copy.mp3",
+        "durationMs": 200500,
+        "fileHash": "dupe-hash-b",
+        "sourceHash": "dupe-src-b",
+        "musicbrainzRecordingId": "mb-shared"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Paper Planes (copy)",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "studio",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 32,
+      "category": "duplicate_versions",
+      "track": {
+        "title": "Paper Planes",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "paper planes 2.mp3",
+        "durationMs": 201000,
+        "fileHash": "dupe-hash-c",
+        "sourceHash": "dupe-src-c"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Paper Planes",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "studio",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 33,
+      "category": "duplicate_versions",
+      "track": {
+        "title": "Paper Planes - Live",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "paper planes live.mp3",
+        "durationMs": 260000,
+        "fileHash": "dupe-hash-d",
+        "sourceHash": "dupe-src-d"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Paper Planes - Live",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "live",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 34,
+      "category": "non_english",
+      "track": {
+        "title": "Été (feat. Léa)",
+        "artist": "Beyoncé",
+        "album": null,
+        "year": null,
+        "originalName": "ete.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Été",
+        "artist": "Beyoncé",
+        "displayYear": null,
+        "versionType": "studio",
+        "featured": [
+          "Léa"
+        ],
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 35,
+      "category": "non_english",
+      "track": {
+        "title": "夜明け",
+        "artist": "坂本 龍一",
+        "album": null,
+        "year": 2018,
+        "originalName": "yoake.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "夜明け",
+        "artist": "坂本 龍一",
+        "displayYear": 2018,
+        "versionType": "studio",
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 36,
+      "category": "non_english",
+      "track": {
+        "title": "Café del Mar",
+        "artist": "Sigur Rós",
+        "album": null,
+        "year": null,
+        "originalName": "cafe del mar.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e36",
+              "title": "Café del Mar",
+              "artist": "Sigur Rós",
+              "album": "Ágætis",
+              "year": 2015,
+              "score": 95,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "Café del Mar",
+        "artist": "Sigur Rós",
+        "album": "Ágætis",
+        "displayYear": 2015,
+        "versionType": "studio"
+      }
+    },
+    {
+      "id": 37,
+      "category": "explicit_clean",
+      "track": {
+        "title": "Midnight Run (Explicit)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "midnight run explicit.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Midnight Run (Explicit)",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "explicit",
+        "explicit": true,
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 38,
+      "category": "explicit_clean",
+      "track": {
+        "title": "Midnight Run (Clean)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "midnight run clean.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Midnight Run (Clean)",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "clean",
+        "explicit": false,
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 39,
+      "category": "explicit_clean",
+      "track": {
+        "title": "Neon Bus (Dirty)",
+        "artist": "Lune",
+        "album": null,
+        "year": null,
+        "originalName": "neon bus dirty.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Neon Bus (Dirty)",
+        "artist": "Lune",
+        "displayYear": null,
+        "versionType": "explicit",
+        "explicit": true,
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 40,
+      "category": "samples",
+      "track": {
+        "title": "First Light",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": 2021,
+        "originalName": "first light.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e40",
+              "title": "First Light",
+              "artist": "Nova Vale",
+              "album": "First Light",
+              "year": 2021,
+              "score": 96,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "First Light",
+        "artist": "Nova Vale",
+        "album": "First Light",
+        "displayYear": 2021,
+        "versionType": "studio",
+        "unknown": [
+          "samples"
+        ]
+      }
+    },
+    {
+      "id": 41,
+      "category": "samples",
+      "track": {
+        "title": "Vault Song",
+        "artist": "Ada Line",
+        "album": null,
+        "year": 2021,
+        "originalName": "vault song.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Vault Song",
+        "artist": "Ada Line",
+        "displayYear": 2021,
+        "versionType": "studio",
+        "unknown": [
+          "album",
+          "samples"
+        ]
+      }
+    },
+    {
+      "id": 42,
+      "category": "producer_credits",
+      "track": {
+        "title": "Low Gravity (Prod. by Nova Sound)",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": null,
+        "originalName": "low gravity.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Low Gravity",
+        "artist": "Nova Vale",
+        "displayYear": null,
+        "versionType": "studio",
+        "producers": [
+          "Nova Sound"
+        ],
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 43,
+      "category": "producer_credits",
+      "track": {
+        "title": "Paper Planes [prod. by Kai & Lune]",
+        "artist": "Ada Line",
+        "album": null,
+        "year": null,
+        "originalName": "paper planes prod.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Paper Planes",
+        "artist": "Ada Line",
+        "displayYear": null,
+        "versionType": "studio",
+        "producers": [
+          "Kai",
+          "Lune"
+        ],
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 44,
+      "category": "producer_credits",
+      "track": {
+        "title": "Silent Echo prod. by Metro",
+        "artist": "The Lantern Set",
+        "album": null,
+        "year": null,
+        "originalName": "silent echo.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Silent Echo",
+        "artist": "The Lantern Set",
+        "displayYear": null,
+        "versionType": "studio",
+        "producers": [
+          "Metro"
+        ],
+        "unknown": [
+          "album"
+        ]
+      }
+    },
+    {
+      "id": 45,
+      "category": "era",
+      "track": {
+        "title": "First Light",
+        "artist": "Nova Vale",
+        "album": null,
+        "year": 2021,
+        "originalName": "first light era.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e45",
+              "title": "First Light",
+              "artist": "Nova Vale",
+              "album": "First Light",
+              "year": 2021,
+              "score": 96,
+              "source": "MusicBrainz"
+            }
+          ],
+          "era": {
+            "value": "2020s",
+            "citation": {
+              "source": "MusicBrainz",
+              "url": "https://musicbrainz.org/recording/mb-e45",
+              "quote": "First release 2021, 2020s era"
+            }
+          }
+        }
+      },
+      "expected": {
+        "title": "First Light",
+        "artist": "Nova Vale",
+        "album": "First Light",
+        "displayYear": 2021,
+        "versionType": "studio",
+        "era": "2020s"
+      }
+    },
+    {
+      "id": 46,
+      "category": "era",
+      "track": {
+        "title": "Old Tape",
+        "artist": "Lune",
+        "album": null,
+        "year": 1975,
+        "originalName": "old tape.mp3"
+      },
+      "sources": {},
+      "expected": {
+        "title": "Old Tape",
+        "artist": "Lune",
+        "displayYear": 1975,
+        "versionType": "studio",
+        "unknown": [
+          "album",
+          "era"
+        ]
+      }
+    },
+    {
+      "id": 47,
+      "category": "wrong_embedded_year",
+      "track": {
+        "title": "Paper Planes",
+        "artist": "Ada Line",
+        "album": null,
+        "year": 2019,
+        "originalName": "paper planes w1.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e47",
+              "title": "Paper Planes",
+              "artist": "Ada Line",
+              "album": "Night Atlas",
+              "year": 2020,
+              "score": 95,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "Paper Planes",
+        "artist": "Ada Line",
+        "album": "Night Atlas",
+        "displayYear": 2020,
+        "versionType": "studio"
+      }
+    },
+    {
+      "id": 48,
+      "category": "wrong_embedded_year",
+      "track": {
+        "title": "Silver Thread",
+        "artist": "The Lantern Set",
+        "album": null,
+        "year": 2022,
+        "originalName": "silver thread w2.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e48",
+              "title": "Silver Thread",
+              "artist": "The Lantern Set",
+              "album": "Night Atlas",
+              "year": 2023,
+              "score": 95,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "Silver Thread",
+        "artist": "The Lantern Set",
+        "album": "Night Atlas",
+        "displayYear": 2023,
+        "versionType": "studio"
+      }
+    },
+    {
+      "id": 49,
+      "category": "wrong_embedded_year",
+      "track": {
+        "title": "Midnight Metro",
+        "artist": "Kai",
+        "album": null,
+        "year": 2015,
+        "originalName": "midnight metro w3.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e49",
+              "title": "Midnight Metro",
+              "artist": "Kai",
+              "album": "Late Night Compilation",
+              "year": 2020,
+              "score": 95,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "Midnight Metro",
+        "artist": "Kai",
+        "album": "Late Night Compilation",
+        "displayYear": 2020,
+        "versionType": "studio",
+        "review": "embedded year tag outranked by sourced release date; old tag stored as rejected alternative"
+      }
+    },
+    {
+      "id": 50,
+      "category": "wrong_embedded_year",
+      "track": {
+        "title": "Tidal Bloom",
+        "artist": "Ada Line",
+        "album": null,
+        "year": 2024,
+        "originalName": "tidal bloom w4.mp3"
+      },
+      "sources": {
+        "musicbrainz": {
+          "ok": true,
+          "recordings": [
+            {
+              "recordingId": "mb-e50",
+              "title": "Tidal Bloom",
+              "artist": "Ada Line",
+              "album": "Night Atlas",
+              "year": 2020,
+              "score": 95,
+              "source": "MusicBrainz"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "title": "Tidal Bloom",
+        "artist": "Ada Line",
+        "album": "Night Atlas",
+        "displayYear": 2020,
+        "versionType": "studio",
+        "review": "embedded year tag outranked by sourced release date; old tag stored as rejected alternative"
+      }
+    }
+  ],
+  "expectedDuplicates": [
+    {
+      "kind": "fingerprint",
+      "pair": [
+        30,
+        31
+      ],
+      "relation": "same_recording"
+    },
+    {
+      "kind": "fuzzy",
+      "pair": [
+        30,
+        32
+      ],
+      "relation": "duplicate_candidate"
+    }
+  ]
+}

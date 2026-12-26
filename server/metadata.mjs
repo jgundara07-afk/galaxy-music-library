@@ -5,6 +5,9 @@ import { AppError } from './errors.mjs';
 import { moveFileSync, safeUnlink } from './fsUtil.mjs';
 import { parsePositiveInt, parseYear } from './text.mjs';
 import { generateThumbnails, probeMedia, randomId, retagAudio, sha256File } from './tools.mjs';
+import { applyReviewedCandidate, recordUserEditFields } from './provenance.mjs';
+import { RELEASE_STATUSES, VERSION_TYPES } from './db.mjs';
+import { normalizeDate } from './rules.mjs';
 
 const MAX_COVER_BYTES = 8 * 1024 * 1024;
 export const MAX_BATCH_TRACKS = 200;
@@ -388,6 +391,16 @@ export class MetadataService {
             this.store.updateTrackAfterRetag(track.id, { fileHash: newHash, sizeBytes: newSize, bitrate: newBitrate });
           }
           this.store.addUndoEntry({ batchId, trackId: track.id, backupPath, prior, after, source });
+          // Every user edit writes user-tier provenance so enrichment never overwrites it.
+          const editFields = Object.fromEntries(diff.map((entry) => [entry.field, entry.to]));
+          if (Object.keys(editFields).length > 0) {
+            recordUserEditFields(this.store, track.id, editFields, {
+              source,
+              batchId,
+              backupPath,
+              sourceName: source === 'mcp' ? 'Agent edit via MCP' : source === 'review' ? 'Review queue edit' : 'Manual edit in Galaxy',
+            });
+          }
         });
       } catch (error) {
         // Roll the file back if the database write failed.
@@ -495,6 +508,7 @@ export class MetadataService {
     const review = this.store.getReview(reviewId);
     if (!review) throw new AppError('review_not_found', 'That review item no longer exists.', { status: 404, recovery: 'Go back to the review queue.' });
     if (review.status !== 'pending') throw new AppError('review_resolved', 'That review item was already handled.', { status: 409, recovery: 'Refresh the review queue.' });
+    const sourceFields = { ...(review.candidate || {}), ...(overrideFields || {}) };
     const changes = {};
     for (const key of METADATA_FIELDS) {
       const value = overrideFields && overrideFields[key] !== undefined ? overrideFields[key] : review.candidate[key];
@@ -503,11 +517,32 @@ export class MetadataService {
       const validated = validatePartialChanges({ [key]: value });
       changes[key] = validated[key];
     }
-    if (Object.keys(changes).length === 0) {
+    // Extra schema v6 fields (distinct dates, version, release status) from enrichment reviews.
+    const extraChanges = {};
+    for (const [key, raw] of Object.entries(sourceFields)) {
+      if (METADATA_FIELDS.includes(key)) continue;
+      if (key.endsWith('_date')) {
+        const value = normalizeDate(raw);
+        if (value) extraChanges[key] = value;
+        continue;
+      }
+      if (key === 'release_status' && RELEASE_STATUSES.includes(raw)) extraChanges[key] = raw;
+      else if (key === 'version_type' && VERSION_TYPES.includes(raw)) extraChanges[key] = raw;
+      else if (['era', 'subgenre', 'language', 'musical_key', 'explicit', 'bpm', 'energy', 'danceability', 'valence', 'loudness_lufs'].includes(key)) extraChanges[key] = raw;
+    }
+    if (Object.keys(changes).length === 0 && Object.keys(extraChanges).length === 0) {
       throw new AppError('no_changes', 'This review item has no suggested changes.', { recovery: 'Edit the track by hand instead.' });
     }
-    const result = await this.applyToTrack(review.trackId, changes, { source: 'review', confidence: 100, needsReview: false });
-    this.store.resolveReview(review.id, 'accepted', changes);
+    const appliedChanges = { ...changes, ...extraChanges };
+    let result = { trackId: review.trackId, changed: false, diff: [], track: this.store.getTrack(review.trackId) };
+    if (Object.keys(changes).length > 0) {
+      result = await this.applyToTrack(review.trackId, changes, { source: 'review', confidence: 100, needsReview: false });
+    }
+    if (Object.keys(extraChanges).length > 0) {
+      const extraResult = applyReviewedCandidate(this.store, review.trackId, extraChanges, review.candidates || []);
+      result = { ...result, changed: result.changed || extraResult.changed, track: this.store.getTrack(review.trackId) };
+    }
+    this.store.resolveReview(review.id, 'accepted', appliedChanges);
     return result;
   }
 

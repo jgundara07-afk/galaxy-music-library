@@ -202,13 +202,22 @@ export interface ReviewCandidateSummary {
   year?: number | null;
   score?: number;
   source?: string;
+  field?: string;
+  value?: unknown;
+  sourceType?: string;
+  url?: string | null;
+  quote?: string | null;
+  evidenceTier?: string;
+  tier?: string;
+  confidence?: number | null;
+  retrievedAt?: string | null;
 }
 
 export interface MetadataReview {
   id: number;
   trackId: number;
   importId: string | null;
-  kind: 'import' | 'duplicate' | 'edit';
+  kind: 'import' | 'duplicate' | 'edit' | 'enrichment' | 'enrichment-date-conflict';
   confidence: number;
   current: TrackEditFields;
   candidate: TrackEditFields;
@@ -381,6 +390,67 @@ export interface TrackMetadataExtra {
   } | null;
   provenance: Array<{ id: number; field: string; valueJson: string | null; sourceType: string; sourceName: string | null; sourceUrl: string | null; evidenceTier: string; confidence: number | null; quote: string | null; retrievedAt: string | null; applied: boolean; supersededBy: number | null; jobId: number | null; note: string | null }>;
   jobs: Array<{ id: number; kind: string; status: string; attempts: number; costCents: number; model: string | null; lane: string | null; startedAt: string | null; finishedAt: string | null; error: string | null }>;
+  completeness?: {
+    score: number;
+    sections: Record<string, { score: number; max: number }>;
+    missing: string[];
+  };
+}
+
+export interface ExplainRejected {
+  id: number;
+  value: unknown;
+  sourceType: string;
+  sourceName: string | null;
+  tier: string | null;
+  confidence: number | null;
+  quote: string | null;
+  note: string | null;
+  retrievedAt: string | null;
+}
+
+export interface ExplainField {
+  field: string;
+  value: unknown;
+  tier: string | null;
+  sourceType: string | null;
+  sourceName: string | null;
+  sourceUrl: string | null;
+  quote: string | null;
+  retrievedAt: string | null;
+  confidence: number | null;
+  note: string | null;
+  canRevert: boolean;
+  history: Array<{ id: number; value: unknown; sourceType: string; sourceName: string | null; tier: string; confidence: number | null; retrievedAt: string | null }>;
+  rejected: ExplainRejected[];
+}
+
+export interface ExplainResponse {
+  trackId: number;
+  fields: ExplainField[];
+  completeness: TrackMetadataExtra['completeness'];
+}
+
+export interface EnrichSummary {
+  trackId: number;
+  jobId: number;
+  applied: string[];
+  queued: string[];
+  rejected: number;
+  offline?: boolean;
+  degraded?: boolean;
+  error?: string;
+  track?: Track;
+}
+
+export interface EnrichmentStatus {
+  statusCounts: Record<string, number>;
+  pendingReviews: number;
+  recentJobs: Array<{ id: number; trackId: number | null; kind: string; status: string; attempts: number; costCents: number; model: string | null; lane: string | null; startedAt: string | null; finishedAt: string | null; error: string | null }>;
+  lastError: string | null;
+  offline?: boolean;
+  officialOffline?: boolean;
+  label?: string | null;
 }
 
 export interface ImportRecord {

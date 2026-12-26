@@ -25,6 +25,7 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { createGalaxyServer } from '../server/index.mjs';
 import { GalaxyStore } from '../server/db.mjs';
+import { applyFieldWithProvenance } from '../server/provenance.mjs';
 import { FIXTURES, ROOT, createFakeYtDlp, fixturePath, tempDir } from '../tests/helpers.mjs';
 
 process.env.GALAXY_OFFLINE = '1';
@@ -1030,6 +1031,138 @@ async function main() {
 
     await page.locator('[data-testid="batch-dialog"]').getByRole('button', { name: 'Close', exact: true }).click();
     await page.waitForSelector('[data-testid="batch-dialog"]', { state: 'hidden' });
+  });
+
+  console.log('\nPhase 2b2 — Slice 2: explain drawer, provenance, revert, review citations, enrichment batch');
+
+  await step('slice 2: explain drawer shows source, quote, tier, confidence; revert clears the field; review queue shows citations; settings runs the enrichment batch', async () => {
+    const lib = await getJson(baseUrl, '/api/library');
+    const firstLight = lib.tracks.find((track) => track.title === 'First Light');
+    assert.ok(firstLight, 'First Light exists');
+    const retrievedAt = '2026-12-26T10:00:00.000Z';
+    applyFieldWithProvenance(app.store, firstLight.id, {
+      field: 'leaked_date',
+      value: '2022',
+      candidate: {
+        sourceType: 'musicbrainz',
+        sourceName: 'MusicBrainz',
+        sourceUrl: 'https://musicbrainz.org/recording/e2e-first-light',
+        evidenceTier: 'structured',
+        confidence: 92,
+        quote: 'First circulated in 2022 per MusicBrainz annotation',
+        retrievedAt,
+      },
+      confidence: 92,
+      note: 'e2e seeded provenance',
+    });
+    applyFieldWithProvenance(app.store, firstLight.id, {
+      field: 'year',
+      value: 2022,
+      candidate: {
+        sourceType: 'deterministic_rule',
+        sourceName: 'Display year rule (leaked)',
+        sourceUrl: null,
+        evidenceTier: 'structured',
+        confidence: 90,
+        quote: 'Display year from leaked date: 2022',
+        retrievedAt,
+      },
+      confidence: 90,
+      note: 'display year cache from dates',
+    });
+    const explainApi = await getJson(baseUrl, `/api/tracks/${firstLight.id}/explain`);
+    const leakedExplain = explainApi.fields.find((field) => field.field === 'leaked_date');
+    assert.equal(leakedExplain.value, '2022');
+    assert.equal(leakedExplain.tier, 'structured');
+    assert.equal(leakedExplain.sourceName, 'MusicBrainz');
+    assert.equal(leakedExplain.sourceUrl, 'https://musicbrainz.org/recording/e2e-first-light');
+    assert.equal(leakedExplain.quote, 'First circulated in 2022 per MusicBrainz annotation');
+    assert.equal(leakedExplain.confidence, 92);
+    assert.equal(leakedExplain.retrievedAt, retrievedAt);
+    assert.ok(explainApi.completeness && typeof explainApi.completeness.score === 'number', 'completeness returned with explain');
+
+    const seededReview = app.store.createReview({
+      trackId: firstLight.id,
+      kind: 'enrichment',
+      confidence: 80,
+      current: { genre: firstLight.genre },
+      candidate: { genre: 'Dream Pop' },
+      candidates: [
+        {
+          field: 'genre',
+          value: 'Dream Pop',
+          source: 'MusicBrainz',
+          sourceType: 'musicbrainz',
+          url: 'https://musicbrainz.org/release-group/e2e-rg-1',
+          quote: 'Genres: Dream Pop, Shoegaze',
+          evidenceTier: 'structured',
+          confidence: 80,
+          retrievedAt,
+        },
+      ],
+    });
+
+    // Review queue shows the candidate with its citation, then Skip removes it.
+    await gotoPage(page, baseUrl, '/review');
+    await page.waitForSelector(`[data-testid="review-card-${seededReview.id}"]`);
+    const citationText = await page.locator(`[data-testid="review-citations-${seededReview.id}"]`).innerText();
+    assert.match(citationText, /MusicBrainz \/ tier structured/, `citation text: ${citationText}`);
+    assert.match(citationText, /Genres: Dream Pop, Shoegaze/);
+    assert.match(citationText, /https:\/\/musicbrainz\.org\/release-group\/e2e-rg-1/);
+    assert.match(citationText, /confidence 80/);
+    assert.match(await page.locator(`[data-testid="review-card-${seededReview.id}"]`).innerText(), /Ambient → Dream Pop/);
+    await page.locator(`[data-testid="review-reject-${seededReview.id}"]`).click();
+    await waitFor(async () => (await page.locator(`[data-testid="review-card-${seededReview.id}"]`).count()) === 0, 'seeded review left the queue', 15000);
+
+    // Track detail: Enrich button, completeness score, Explain drawer, Revert.
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    const row = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'First Light' }).first();
+    await row.scrollIntoViewIfNeeded();
+    const idAttr = await row.getAttribute('data-track-id');
+    await row.locator(`[data-testid="track-menu-${idAttr}"]`).click();
+    await page.getByRole('menuitem', { name: 'Edit metadata' }).click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]');
+    await page.waitForSelector('[data-testid="completeness-score"]', { timeout: 10000 });
+    assert.match(await page.locator('[data-testid="completeness-score"]').innerText(), /Completeness\s+\d+ \/ 100/);
+    await page.locator('[data-testid="metadata-extra"]').scrollIntoViewIfNeeded();
+    await page.locator('[data-testid="enrich-track"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="explain-fields"]').innerText()).includes('leaked date'), 'enrich refreshed explain fields', 15000);
+    await page.locator('[data-testid="explain-field-leaked_date"]').click();
+    await page.waitForSelector('[data-testid="explain-drawer"]');
+    const drawerText = await page.locator('[data-testid="explain-drawer"]').innerText();
+    assert.match(drawerText, /Why this value/i);
+    assert.match(await page.locator('[data-testid="explain-value"]').innerText(), /2022/);
+    assert.match(await page.locator('[data-testid="explain-tier"]').innerText(), /Tier: structured \/ Confidence: 92 \/ 100/);
+    assert.match(await page.locator('[data-testid="explain-source"]').innerText(), /MusicBrainz \(musicbrainz\)/);
+    assert.match(await page.locator('[data-testid="explain-quote"]').innerText(), /First circulated in 2022 per MusicBrainz annotation/);
+    assert.equal(await page.locator('[data-testid="explain-source-link"]').getAttribute('href'), 'https://musicbrainz.org/recording/e2e-first-light');
+    assert.match(drawerText, /Retrieved: 2026-12-26T10:00:00.000Z/);
+    await page.locator('[data-testid="explain-revert"]').click();
+    await page.waitForSelector('[data-testid="explain-drawer"]', { state: 'detached', timeout: 10000 });
+    await waitFor(async () => {
+      const after = await getJson(baseUrl, `/api/tracks/${firstLight.id}/explain`);
+      const field = after.fields.find((entry) => entry.field === 'leaked_date');
+      return field && field.value == null && /Reverted/i.test(field.sourceName || '');
+    }, 'revert cleared leaked date with a user row', 10000);
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
+
+    // Settings enrichment batch: Run button fills, labels offline mode, writes jobs and provenance.
+    await gotoPage(page, baseUrl, '/settings', '[data-testid="enrichment-settings"]');
+    await page.locator('[data-testid="enrichment-settings"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await page.locator('[data-testid="enrichment-run"]').click();
+    await page.waitForSelector('[data-testid="enrichment-jobs"]', { timeout: 20000 });
+    const statusText = await page.locator('[data-testid="enrichment-status"]').innerText();
+    assert.match(statusText, /pending review/, `status text: ${statusText}`);
+    assert.match(statusText, /offline: deterministic rules only/, `status text: ${statusText}`);
+    const jobText = await page.locator('[data-testid="enrichment-jobs"]').innerText();
+    assert.match(jobText, /deterministic/, `job text: ${jobText}`);
+    const statusApi = await getJson(baseUrl, '/api/enrichment/status');
+    assert.ok(statusApi.recentJobs.length > 0, 'jobs recorded');
+    const enrichedExplain = await getJson(baseUrl, `/api/tracks/${firstLight.id}/explain`);
+    const versionField = enrichedExplain.fields.find((field) => field.field === 'version_type');
+    assert.ok(versionField && versionField.sourceName === 'Version rule', 'enrichment wrote deterministic provenance for version_type');
   });
 
   console.log('\nPhase 2c — full-text search with lyrics, likes, smart views, artist view, M3U8, lyrics panel');

@@ -148,11 +148,11 @@ export function ReviewPage() {
       <PageHeader
         eyebrow="Smart metadata"
         title="Review queue"
-        subtitle={
-          pending.length > 0
-            ? `${pending.length} ${pending.length === 1 ? 'item needs' : 'items need'} a quick decision. Nothing is applied until you accept it.`
-            : 'Confirm or correct tags from inbox imports.'
-        }
+                  subtitle={
+            pending.length > 0
+              ? `${pending.length} ${pending.length === 1 ? 'item needs' : 'items need'} a quick decision. Candidates carry their citations. Nothing is applied until you accept.`
+              : 'Confirm or correct tags from inbox imports and enrichment suggestions.'
+          }
         actions={
           pending.length > 0 ? (
             <>
@@ -248,11 +248,40 @@ export function ReviewPage() {
                       <ReviewDiff review={review} track={track} />
                     )}
 
-                    {!isDuplicate && review.candidates.length > 0 ? (
+                    {!isDuplicate && review.candidates.some((candidate) => candidate.title) ? (
                       <p className="mt-1.5 text-[12px] text-glow">
                         Stored matches: {review.candidates[0].title} / {review.candidates[0].artist}
                         {review.candidates[0].score != null ? ` (score ${review.candidates[0].score})` : ''}
                       </p>
+                    ) : null}
+                    {!isDuplicate && review.candidates.some((candidate) => candidate.source || candidate.quote || candidate.url) ? (
+                      <div className="mt-3 flex flex-col gap-2" data-testid={`review-citations-${review.id}`}>
+                        <div className="label !mb-0">Citations</div>
+                        {review.candidates.map((candidate, index) => (
+                          <div key={`${candidate.url || candidate.source || 'citation'}-${index}`} className="rounded-[8px] border border-line bg-ground px-3 py-2 text-[12px] leading-relaxed">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="font-semibold text-ink">
+                                {candidate.source || candidate.sourceType || 'Source'}
+                                {candidate.evidenceTier || candidate.tier ? ` / tier ${candidate.evidenceTier || candidate.tier}` : ''}
+                              </span>
+                              {candidate.field ? <span className="font-mono text-glow">{candidate.field.replace(/_/g, ' ')}</span> : null}
+                              {candidate.value !== undefined ? (
+                                <span className="font-mono text-ink">
+                                  {candidate.value == null ? 'blank' : typeof candidate.value === 'object' ? JSON.stringify(candidate.value) : String(candidate.value)}
+                                </span>
+                              ) : null}
+                              {candidate.confidence != null ? <span className="font-mono text-glow">confidence {candidate.confidence}</span> : null}
+                            </div>
+                            {candidate.quote ? <p className="mt-1 text-soft">“{candidate.quote}”</p> : null}
+                            {candidate.url ? (
+                              <a className="mt-1 block break-all font-mono text-glow underline underline-offset-2" href={candidate.url} target="_blank" rel="noreferrer noopener">
+                                {candidate.url}
+                              </a>
+                            ) : null}
+                            {candidate.retrievedAt ? <div className="mt-1 font-mono text-glow">Retrieved: {candidate.retrievedAt}</div> : null}
+                          </div>
+                        ))}
+                      </div>
                     ) : null}
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-col sm:items-stretch">
