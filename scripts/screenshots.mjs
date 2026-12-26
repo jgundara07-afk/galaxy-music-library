@@ -204,6 +204,12 @@ async function capturePopulated(context, baseUrl, label) {
   await page.waitForTimeout(450);
   await shot(page, `${label}-inbox-settings`);
 
+  // Enrichment readiness empty state (schema v6)
+  await page.locator('[data-testid="enrichment-settings"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await page.evaluate((offset) => window.scrollBy(0, -offset), isMobile ? 156 : 10);
+  await page.waitForTimeout(500);
+  await shot(page, `${label}-enrichment-settings`);
+
   // AI and MCP settings: panel top (status, masked token, permissions, vault) and lower part (clients, audit)
   await open(page, baseUrl, '/settings', '[data-testid="mcp-settings"]');
   await page.locator('[data-testid="mcp-settings"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
@@ -226,6 +232,10 @@ async function capturePopulated(context, baseUrl, label) {
   await page.waitForSelector('[data-testid="metadata-dialog"]');
   await page.waitForTimeout(500);
   await shot(page, `${label}-metadata-editor`);
+  // Library knowledge empty states (schema v6) further down the dialog.
+  await page.locator('[data-testid="metadata-extra"]').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  await shot(page, `${label}-track-details`);
   await page.getByRole('button', { name: 'Cancel' }).click();
   await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
 

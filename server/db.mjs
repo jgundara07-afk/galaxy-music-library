@@ -334,7 +334,234 @@ MIGRATIONS.push({
   },
 });
 
+MIGRATIONS.push({
+  version: 6,
+  name: 'v6-moat-foundation',
+  up(db) {
+    const addColumn = (table, column, definition) => {
+      if (!hasColumn(db, table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    };
+    // Track identity and version (spec 3.1). All new columns are nullable or defaulted so V2 rows stay valid.
+    addColumn('tracks', 'recording_id', 'TEXT');
+    addColumn('tracks', 'musicbrainz_recording_id', 'TEXT');
+    addColumn('tracks', 'musicbrainz_release_id', 'TEXT');
+    addColumn('tracks', 'isrc', 'TEXT');
+    addColumn('tracks', 'acoustid', 'TEXT');
+    addColumn('tracks', 'chromaprint_fingerprint', 'TEXT');
+    addColumn('tracks', 'version_type', "TEXT NOT NULL DEFAULT 'unknown'");
+    addColumn('tracks', 'release_status', "TEXT NOT NULL DEFAULT 'unknown'");
+    addColumn('tracks', 'era', 'TEXT');
+    addColumn('tracks', 'explicit', 'INTEGER');
+    addColumn('tracks', 'language', 'TEXT');
+    addColumn('tracks', 'subgenre', 'TEXT');
+    addColumn('tracks', 'mood_tags_json', 'TEXT');
+    addColumn('tracks', 'bpm', 'REAL');
+    addColumn('tracks', 'musical_key', 'TEXT');
+    addColumn('tracks', 'energy', 'REAL');
+    addColumn('tracks', 'danceability', 'REAL');
+    addColumn('tracks', 'valence', 'REAL');
+    addColumn('tracks', 'loudness_lufs', 'REAL');
+    addColumn('tracks', 'enrichment_status', "TEXT NOT NULL DEFAULT 'pending'");
+    addColumn('tracks', 'enrichment_score', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn('tracks', 'last_enriched_at', 'TEXT');
+    addColumn('tracks', 'enrichment_error', 'TEXT');
+    // Dates distinct forever (spec 3.2). Text, nullable. Precision is encoded by length:
+    // YYYY = year only, YYYY-MM = year and month, YYYY-MM-DD = full date. Never fabricate parts.
+    addColumn('tracks', 'recorded_date', 'TEXT');
+    addColumn('tracks', 'leaked_date', 'TEXT');
+    addColumn('tracks', 'released_date', 'TEXT');
+    addColumn('tracks', 'uploaded_date', 'TEXT');
+    // Artists and albums (spec 3.1).
+    addColumn('artists', 'musicbrainz_artist_id', 'TEXT');
+    addColumn('artists', 'aliases_json', 'TEXT');
+    addColumn('artists', 'formed_year', 'INTEGER');
+    addColumn('artists', 'country', 'TEXT');
+    addColumn('artists', 'disambiguation', 'TEXT');
+    addColumn('albums', 'musicbrainz_release_group_id', 'TEXT');
+    addColumn('albums', 'release_type', 'TEXT');
+    addColumn('albums', 'label', 'TEXT');
+    addColumn('albums', 'catalog_number', 'TEXT');
+    addColumn('albums', 'barcode', 'TEXT');
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS metadata_provenance (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        field TEXT NOT NULL,
+        value_json TEXT,
+        source_type TEXT NOT NULL,
+        source_name TEXT,
+        source_url TEXT,
+        evidence_tier TEXT NOT NULL DEFAULT 'structured',
+        confidence REAL,
+        quote TEXT,
+        retrieved_at TEXT,
+        applied INTEGER NOT NULL DEFAULT 0,
+        superseded_by INTEGER REFERENCES metadata_provenance(id) ON DELETE SET NULL,
+        job_id INTEGER,
+        note TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_provenance_track_field ON metadata_provenance(track_id, field);
+      CREATE INDEX IF NOT EXISTS idx_provenance_job ON metadata_provenance(job_id);
+    `);
+
+    // Test-only hook: simulate a hard process kill in the middle of the migration.
+    // The migration runs inside one transaction, so the next open must see no partial schema.
+    if (process.env.GALAXY_TEST_KILL_IN_MIGRATION === '6' && !globalThis.__galaxyTestKilled) {
+      globalThis.__galaxyTestKilled = true;
+      process.kill(process.pid, 'SIGKILL');
+    }
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS track_versions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        related_track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        relation TEXT NOT NULL,
+        confidence REAL,
+        source TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_track_versions_track ON track_versions(track_id);
+      CREATE INDEX IF NOT EXISTS idx_track_versions_related ON track_versions(related_track_id);
+
+      CREATE TABLE IF NOT EXISTS track_credits (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        person_name TEXT,
+        person_key TEXT,
+        person_mbid TEXT,
+        role TEXT NOT NULL,
+        source TEXT,
+        confidence REAL,
+        provenance_id INTEGER REFERENCES metadata_provenance(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_track_credits_track ON track_credits(track_id);
+
+      CREATE TABLE IF NOT EXISTS track_samples (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        sampled_title TEXT,
+        sampled_artist TEXT,
+        sampled_year INTEGER,
+        source TEXT,
+        confidence REAL,
+        provenance_id INTEGER REFERENCES metadata_provenance(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_track_samples_track ON track_samples(track_id);
+
+      CREATE TABLE IF NOT EXISTS track_quality (
+        track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+        codec TEXT,
+        container TEXT,
+        bit_depth INTEGER,
+        sample_rate INTEGER,
+        bitrate INTEGER,
+        encoder TEXT,
+        source_ceiling TEXT NOT NULL DEFAULT 'unknown',
+        acquisition_source TEXT,
+        transformations_json TEXT NOT NULL DEFAULT '[]',
+        quality_label TEXT NOT NULL DEFAULT 'unknown',
+        spectral_cutoff_hz INTEGER,
+        spectral_shelf_db_per_khz REAL,
+        spectral_confidence TEXT,
+        spectrogram_file TEXT,
+        analyzed_at TEXT,
+        quality_notes TEXT,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS enrichment_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id INTEGER REFERENCES tracks(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        cost_cents REAL NOT NULL DEFAULT 0,
+        model TEXT,
+        lane TEXT,
+        started_at TEXT,
+        finished_at TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_enrichment_jobs_track ON enrichment_jobs(track_id);
+      CREATE INDEX IF NOT EXISTS idx_enrichment_jobs_status ON enrichment_jobs(status);
+      CREATE INDEX IF NOT EXISTS idx_tracks_recording_id ON tracks(recording_id);
+      CREATE INDEX IF NOT EXISTS idx_tracks_mb_recording ON tracks(musicbrainz_recording_id);
+      CREATE INDEX IF NOT EXISTS idx_tracks_enrichment_status ON tracks(enrichment_status);
+    `);
+  },
+});
+
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
+
+export const PROVENANCE_SOURCE_TYPES = [
+  'embedded_tag',
+  'filename',
+  'musicbrainz',
+  'cover_art_archive',
+  'discogs',
+  'wikidata',
+  'wikipedia',
+  'genius',
+  'lrclib',
+  'youtube_metadata',
+  'acoustid',
+  'audio_analysis',
+  'open_model_research',
+  'deterministic_rule',
+  'user_edit',
+];
+
+export const EVIDENCE_TIERS = ['official', 'structured', 'reference', 'fan', 'model_inference', 'user'];
+
+export const VERSION_TYPES = [
+  'studio',
+  'live',
+  'remix',
+  'acoustic',
+  'demo',
+  'unreleased',
+  'leak',
+  'snippet',
+  'instrumental',
+  'sped_up',
+  'slowed',
+  'remaster',
+  'radio_edit',
+  'explicit',
+  'clean',
+  'unknown',
+];
+
+export const RELEASE_STATUSES = ['released', 'unreleased', 'leaked', 'vault', 'unknown'];
+
+export const VERSION_RELATIONS = ['version_of', 'same_recording', 'remaster_of', 'live_of', 'demo_of', 'leak_of', 'remix_of', 'duplicate_candidate'];
+
+export const CREDIT_ROLES = [
+  'primary_artist',
+  'featured_artist',
+  'producer',
+  'co_producer',
+  'writer',
+  'composer',
+  'arranger',
+  'mixer',
+  'mastering',
+  'engineer',
+  'sample_source_artist',
+  'performer',
+];
+
+export const QUALITY_LABELS = ['verified_lossless', 'lossless_container_unverified', 'suspect_transcode', 'lossy_high', 'lossy_source_ceiling', 'unknown'];
+
+export const SOURCE_CEILINGS = ['lossless_source', 'lossy_source', 'unknown'];
+
+export const SPECTRAL_CONFIDENCE = ['consistent', 'inconclusive', 'likely_transcode'];
 
 export const LOSSLESS_FORMATS = new Set(['flac', 'wav', 'aiff', 'aif', 'ape', 'wv', 'dsf', 'dff', 'alac']);
 
@@ -377,8 +604,9 @@ export function buildFtsQuery(query) {
 }
 
 export class GalaxyStore {
-  constructor(dataDir = platformDataDir()) {
+  constructor(dataDir = platformDataDir(), options = {}) {
     this.txDepth = 0;
+    this.targetSchemaVersion = options.targetSchemaVersion ? Number(options.targetSchemaVersion) : null;
     this.dataDir = path.resolve(dataDir);
     this.libraryDir = this.dataDir; // replaced after settings load
     this.coversDir = path.join(this.dataDir, 'Covers');
@@ -405,7 +633,7 @@ export class GalaxyStore {
 
   #migrate() {
     const current = Number(this.db.prepare('PRAGMA user_version').get()?.user_version || 0);
-    const target = SCHEMA_VERSION;
+    const target = this.targetSchemaVersion ? Math.min(this.targetSchemaVersion, SCHEMA_VERSION) : SCHEMA_VERSION;
     if (current >= target) return;
     fs.mkdirSync(this.backupsDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -415,7 +643,7 @@ export class GalaxyStore {
     this.lastMigrationBackup = backupPath;
     try {
       for (const migration of MIGRATIONS) {
-        if (migration.version <= current) continue;
+        if (migration.version <= current || migration.version > target) continue;
         this.db.exec('BEGIN IMMEDIATE');
         try {
           migration.up(this.db);
@@ -463,6 +691,176 @@ export class GalaxyStore {
     return Number(this.db.prepare('PRAGMA user_version').get()?.user_version || 0);
   }
 
+  /**
+   * Schema v6 read for the track detail screen. Slice 1 fills nothing yet, so
+   * this returns empty collections and pending states; later slices write here.
+   */
+  getMetadataExtra(trackId) {
+    const id = Number(trackId);
+    const track = this.db
+      .prepare(
+        `SELECT id, year, enrichment_status, enrichment_score, last_enriched_at, enrichment_error,
+                recording_id, musicbrainz_recording_id, musicbrainz_release_id, isrc, acoustid, chromaprint_fingerprint,
+                version_type, release_status, era, explicit, language, subgenre, mood_tags_json,
+                bpm, musical_key, energy, danceability, valence, loudness_lufs,
+                recorded_date, leaked_date, released_date, uploaded_date
+         FROM tracks WHERE id = ?`,
+      )
+      .get(id);
+    if (!track) return null;
+    const parseJson = (value, fallback) => {
+      if (!value) return fallback;
+      try {
+        return JSON.parse(value);
+      } catch {
+        return fallback;
+      }
+    };
+    const credits = this.db
+      .prepare('SELECT * FROM track_credits WHERE track_id = ? ORDER BY id')
+      .all(id)
+      .map((row) => ({
+        id: Number(row.id),
+        personName: row.person_name,
+        personKey: row.person_key,
+        personMbid: row.person_mbid,
+        role: row.role,
+        source: row.source,
+        confidence: row.confidence == null ? null : Number(row.confidence),
+        provenanceId: row.provenance_id == null ? null : Number(row.provenance_id),
+      }));
+    const samples = this.db
+      .prepare('SELECT * FROM track_samples WHERE track_id = ? ORDER BY id')
+      .all(id)
+      .map((row) => ({
+        id: Number(row.id),
+        sampledTitle: row.sampled_title,
+        sampledArtist: row.sampled_artist,
+        sampledYear: row.sampled_year == null ? null : Number(row.sampled_year),
+        source: row.source,
+        confidence: row.confidence == null ? null : Number(row.confidence),
+        provenanceId: row.provenance_id == null ? null : Number(row.provenance_id),
+      }));
+    const versions = this.db
+      .prepare(
+        `SELECT tv.*, t.title AS related_title, ar.name AS related_artist
+         FROM track_versions tv
+         JOIN tracks t ON t.id = tv.related_track_id
+         JOIN artists ar ON ar.id = t.artist_id
+         WHERE tv.track_id = ? ORDER BY tv.id`,
+      )
+      .all(id)
+      .map((row) => ({
+        id: Number(row.id),
+        relatedTrackId: Number(row.related_track_id),
+        relatedTitle: row.related_title,
+        relatedArtist: row.related_artist,
+        relation: row.relation,
+        confidence: row.confidence == null ? null : Number(row.confidence),
+        source: row.source,
+      }));
+    const qualityRow = this.db.prepare('SELECT * FROM track_quality WHERE track_id = ?').get(id);
+    const quality = qualityRow
+      ? {
+          codec: qualityRow.codec,
+          container: qualityRow.container,
+          bitDepth: qualityRow.bit_depth == null ? null : Number(qualityRow.bit_depth),
+          sampleRate: qualityRow.sample_rate == null ? null : Number(qualityRow.sample_rate),
+          bitrate: qualityRow.bitrate == null ? null : Number(qualityRow.bitrate),
+          encoder: qualityRow.encoder,
+          sourceCeiling: qualityRow.source_ceiling,
+          acquisitionSource: qualityRow.acquisition_source,
+          transformations: parseJson(qualityRow.transformations_json, []),
+          qualityLabel: qualityRow.quality_label,
+          spectralCutoffHz: qualityRow.spectral_cutoff_hz == null ? null : Number(qualityRow.spectral_cutoff_hz),
+          spectralShelfDbPerKhz: qualityRow.spectral_shelf_db_per_khz == null ? null : Number(qualityRow.spectral_shelf_db_per_khz),
+          spectralConfidence: qualityRow.spectral_confidence,
+          spectrogramFile: qualityRow.spectrogram_file,
+          analyzedAt: qualityRow.analyzed_at,
+          qualityNotes: qualityRow.quality_notes,
+        }
+      : null;
+    const provenance = this.db
+      .prepare('SELECT * FROM metadata_provenance WHERE track_id = ? ORDER BY id DESC LIMIT 100')
+      .all(id)
+      .map((row) => ({
+        id: Number(row.id),
+        field: row.field,
+        valueJson: row.value_json,
+        sourceType: row.source_type,
+        sourceName: row.source_name,
+        sourceUrl: row.source_url,
+        evidenceTier: row.evidence_tier,
+        confidence: row.confidence == null ? null : Number(row.confidence),
+        quote: row.quote,
+        retrievedAt: row.retrieved_at,
+        applied: Boolean(row.applied),
+        supersededBy: row.superseded_by == null ? null : Number(row.superseded_by),
+        jobId: row.job_id == null ? null : Number(row.job_id),
+        note: row.note,
+      }));
+    const jobs = this.db
+      .prepare('SELECT * FROM enrichment_jobs WHERE track_id = ? ORDER BY id DESC LIMIT 20')
+      .all(id)
+      .map((row) => ({
+        id: Number(row.id),
+        kind: row.kind,
+        status: row.status,
+        attempts: Number(row.attempts),
+        costCents: Number(row.cost_cents),
+        model: row.model,
+        lane: row.lane,
+        startedAt: row.started_at,
+        finishedAt: row.finished_at,
+        error: row.error,
+      }));
+    return {
+      trackId: id,
+      identity: {
+        recordingId: track.recording_id,
+        musicbrainzRecordingId: track.musicbrainz_recording_id,
+        musicbrainzReleaseId: track.musicbrainz_release_id,
+        isrc: track.isrc,
+        acoustid: track.acoustid,
+        chromaprintFingerprint: track.chromaprint_fingerprint,
+        versionType: track.version_type || 'unknown',
+        releaseStatus: track.release_status || 'unknown',
+        era: track.era,
+        explicit: track.explicit == null ? null : Boolean(track.explicit),
+        language: track.language,
+        subgenre: track.subgenre,
+        moodTags: parseJson(track.mood_tags_json, []),
+      },
+      enrichment: {
+        status: track.enrichment_status || 'pending',
+        score: Number(track.enrichment_score || 0),
+        lastEnrichedAt: track.last_enriched_at,
+        error: track.enrichment_error,
+      },
+      displayYear: track.year == null ? null : Number(track.year),
+      dates: {
+        recorded: track.recorded_date,
+        leaked: track.leaked_date,
+        released: track.released_date,
+        uploaded: track.uploaded_date,
+      },
+      musical: {
+        bpm: track.bpm == null ? null : Number(track.bpm),
+        key: track.musical_key,
+        energy: track.energy == null ? null : Number(track.energy),
+        danceability: track.danceability == null ? null : Number(track.danceability),
+        valence: track.valence == null ? null : Number(track.valence),
+        loudnessLufs: track.loudness_lufs == null ? null : Number(track.loudness_lufs),
+      },
+      credits,
+      samples,
+      versions,
+      quality,
+      provenance,
+      jobs,
+    };
+  }
+
   #initSettings() {
     const defaults = {
       libraryDir: path.join(this.dataDir, 'Library'),
@@ -475,6 +873,9 @@ export class GalaxyStore {
       mcpWriteEnabled: '0',
       mcpPlaybackEnabled: '0',
       mcpHttpPort: '4789',
+      researchLane: 'local',
+      researchEndpoint: 'http://127.0.0.1:11434',
+      researchModel: '',
     };
     for (const [key, value] of Object.entries(defaults)) {
       this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(key, value);

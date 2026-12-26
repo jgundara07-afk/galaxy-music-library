@@ -624,9 +624,31 @@ async function main() {
     await gotoPage(page, baseUrl, '/');
     await page.waitForSelector('[data-testid="library-count"]');
     await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '11 tracks', 'full library before validation');
+    // Schema v6 foundation: the doctor reports optional tools and schema version; track details show empty states.
+    const doctor = await getJson(baseUrl, '/api/doctor');
+    assert.equal(doctor.schemaVersion, 6, 'doctor reports schema v6');
+    assert.ok(doctor.fpcalc && typeof doctor.fpcalc.found === 'boolean', 'doctor reports fpcalc found or missing with a hint');
+    assert.ok(doctor.research && typeof doctor.research.found === 'boolean' && typeof doctor.research.degraded === 'boolean', 'doctor reports the model lane');
+    assert.equal(typeof doctor.acoustid.configured, 'boolean', 'doctor reports AcoustID readiness');
+    assert.equal(doctor.modes.length, 3, 'doctor reports degraded mode labels');
+    const firstLightForExtra = (await getJson(baseUrl, '/api/library')).tracks.find((track) => track.title === 'First Light');
+    const extra = await getJson(baseUrl, `/api/tracks/${firstLightForExtra.id}/metadata-extra`);
+    assert.equal(extra.identity.versionType, 'unknown');
+    assert.equal(extra.enrichment.status, 'pending');
+    assert.deepEqual(extra.dates, { recorded: null, leaked: null, released: null, uploaded: null });
+    assert.equal(extra.quality, null);
+    assert.deepEqual(extra.credits, []);
+    assert.deepEqual(extra.provenance, []);
+
     await openRowMenu(page, 'First Light');
     await chooseMenuItem(page, 'Edit metadata');
     await page.waitForSelector('[data-testid="metadata-dialog"]');
+    await page.waitForSelector('[data-testid="metadata-extra"]', { timeout: 10000 });
+    const extraText = await page.locator('[data-testid="metadata-extra"]').innerText();
+    assert.match(extraText, /No recorded, leaked, released or uploaded dates yet/, 'empty dates state shown');
+    assert.match(extraText, /No credits or samples yet/, 'empty credits state shown');
+    assert.match(extraText, /Quality analysis pending/, 'empty quality state shown');
+    assert.match(extraText, /No provenance records yet/, 'empty provenance state shown');
     await page.locator('[data-testid="meta-title"]').fill('');
     await page.locator('[data-testid="save-metadata"]').click();
     await page.waitForSelector('[data-testid="metadata-error"]');
@@ -879,6 +901,14 @@ async function main() {
 
     // Scan from Settings: folder, watcher state, and scan summary are visible.
     await gotoPage(page, baseUrl, '/settings', '[data-testid="inbox-settings"]');
+    // Settings shows the enrichment empty state and doctor readiness rows.
+    await page.waitForSelector('[data-testid="enrichment-settings"]');
+    assert.match(await page.locator('[data-testid="enrichment-empty"]').innerText(), /No enrichment jobs yet/);
+    await page.waitForSelector('[data-testid="doctor-fpcalc"]', { timeout: 10000 });
+    assert.ok((await page.locator('[data-testid="doctor-fpcalc"]').innerText()).length > 0, 'doctor fpcalc row shown');
+    assert.ok((await page.locator('[data-testid="doctor-model"]').innerText()).length > 0, 'doctor model row shown');
+    assert.ok((await page.locator('[data-testid="doctor-acoustid"]').innerText()).length > 0, 'doctor AcoustID row shown');
+    assert.equal(await page.locator('[data-testid="doctor-modes"] span').count(), 3, 'three mode labels shown');
     assert.ok((await page.locator('[data-testid="inbox-dir-input"]').inputValue()).endsWith('Inbox'));
     assert.equal(await page.locator('[data-testid="inbox-watcher-toggle"]').getAttribute('data-state'), 'unchecked');
     await page.locator('[data-testid="inbox-scan-now"]').click();

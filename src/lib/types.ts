@@ -302,6 +302,22 @@ export interface DoctorTool {
   version: string | null;
 }
 
+export interface DoctorOptionalTool extends DoctorTool {
+  hint: string | null;
+}
+
+export interface DoctorResearch {
+  lane: string;
+  endpoint: string;
+  found: boolean;
+  models: string[];
+  model: string;
+  modelFound: boolean;
+  error: string | null;
+  hint: string | null;
+  degraded: boolean;
+}
+
 export interface DoctorReport {
   ok: boolean;
   app: string;
@@ -309,11 +325,62 @@ export interface DoctorReport {
   generatedAt: string;
   node: string;
   offline: boolean;
+  schemaVersion?: number | null;
   convertToMp3: boolean;
   database: { path: string; exists: boolean; journalMode: string | null; busyTimeout: number | null };
   folders: Record<string, { path: string; exists: boolean }>;
   tools: { ffmpeg: DoctorTool; ffprobe: DoctorTool; ytDlp: DoctorTool };
+  fpcalc?: DoctorOptionalTool;
+  research?: DoctorResearch;
+  acoustid?: { configured: boolean; source: string | null; hint: string | null };
+  modes?: string[];
   mcp: { stdio: string; http: string; writeEnabled?: boolean; playbackEnabled?: boolean };
+}
+
+export interface TrackMetadataExtra {
+  trackId: number;
+  identity: {
+    recordingId: string | null;
+    musicbrainzRecordingId: string | null;
+    musicbrainzReleaseId: string | null;
+    isrc: string | null;
+    acoustid: string | null;
+    chromaprintFingerprint: string | null;
+    versionType: string;
+    releaseStatus: string;
+    era: string | null;
+    explicit: boolean | null;
+    language: string | null;
+    subgenre: string | null;
+    moodTags: string[];
+  };
+  enrichment: { status: string; score: number; lastEnrichedAt: string | null; error: string | null };
+  displayYear: number | null;
+  dates: { recorded: string | null; leaked: string | null; released: string | null; uploaded: string | null };
+  musical: { bpm: number | null; key: string | null; energy: number | null; danceability: number | null; valence: number | null; loudnessLufs: number | null };
+  credits: Array<{ id: number; personName: string | null; personKey: string | null; personMbid: string | null; role: string; source: string | null; confidence: number | null; provenanceId: number | null }>;
+  samples: Array<{ id: number; sampledTitle: string | null; sampledArtist: string | null; sampledYear: number | null; source: string | null; confidence: number | null; provenanceId: number | null }>;
+  versions: Array<{ id: number; relatedTrackId: number; relatedTitle: string; relatedArtist: string; relation: string; confidence: number | null; source: string | null }>;
+  quality: {
+    codec: string | null;
+    container: string | null;
+    bitDepth: number | null;
+    sampleRate: number | null;
+    bitrate: number | null;
+    encoder: string | null;
+    sourceCeiling: string;
+    acquisitionSource: string | null;
+    transformations: string[];
+    qualityLabel: string;
+    spectralCutoffHz: number | null;
+    spectralShelfDbPerKhz: number | null;
+    spectralConfidence: string | null;
+    spectrogramFile: string | null;
+    analyzedAt: string | null;
+    qualityNotes: string | null;
+  } | null;
+  provenance: Array<{ id: number; field: string; valueJson: string | null; sourceType: string; sourceName: string | null; sourceUrl: string | null; evidenceTier: string; confidence: number | null; quote: string | null; retrievedAt: string | null; applied: boolean; supersededBy: number | null; jobId: number | null; note: string | null }>;
+  jobs: Array<{ id: number; kind: string; status: string; attempts: number; costCents: number; model: string | null; lane: string | null; startedAt: string | null; finishedAt: string | null; error: string | null }>;
 }
 
 export interface ImportRecord {

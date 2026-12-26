@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   AlertTriangle,
@@ -62,6 +62,13 @@ export function MetadataEditorDialog() {
   const currentTrackId = usePlayerStore((state) => state.currentTrackId);
 
   const track = editorTrackId !== null ? library?.tracks.find((item) => item.id === editorTrackId) : undefined;
+  const extra = useQuery({
+    queryKey: ['track-metadata-extra', editorTrackId],
+    queryFn: () => api.trackMetadataExtra(editorTrackId as number),
+    enabled: editorTrackId !== null && Boolean(track),
+    staleTime: 10_000,
+    retry: false,
+  });
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [cover, setCover] = useState<CoverState>(EMPTY_COVER);
@@ -463,6 +470,71 @@ export function MetadataEditorDialog() {
                 </ul>
               ) : null}
             </div>
+          </div>
+
+          <div className="panel-raised px-4 py-4" data-testid="metadata-extra">
+            <h3 className="text-[14px] font-semibold text-ink">Library knowledge</h3>
+            <p className="mt-1 text-[12px] leading-relaxed text-glow">
+              Dates, credits, samples, musical estimates, quality and provenance live here after enrichment. Nothing has been filled automatically yet.
+            </p>
+            {extra.isPending ? (
+              <p className="mt-3 text-[12px] text-glow">Reading track details…</p>
+            ) : extra.isError || !extra.data ? (
+              <p className="mt-3 text-[12px] text-rose" role="alert">
+                Track details could not be read. Close and reopen this track to try again.
+              </p>
+            ) : (
+              <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                <div data-testid="extra-dates">
+                  <h4 className="label !mb-1">Dates</h4>
+                  <p className="text-[12px] leading-relaxed text-glow">
+                    {extra.data.dates.recorded || extra.data.dates.leaked || extra.data.dates.released || extra.data.dates.uploaded
+                      ? 'Dates are listed with their source in provenance below.'
+                      : 'No recorded, leaked, released or uploaded dates yet. The year field stays the display year.'}
+                  </p>
+                </div>
+                <div data-testid="extra-version">
+                  <h4 className="label !mb-1">Version and era</h4>
+                  <p className="text-[12px] leading-relaxed text-glow">
+                    {extra.data.identity.versionType === 'unknown' && extra.data.identity.releaseStatus === 'unknown' && !extra.data.identity.era
+                      ? 'Version type, release status and era are not set yet.'
+                      : `Version: ${extra.data.identity.versionType}. Status: ${extra.data.identity.releaseStatus}.${extra.data.identity.era ? ` Era: ${extra.data.identity.era}.` : ''}`}
+                  </p>
+                </div>
+                <div data-testid="extra-credits">
+                  <h4 className="label !mb-1">Credits and samples</h4>
+                  <p className="text-[12px] leading-relaxed text-glow">
+                    {extra.data.credits.length === 0 && extra.data.samples.length === 0
+                      ? 'No credits or samples yet. Unknown credits stay unknown.'
+                      : `${extra.data.credits.length} credits and ${extra.data.samples.length} samples recorded.`}
+                  </p>
+                </div>
+                <div data-testid="extra-musical">
+                  <h4 className="label !mb-1">Musical attributes</h4>
+                  <p className="text-[12px] leading-relaxed text-glow">
+                    {extra.data.musical.bpm == null && !extra.data.musical.key && extra.data.musical.loudnessLufs == null
+                      ? 'No BPM, key or loudness estimates yet. Estimates are labeled when they arrive.'
+                      : 'Musical estimates are recorded for this track.'}
+                  </p>
+                </div>
+                <div data-testid="extra-quality">
+                  <h4 className="label !mb-1">Quality</h4>
+                  <p className="text-[12px] leading-relaxed text-glow">
+                    {extra.data.quality
+                      ? `Label: ${extra.data.quality.qualityLabel.replace(/_/g, ' ')}. Source ceiling: ${extra.data.quality.sourceCeiling.replace(/_/g, ' ')}.`
+                      : 'Quality analysis pending. Format and bitrate above are read from the file; no quality label yet.'}
+                  </p>
+                </div>
+                <div data-testid="extra-provenance">
+                  <h4 className="label !mb-1">Provenance</h4>
+                  <p className="text-[12px] leading-relaxed text-glow">
+                    {extra.data.provenance.length === 0
+                      ? 'No provenance records yet. Auto-filled fields will show their source and tier here.'
+                      : `${extra.data.provenance.length} provenance records.`}
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
 
           {error ? (

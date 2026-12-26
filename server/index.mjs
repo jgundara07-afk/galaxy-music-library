@@ -609,7 +609,7 @@ export function createGalaxyServer(options = {}) {
     }
 
     if (pathname === '/api/doctor' && method === 'GET') {
-      sendJson(res, 200, buildDoctorReport(store, { version: APP_VERSION, offline: Boolean(options.offline), mcpHttp: mcpHttp.status() }));
+              sendJson(res, 200, await buildDoctorReport(store, { version: APP_VERSION, offline: Boolean(options.offline), mcpHttp: mcpHttp.status() }));
       return;
     }
 
@@ -744,6 +744,14 @@ export function createGalaxyServer(options = {}) {
     }
 
     // ---------- tracks & metadata ----------
+    match = /^\/api\/tracks\/(\d+)\/metadata-extra$/.exec(pathname);
+    if (match && method === 'GET') {
+      const extra = store.getMetadataExtra(intParam(match[1], 'track'));
+      if (!extra) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      sendJson(res, 200, extra);
+      return;
+    }
+
     match = /^\/api\/tracks\/(\d+)$/.exec(pathname);
     if (match && method === 'GET') {
       const track = store.getTrack(intParam(match[1], 'track'));

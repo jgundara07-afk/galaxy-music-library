@@ -2,6 +2,7 @@ import type {
   BatchApplyResult,
   BatchPreview,
   DoctorReport,
+  TrackMetadataExtra,
   EqActiveState,
   EqPreset,
   McpStatus,
@@ -152,6 +153,7 @@ export const api = {
   clearStats: () => request<{ cleared: number }>('/api/stats', { method: 'DELETE' }),
   settings: () => request<SettingsData>('/api/settings'),
   doctor: () => request<DoctorReport>('/api/doctor'),
+  trackMetadataExtra: (trackId: number) => request<TrackMetadataExtra>(`/api/tracks/${trackId}/metadata-extra`),
   updateSettings: (patch: {
     convertToMp3?: boolean;
     inboxDir?: string;

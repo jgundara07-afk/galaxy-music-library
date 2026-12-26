@@ -16,6 +16,7 @@
     "screenshots": "node scripts/screenshots.mjs",
     "fixtures": "node scripts/generate-fixtures.mjs",
     "doctor": "node server/doctor.mjs",
+    "db:rollback": "node scripts/rollback-db.mjs",
     "prepare:runtime": "node scripts/prepare-runtime.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",

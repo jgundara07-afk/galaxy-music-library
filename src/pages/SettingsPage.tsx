@@ -414,6 +414,40 @@ export function SettingsPage() {
           </div>
         </section>
 
+        {/* Enrichment readiness (schema v6 empty state) */}
+        <section className="panel px-5 py-5 sm:px-6" aria-labelledby="enrichment-heading" data-testid="enrichment-settings">
+          <div className="flex items-center gap-2 text-glow">
+            <Database size={18} aria-hidden="true" />
+            <h2 className="section-title" id="enrichment-heading">
+              Enrichment
+            </h2>
+          </div>
+          <p className="mt-1.5 text-[14px] leading-relaxed text-glow">
+            Metadata enrichment, open-model research and quality analysis arrive in later slices. This build adds the storage fields and readiness checks only.
+          </p>
+          <p className="mt-3 font-mono text-[12px] leading-relaxed text-ink" data-testid="enrichment-empty">
+            No enrichment jobs yet. Nothing has been filled automatically.
+          </p>
+          {doctor.data ? (
+            <dl className="mt-4 grid gap-2 text-[12px] sm:grid-cols-[140px_minmax(0,1fr)] sm:gap-x-4">
+              <dt className="font-mono text-glow">Fingerprint tool</dt>
+              <dd className="break-all font-mono text-ink" data-testid="enrichment-fpcalc">
+                {doctor.data.fpcalc?.found ? `Ready (${doctor.data.fpcalc.version || doctor.data.fpcalc.path})` : 'Missing fpcalc. Fingerprinting is off; rules still run.'}
+              </dd>
+              <dt className="font-mono text-glow">Local model</dt>
+              <dd className="break-all font-mono text-ink" data-testid="enrichment-model">
+                {doctor.data.research?.found && doctor.data.research.modelFound
+                  ? `Ready (${doctor.data.research.model} at ${doctor.data.research.endpoint})`
+                  : 'No local model ready. Research is off; deterministic rules and official sources still run.'}
+              </dd>
+              <dt className="font-mono text-glow">AcoustID key</dt>
+              <dd className="font-mono text-ink" data-testid="enrichment-acoustid">
+                {doctor.data.acoustid?.configured ? 'Configured' : 'Not set. Optional.'}
+              </dd>
+            </dl>
+          ) : null}
+        </section>
+
         {/* AI and MCP */}
         <McpPanel />
 
@@ -471,6 +505,32 @@ export function SettingsPage() {
                   </div>
                 );
               })}
+              {doctor.data.fpcalc ? (
+                <div className="contents">
+                  <dt className="font-mono text-glow">fpcalc</dt>
+                  <dd className="break-all font-mono text-ink" data-testid="doctor-fpcalc">
+                    {doctor.data.fpcalc.found ? doctor.data.fpcalc.version || doctor.data.fpcalc.path : `Not found. ${doctor.data.fpcalc.hint}`}
+                  </dd>
+                </div>
+              ) : null}
+              {doctor.data.research ? (
+                <div className="contents">
+                  <dt className="font-mono text-glow">Model lane</dt>
+                  <dd className="break-all font-mono text-ink" data-testid="doctor-model">
+                    {doctor.data.research.found
+                      ? `${doctor.data.research.model || 'No model chosen'}${doctor.data.research.modelFound ? ' ready' : ' not listed'} at ${doctor.data.research.endpoint}`
+                      : `Not available at ${doctor.data.research.endpoint}. ${doctor.data.research.error || ''} ${doctor.data.research.hint || ''}`.trim()}
+                  </dd>
+                </div>
+              ) : null}
+              {doctor.data.acoustid ? (
+                <div className="contents">
+                  <dt className="font-mono text-glow">AcoustID</dt>
+                  <dd className="break-all font-mono text-ink" data-testid="doctor-acoustid">
+                    {doctor.data.acoustid.configured ? `Key configured (${doctor.data.acoustid.source})` : `Key not set. ${doctor.data.acoustid.hint}`}
+                  </dd>
+                </div>
+              ) : null}
               <dt className="font-mono text-glow">Inbox folder</dt>
               <dd className="break-all font-mono text-ink">{doctor.data.folders.inbox.path}</dd>
               <dt className="font-mono text-glow">Offline mode</dt>
@@ -479,6 +539,16 @@ export function SettingsPage() {
               <dd className="break-all font-mono text-ink">
                 {doctor.data.mcp.stdio} · HTTP {doctor.data.mcp.http}
               </dd>
+              {doctor.data.modes?.length ? (
+                <>
+                  <dt className="font-mono text-glow">Modes</dt>
+                  <dd className="flex flex-col gap-1 font-mono text-[12px] leading-relaxed text-ink" data-testid="doctor-modes">
+                    {doctor.data.modes.map((mode) => (
+                      <span key={mode}>{mode}</span>
+                    ))}
+                  </dd>
+                </>
+              ) : null}
             </dl>
           )}
         </section>
