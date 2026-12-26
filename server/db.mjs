@@ -259,6 +259,40 @@ MIGRATIONS.push({
   },
 });
 
+export const EQ_BAND_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+
+export const BUILTIN_EQ_PRESETS = [
+  { name: 'Flat', preampDb: 0, bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  { name: 'Bass', preampDb: -2, bands: [5, 4.5, 3, 1, 0, 0, 0, 0, 0, 0] },
+  { name: 'Treble', preampDb: -1, bands: [0, 0, 0, 0, 0, 0, 1, 2.5, 4, 4.5] },
+  { name: 'Vocal', preampDb: -1.5, bands: [-2, -1.5, 0, 1.5, 3, 3, 2, 1, 0, -1] },
+  { name: 'Galaxy', preampDb: -2, bands: [3, 2, 0.5, -1, -1.5, 0, 1.5, 2.5, 3, 2] },
+];
+
+MIGRATIONS.push({
+  version: 4,
+  name: 'v4-player-eq-replaygain',
+  up(db) {
+    if (!hasColumn(db, 'tracks', 'replaygain_source')) db.exec('ALTER TABLE tracks ADD COLUMN replaygain_source TEXT');
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS eq_presets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        preamp_db REAL NOT NULL DEFAULT 0,
+        bands_json TEXT NOT NULL,
+        is_builtin INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    const ts = new Date().toISOString();
+    const insert = db.prepare(
+      'INSERT OR IGNORE INTO eq_presets (name, preamp_db, bands_json, is_builtin, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)',
+    );
+    for (const preset of BUILTIN_EQ_PRESETS) insert.run(preset.name, preset.preampDb, JSON.stringify(preset.bands), ts, ts);
+  },
+});
+
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 
 export const LOSSLESS_FORMATS = new Set(['flac', 'wav', 'aiff', 'aif', 'ape', 'wv', 'dsf', 'dff', 'alac']);
@@ -563,6 +597,9 @@ export class GalaxyStore {
       sampleRate: row.sample_rate == null ? null : Number(row.sample_rate),
       sizeBytes: Number(row.size_bytes),
       coverUrl: this.#coverUrl(coverFile, row.cover_file ? row.updated_at : row.album_cover_updated_at || ''),
+      replayGainTrackDb: row.replaygain_track_gain == null ? null : Number(row.replaygain_track_gain),
+      replayGainAlbumDb: row.replaygain_album_gain == null ? null : Number(row.replaygain_album_gain),
+      replayGainSource: row.replaygain_source || null,
       metadataConfidence: Number(row.metadata_confidence),
       needsReview: Boolean(row.needs_review),
       sourceType: row.source_type,
@@ -1615,6 +1652,173 @@ export class GalaxyStore {
     this.db.prepare('UPDATE watched_folders SET last_scan_at = ? WHERE path = ?').run(nowIso(), path.resolve(dirPath));
   }
 
+  // ---------- player: EQ presets, crossfade, ReplayGain ----------
+
+  #sanitizeEq({ preampDb, bands } = {}) {
+    const clamp10 = (value) => Math.round(Math.min(12, Math.max(-12, Number.isFinite(Number(value)) ? Number(value) : 0)) * 10) / 10;
+    const list = Array.isArray(bands) ? bands : [];
+    return {
+      preampDb: clamp10(preampDb),
+      bands: EQ_BAND_FREQUENCIES.map((_, index) => clamp10(list[index])),
+    };
+  }
+
+  #mapEqPreset(row) {
+    let bands = [];
+    try {
+      bands = JSON.parse(row.bands_json);
+    } catch {
+      bands = [];
+    }
+    return {
+      id: Number(row.id),
+      name: row.name,
+      preampDb: Number(row.preamp_db),
+      bands: this.#sanitizeEq({ preampDb: row.preamp_db, bands }).bands,
+      isBuiltin: Boolean(row.is_builtin),
+      updatedAt: row.updated_at,
+    };
+  }
+
+  listEqPresets() {
+    return this.db.prepare('SELECT * FROM eq_presets ORDER BY is_builtin DESC, id ASC').all().map((row) => this.#mapEqPreset(row));
+  }
+
+  getEqState() {
+    let stored = null;
+    try {
+      stored = JSON.parse(this.getSetting('eq_state', 'null'));
+    } catch {
+      stored = null;
+    }
+    const flat = BUILTIN_EQ_PRESETS[0];
+    const clean = this.#sanitizeEq(stored || {});
+    return {
+      presetName: typeof stored?.presetName === 'string' && stored.presetName.trim() ? stored.presetName.trim().slice(0, 40) : flat.name,
+      preampDb: clean.preampDb,
+      bands: clean.bands,
+      limiter: true,
+    };
+  }
+
+  setEqState({ presetName = 'Custom', preampDb = 0, bands = [] } = {}) {
+    const clean = this.#sanitizeEq({ preampDb, bands });
+    const name = (typeof presetName === 'string' && presetName.trim() ? presetName.trim() : 'Custom').slice(0, 40);
+    this.setSetting('eq_state', JSON.stringify({ presetName: name, ...clean }));
+    return this.getEqState();
+  }
+
+  saveEqPreset({ name, preampDb = 0, bands = [] } = {}) {
+    const cleanName = String(name ?? '').trim().slice(0, 40);
+    if (!cleanName) {
+      throw new AppError('preset_name_required', 'Give the preset a name before saving.', {
+        status: 400,
+        recovery: 'Type a short name such as “Evening” and save again.',
+      });
+    }
+    const clean = this.#sanitizeEq({ preampDb, bands });
+    const existing = this.db.prepare('SELECT * FROM eq_presets WHERE name = ? COLLATE NOCASE').get(cleanName);
+    if (existing && existing.is_builtin) {
+      throw new AppError('preset_builtin', 'Built-in presets cannot be overwritten.', {
+        status: 400,
+        recovery: 'Choose a different name for your own preset.',
+      });
+    }
+    if (!existing) {
+      const userCount = Number(this.db.prepare('SELECT COUNT(*) AS count FROM eq_presets WHERE is_builtin = 0').get().count || 0);
+      if (userCount >= 30) {
+        throw new AppError('preset_limit', 'You already saved 30 presets.', {
+          status: 400,
+          recovery: 'Delete a preset you no longer need, then save a new one.',
+        });
+      }
+    }
+    const ts = nowIso();
+    if (existing) {
+      this.db.prepare('UPDATE eq_presets SET preamp_db = ?, bands_json = ?, updated_at = ? WHERE id = ?').run(clean.preampDb, JSON.stringify(clean.bands), ts, existing.id);
+      return this.#mapEqPreset(this.db.prepare('SELECT * FROM eq_presets WHERE id = ?').get(existing.id));
+    }
+    const info = this.db
+      .prepare('INSERT INTO eq_presets (name, preamp_db, bands_json, is_builtin, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)')
+      .run(cleanName, clean.preampDb, JSON.stringify(clean.bands), ts, ts);
+    return this.#mapEqPreset(this.db.prepare('SELECT * FROM eq_presets WHERE id = ?').get(info.lastInsertRowid));
+  }
+
+  deleteEqPreset(id) {
+    const row = this.db.prepare('SELECT * FROM eq_presets WHERE id = ?').get(Number(id));
+    if (!row) {
+      throw new AppError('preset_not_found', 'That preset no longer exists.', { status: 404, recovery: 'Pick another preset.' });
+    }
+    if (row.is_builtin) {
+      throw new AppError('preset_builtin', 'Built-in presets cannot be deleted.', {
+        status: 400,
+        recovery: 'You can only delete presets you saved yourself.',
+      });
+    }
+    this.db.prepare('DELETE FROM eq_presets WHERE id = ?').run(Number(id));
+    const state = this.getEqState();
+    if (state.presetName.toLowerCase() === String(row.name).toLowerCase()) {
+      const flat = BUILTIN_EQ_PRESETS[0];
+      this.setEqState({ presetName: flat.name, preampDb: flat.preampDb, bands: flat.bands });
+    }
+    return this.listEqPresets();
+  }
+
+  getPlayerSettings() {
+    let stored = null;
+    try {
+      stored = JSON.parse(this.getSetting('player_settings', 'null'));
+    } catch {
+      stored = null;
+    }
+    const crossfade = Number(stored?.crossfadeSec);
+    return {
+      crossfadeSec: Number.isFinite(crossfade) ? Math.round(Math.min(12, Math.max(0, crossfade)) * 10) / 10 : 0,
+      replayGainMode: ['off', 'track', 'album'].includes(stored?.replayGainMode) ? stored.replayGainMode : 'off',
+    };
+  }
+
+  setPlayerSettings({ crossfadeSec, replayGainMode } = {}) {
+    const current = this.getPlayerSettings();
+    const next = { ...current };
+    if (crossfadeSec !== undefined) {
+      const value = Number(crossfadeSec);
+      if (!Number.isFinite(value)) {
+        throw new AppError('invalid_crossfade', 'Crossfade must be a number of seconds between 0 and 12.', {
+          status: 400,
+          recovery: 'Move the crossfade slider between 0 and 12 seconds.',
+        });
+      }
+      next.crossfadeSec = Math.round(Math.min(12, Math.max(0, value)) * 10) / 10;
+    }
+    if (replayGainMode !== undefined) {
+      if (!['off', 'track', 'album'].includes(replayGainMode)) {
+        throw new AppError('invalid_replaygain_mode', 'ReplayGain mode must be off, track, or album.', {
+          status: 400,
+          recovery: 'Choose Off, Track, or Album.',
+        });
+      }
+      next.replayGainMode = replayGainMode;
+    }
+    this.setSetting('player_settings', JSON.stringify(next));
+    return next;
+  }
+
+  getPlayerState() {
+    return {
+      eq: { ...this.getEqState(), presets: this.listEqPresets() },
+      ...this.getPlayerSettings(),
+    };
+  }
+
+  setTrackReplayGain(trackId, { trackGainDb = null, albumGainDb = null, source = null } = {}) {
+    const clean = (value) => (value == null || !Number.isFinite(Number(value)) ? null : Math.round(Math.min(12, Math.max(-12, Number(value))) * 100) / 100);
+    this.db
+      .prepare('UPDATE tracks SET replaygain_track_gain = ?, replaygain_album_gain = ?, replaygain_source = ? WHERE id = ?')
+      .run(clean(trackGainDb), clean(albumGainDb), source || null, Number(trackId));
+    return this.getTrack(trackId);
+  }
+
   // ---------- backup ----------
 
   exportBackup() {
@@ -1676,6 +1880,8 @@ export class GalaxyStore {
         convertToMp3: this.getSetting('convertToMp3', '0') === '1',
         autoFixThreshold: Number(this.getSetting('autoFixThreshold', '90')),
       },
+      eqPresets: pluck('SELECT * FROM eq_presets ORDER BY id'),
+      player: this.getPlayerState(),
     };
   }
 }

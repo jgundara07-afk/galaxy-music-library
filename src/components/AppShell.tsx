@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import {
   BarChart3,
@@ -15,8 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import { clsx } from 'clsx';
-import { useLibrary, useStatsEvents } from '../lib/queries';
-import { usePlayerStore } from '../lib/playerStore';
+import { api } from '../lib/api';
+import { LIBRARY_KEY, useLibrary, useStatsEvents } from '../lib/queries';
+import { playerDebugSnapshot, usePlayerStore } from '../lib/playerStore';
+import { useUiStore } from '../lib/uiStore';
 import { MotionConfig } from 'motion/react';
 import { BrandLockup } from './Logo';
 import { PlayerBar } from './PlayerBar';
@@ -104,8 +107,13 @@ function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
     { keys: ['/'], label: 'Go to search from anywhere' },
     { keys: ['Space'], label: 'Play or pause the current track' },
     { keys: ['M'], label: 'Mute or unmute' },
+    { keys: ['L'], label: 'Like or unlike the current track' },
     { keys: ['←'], label: 'Seek back 5 seconds' },
     { keys: ['→'], label: 'Seek forward 5 seconds' },
+    { keys: ['Ctrl', '←'], label: 'Previous track' },
+    { keys: ['Ctrl', '→'], label: 'Next track' },
+    { keys: ['Ctrl', '↑'], label: 'Volume up 5%' },
+    { keys: ['Ctrl', '↓'], label: 'Volume down 5%' },
     { keys: ['Esc'], label: 'Close a dialog, menu, or clear search' },
   ];
   return (
@@ -138,9 +146,14 @@ export function AppShell() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
+  const queryClient = useQueryClient();
   const { data: library } = useLibrary();
   const setResolver = usePlayerStore((state) => state.setResolver);
   const reconcileQueue = usePlayerStore((state) => state.reconcileQueue);
+  const restoreSession = usePlayerStore((state) => state.restoreSession);
+  const loadPlayerPrefs = usePlayerStore((state) => state.loadPlayerPrefs);
+  const currentTrackId = usePlayerStore((state) => state.currentTrackId);
+  const isPlaying = usePlayerStore((state) => state.isPlaying);
   useStatsEvents();
 
   // Keep the player pointed at the freshest library snapshot.
@@ -149,9 +162,53 @@ export function AppShell() {
     const map = new Map(library.tracks.map((track) => [track.id, track]));
     setResolver((id) => map.get(id));
     reconcileQueue(new Set(map.keys()));
-  }, [library, setResolver, reconcileQueue]);
+    restoreSession();
+  }, [library, setResolver, reconcileQueue, restoreSession]);
 
   useEffect(() => () => setResolver(null), [setResolver]);
+
+  // EQ, crossfade, and ReplayGain live in the database so they survive a restart.
+  useEffect(() => {
+    void loadPlayerPrefs();
+    const hooks = window as unknown as { __galaxyPlayer?: typeof usePlayerStore; __galaxyAudio?: typeof playerDebugSnapshot };
+    hooks.__galaxyPlayer = usePlayerStore;
+    hooks.__galaxyAudio = playerDebugSnapshot;
+  }, [loadPlayerPrefs]);
+
+  // OS media keys through the browser MediaSession API, when the platform supports it.
+  const currentTrack = currentTrackId !== null ? library?.tracks.find((track) => track.id === currentTrackId) : undefined;
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      const session = navigator.mediaSession;
+      if (typeof MediaMetadata !== 'undefined') {
+        session.metadata = currentTrack
+          ? new MediaMetadata({
+              title: currentTrack.title,
+              artist: currentTrack.artist,
+              album: currentTrack.album || '',
+              artwork: currentTrack.coverUrl ? [{ src: new URL(currentTrack.coverUrl, window.location.origin).href, sizes: '300x300' }] : [],
+            })
+          : null;
+      }
+      session.playbackState = isPlaying ? 'playing' : currentTrackId !== null ? 'paused' : 'none';
+      session.setActionHandler('play', () => {
+        const player = usePlayerStore.getState();
+        if (!player.isPlaying) player.togglePlay();
+      });
+      session.setActionHandler('pause', () => {
+        const player = usePlayerStore.getState();
+        if (player.isPlaying) player.togglePlay();
+      });
+      session.setActionHandler('previoustrack', () => usePlayerStore.getState().previous());
+      session.setActionHandler('nexttrack', () => usePlayerStore.getState().next());
+      session.setActionHandler('seekto', (details) => {
+        if (details.seekTime != null) usePlayerStore.getState().seek(details.seekTime * 1000);
+      });
+    } catch {
+      // MediaSession is optional.
+    }
+  }, [currentTrack, currentTrackId, isPlaying]);
 
   useEffect(() => {
     setSheetOpen(false);
@@ -189,7 +246,22 @@ export function AppShell() {
         focusSearch();
         return;
       }
-      if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+      const player = usePlayerStore.getState();
+      const command = event.ctrlKey || event.metaKey;
+      if (command && !event.altKey && !typing && (key === 'ArrowRight' || key === 'ArrowLeft')) {
+        event.preventDefault();
+        if (player.currentTrackId === null && player.queue.length === 0) return;
+        if (key === 'ArrowRight') player.next();
+        else player.previous();
+        return;
+      }
+      if (command && !event.altKey && !typing && (key === 'ArrowUp' || key === 'ArrowDown')) {
+        event.preventDefault();
+        const next = Math.round(Math.min(1, Math.max(0, player.volume + (key === 'ArrowUp' ? 0.05 : -0.05))) * 100) / 100;
+        player.setVolume(next);
+        return;
+      }
+      if (typing || command || event.altKey) return;
 
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (key === '?') {
@@ -200,7 +272,21 @@ export function AppShell() {
       }
       if (target?.closest('[role="dialog"], [role="menu"]')) return;
 
-      const player = usePlayerStore.getState();
+      if (key === 'l' || key === 'L') {
+        const currentId = player.currentTrackId;
+        const track = currentId != null ? library?.tracks.find((entry) => entry.id === currentId) : undefined;
+        if (!track) return;
+        event.preventDefault();
+        const nextLiked = !track.liked;
+        void api
+          .setLiked(track.id, nextLiked)
+          .then(() => {
+            void queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
+            useUiStore.getState().showToast(nextLiked ? `Liked “${track.title}”.` : `Removed “${track.title}” from Liked Songs.`, 'success');
+          })
+          .catch(() => useUiStore.getState().showToast('The like could not be saved. Try again.', 'error'));
+        return;
+      }
       if (key === ' ') {
         if (target?.closest('button, a, [role="button"], [role="menuitem"], [role="slider"]')) return;
         event.preventDefault();
@@ -227,7 +313,7 @@ export function AppShell() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [location.pathname, navigate]);
+  }, [location.pathname, navigate, library, queryClient]);
 
   return (
     <MotionConfig reducedMotion="user">

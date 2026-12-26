@@ -2,6 +2,10 @@ import type {
   BatchApplyResult,
   BatchPreview,
   DoctorReport,
+  EqActiveState,
+  EqPreset,
+  PlayerData,
+  ReplayGainMode,
   HistoryData,
   ImportRecord,
   ImportResult,
@@ -105,6 +109,14 @@ export const api = {
     return request<SearchData>(`/api/search?${params.toString()}`);
   },
   smartViews: () => request<SmartViewsData>('/api/smart-views'),
+  player: () => request<PlayerData>('/api/player'),
+  updatePlayerSettings: (patch: { crossfadeSec?: number; replayGainMode?: ReplayGainMode }) =>
+    request<{ crossfadeSec: number; replayGainMode: ReplayGainMode }>('/api/player/settings', { method: 'PUT', body: patch }),
+  updateEqState: (eq: { presetName?: string; preampDb: number; bands: number[] }) =>
+    request<EqActiveState>('/api/player/eq', { method: 'PUT', body: eq }),
+  createEqPreset: (preset: { name: string; preampDb: number; bands: number[] }) =>
+    request<{ preset: EqPreset; state: EqActiveState; presets: EqPreset[] }>('/api/player/eq/presets', { method: 'POST', body: preset }),
+  deleteEqPreset: (presetId: number) => request<PlayerData>(`/api/player/eq/presets/${presetId}`, { method: 'DELETE' }),
   history: (days = 30, limit = 100) => request<HistoryData>(`/api/history?days=${days}&limit=${limit}`),
   trackLyrics: (trackId: number) => request<LyricsData>(`/api/tracks/${trackId}/lyrics`),
   resolveLyrics: (trackId: number, online = false) =>

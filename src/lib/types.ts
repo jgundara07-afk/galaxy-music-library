@@ -26,6 +26,33 @@ export interface Track {
   addedAt: string;
   updatedAt: string;
   streamUrl: string;
+  replayGainTrackDb?: number | null;
+  replayGainAlbumDb?: number | null;
+  replayGainSource?: string | null;
+}
+
+export interface EqPreset {
+  id: number;
+  name: string;
+  preampDb: number;
+  bands: number[];
+  isBuiltin: boolean;
+  updatedAt?: string;
+}
+
+export interface EqActiveState {
+  presetName: string;
+  preampDb: number;
+  bands: number[];
+  limiter: boolean;
+}
+
+export type ReplayGainMode = 'off' | 'track' | 'album';
+
+export interface PlayerData {
+  eq: EqActiveState & { presets: EqPreset[] };
+  crossfadeSec: number;
+  replayGainMode: ReplayGainMode;
 }
 
 export interface Album {

@@ -16,6 +16,7 @@ import {
 } from './tools.mjs';
 import { coverExtensionFor, fetchCoverBytes, searchRecordings } from './musicbrainz.mjs';
 import { collectLyrics } from './lyrics.mjs';
+import { enrichReplayGain } from './replaygain.mjs';
 
 export const INBOX_IGNORED_DIRS = new Set(['temporary', 'covers', 'vault', 'backups']);
 export const PARTIAL_EXTENSIONS = new Set(['.part', '.crdownload', '.tmp', '.download', '.partial', '.opdownload', '.filepart', '.ytdl']);
@@ -446,6 +447,7 @@ export async function scanInbox(store, options = {}) {
         } catch {
           // Lyrics are optional; an inbox copy never fails because of them.
         }
+        await enrichReplayGain(store, trackId, destination, stagedProbe || probe, {});
 
         report.copied += 1;
         if (suggestion.needsReview) report.needsReview += 1;

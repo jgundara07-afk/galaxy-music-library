@@ -7,6 +7,7 @@ import { assertImportPermission, validateYouTubeLink } from './links.mjs';
 import { coverExtensionFor, fetchCoverBytes, searchRecordings } from './musicbrainz.mjs';
 import { safeSegment } from './text.mjs';
 import { collectLyrics } from './lyrics.mjs';
+import { enrichReplayGain } from './replaygain.mjs';
 import {
   AUDIO_EXTENSIONS,
   convertToMp3,
@@ -263,6 +264,8 @@ export class Importer {
       } catch {
         // Lyrics are optional; an import never fails because of them.
       }
+      // ReplayGain tag or a volumedetect estimate, cached on the track row.
+      await enrichReplayGain(this.store, insertedId, destination, probe, this.deps);
       return {
         status: 'imported',
         track: this.store.getTrack(insertedId),

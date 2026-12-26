@@ -443,6 +443,35 @@ export function createGalaxyServer(options = {}) {
       return;
     }
 
+    // ---------- player: EQ presets, crossfade, ReplayGain ----------
+    if (pathname === '/api/player' && method === 'GET') {
+      sendJson(res, 200, store.getPlayerState());
+      return;
+    }
+    if (pathname === '/api/player/settings' && method === 'PUT') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, store.setPlayerSettings(body || {}));
+      return;
+    }
+    if (pathname === '/api/player/eq' && method === 'PUT') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, store.setEqState(body || {}));
+      return;
+    }
+    if (pathname === '/api/player/eq/presets' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const preset = store.saveEqPreset(body || {});
+      const state = store.setEqState({ presetName: preset.name, preampDb: preset.preampDb, bands: preset.bands });
+      sendJson(res, 201, { preset, state, presets: store.listEqPresets() });
+      return;
+    }
+    match = /^\/api\/player\/eq\/presets\/(\d+)$/.exec(pathname);
+    if (match && method === 'DELETE') {
+      store.deleteEqPreset(intParam(match[1], 'preset'));
+      sendJson(res, 200, store.getPlayerState());
+      return;
+    }
+
     if (pathname === '/api/doctor' && method === 'GET') {
       sendJson(res, 200, buildDoctorReport(store, { version: APP_VERSION, offline: Boolean(options.offline) }));
       return;

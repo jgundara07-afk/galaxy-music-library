@@ -1239,6 +1239,292 @@ async function main() {
     await waitFor(async () => /1 result for “passing through”/.test(await page.locator('[data-testid="search-count"]').innerText()), 'lyrics search after restart');
   });
 
+  console.log('\nPhase 2d — player V2: EQ presets, crossfade, ReplayGain, gapless gap, session restore');
+
+  const playerState = () => page.evaluate(() => window.__galaxyPlayer.getState());
+  const audioDebug = () => page.evaluate(() => window.__galaxyAudio());
+
+  await step('WebAudio engine, 10-band EQ presets, user preset save and delete, curve, and limiter', async () => {
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    const library = await getJson(baseUrl, '/api/library');
+    const afterglow = library.tracks.find((track) => track.title === 'Afterglow');
+    assert.ok(afterglow && typeof afterglow.replayGainTrackDb === 'number', 'Afterglow has a ReplayGain estimate');
+    await page.locator(`[data-testid="track-play-${afterglow.id}"]`).click();
+    await waitFor(async () => (await page.locator('[data-testid="player-toggle"]').getAttribute('aria-label')) === 'Pause', 'Afterglow playing', 8000);
+    const dbg = await audioDebug();
+    assert.equal(dbg.mode, 'webaudio', 'WebAudio graph is active');
+    assert.equal(dbg.limiter, true, 'soft limiter node is in the graph');
+    assert.equal(dbg.bands.length, 10);
+    assert.ok(dbg.bands.every((gain) => gain === 0), 'flat bands at start');
+    assert.equal((await playerState()).engineMode, 'webaudio');
+
+    await page.locator('[data-testid="open-queue"]').click();
+    await page.waitForURL('**/now-playing');
+    await page.waitForSelector('[data-testid="eq-panel"]');
+    const flatCurve = await page.locator('[data-testid="eq-curve"] path').getAttribute('d');
+
+    // Built-in Bass preset: curve, bands, preamp, and the audio graph change together.
+    await page.locator('[data-testid="eq-preset-bass"]').click();
+    await waitFor(async () => (await playerState()).eq.presetName === 'Bass', 'Bass preset active');
+    const stateAfterBass = await playerState();
+    assert.deepEqual(stateAfterBass.eq.bands, [5, 4.5, 3, 1, 0, 0, 0, 0, 0, 0]);
+    assert.equal(stateAfterBass.eq.preampDb, -2);
+    const bassGraph = await audioDebug();
+    assert.deepEqual(bassGraph.bands, [5, 4.5, 3, 1, 0, 0, 0, 0, 0, 0]);
+    const bassCurve = await page.locator('[data-testid="eq-curve"] path').getAttribute('d');
+    assert.notEqual(bassCurve, flatCurve, 'frequency response curve changes with the preset');
+    const bassApi = await waitFor(async () => {
+      const payload = await getJson(baseUrl, '/api/player');
+      return payload.eq.presetName === 'Bass' ? payload : null;
+    }, 'Bass preset saved to the server');
+    assert.equal(bassApi.eq.preampDb, -2);
+
+    // Save the current curve as a user preset.
+    await page.locator('[data-testid="eq-preset-name"]').fill('Night drive');
+    await page.locator('[data-testid="eq-save-preset"]').click();
+    await page.waitForSelector('[data-testid="eq-preset-night-drive"]');
+    await waitFor(async () => (await playerState()).eq.presetName === 'Night drive', 'user preset applied');
+    const saved = await getJson(baseUrl, '/api/player');
+    const nightPreset = saved.eq.presets.find((preset) => preset.name === 'Night drive');
+    assert.ok(nightPreset && nightPreset.isBuiltin === false, 'user preset saved');
+    assert.deepEqual(nightPreset.bands, [5, 4.5, 3, 1, 0, 0, 0, 0, 0, 0]);
+
+    // Move the 1 kHz band with the keyboard: the preset becomes Custom and autosaves.
+    const band1k = page.locator('[data-testid="eq-band-1000-thumb"]');
+    await band1k.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await waitFor(async () => (await playerState()).eq.bands[5] === 1, '1 kHz band moved to +1 dB');
+    assert.equal((await playerState()).eq.presetName, 'Custom');
+    const customApi = await waitFor(async () => {
+      const payload = await getJson(baseUrl, '/api/player');
+      return payload.eq.presetName === 'Custom' && payload.eq.bands[5] === 1 ? payload : null;
+    }, 'custom EQ curve saved to the server');
+    assert.equal(customApi.eq.bands[5], 1);
+    assert.equal((await audioDebug()).bands[5], 1, 'audio graph follows the band change');
+
+    // Save a second user preset from the Custom curve, then delete it through the UI.
+    await page.locator('[data-testid="eq-preset-name"]').fill('Quick curve');
+    await page.locator('[data-testid="eq-save-preset"]').click();
+    await waitFor(async () => (await playerState()).eq.presetName === 'Quick curve', 'second user preset applied');
+    const quick = (await getJson(baseUrl, '/api/player')).eq.presets.find((preset) => preset.name === 'Quick curve');
+    assert.ok(quick && quick.bands[5] === 1, 'second user preset saved with the custom band');
+    await page.locator('[data-testid="eq-delete-preset"]').click();
+    await waitFor(async () => (await playerState()).eq.presetName === 'Flat', 'deleting the active user preset resets to Flat');
+    await waitFor(async () => (await page.locator('[data-testid="eq-preset-quick-curve"]').count()) === 0, 'deleted preset chip removed');
+
+    // Built-in preset delete through the API is refused.
+    const presetsNow = (await getJson(baseUrl, '/api/player')).eq.presets;
+    const flat = presetsNow.find((preset) => preset.name === 'Flat');
+    const denied = await fetch(`${baseUrl}/api/player/eq/presets/${flat.id}`, { method: 'DELETE' });
+    assert.equal(denied.status, 400, 'built-in preset delete is refused');
+
+    // Leave Bass active and paused for the next checks.
+    await page.locator('[data-testid="eq-preset-bass"]').click();
+    await waitFor(async () => (await playerState()).eq.presetName === 'Bass', 'Bass active again');
+    await waitFor(async () => (await getJson(baseUrl, '/api/player')).eq.presetName === 'Bass', 'Bass saved again');
+    if ((await playerState()).isPlaying) {
+      await page.locator('[data-testid="now-playing-toggle"]').click();
+      await waitFor(async () => !(await playerState()).isPlaying, 'paused after EQ checks', 5000);
+    }
+  });
+
+  await step('crossfade (equal-power), ReplayGain track mode, skip during crossfade, and measured gapless gap', async () => {
+    // Make sure the restored/current track is playing before the timing checks.
+    if (!(await playerState()).isPlaying) {
+      await page.locator('[data-testid="now-playing-toggle"]').click();
+      await waitFor(async () => (await playerState()).isPlaying, 'playback resumed for player checks', 8000);
+    }
+
+    // Crossfade slider: 0 → 2.0 s with four 0.5 s steps.
+    const fadeThumb = page.locator('[data-testid="crossfade-slider-thumb"]');
+    await fadeThumb.scrollIntoViewIfNeeded();
+    await fadeThumb.focus();
+    for (let i = 0; i < 4; i += 1) await page.keyboard.press('ArrowRight');
+    await waitFor(async () => (await playerState()).crossfadeSec === 2, 'crossfade set to 2 s');
+    assert.match(await page.locator('[data-testid="crossfade-value"]').innerText(), /2\.0 s/);
+    const fadeApi = await waitFor(async () => {
+      const payload = await getJson(baseUrl, '/api/player');
+      return payload.crossfadeSec === 2 ? payload : null;
+    }, 'crossfade saved to the server');
+    assert.equal(fadeApi.crossfadeSec, 2);
+
+    // ReplayGain: Track mode applies the stored gain to the playing slot.
+    await page.locator('[data-testid="replaygain-track"]').click();
+    await waitFor(async () => (await playerState()).replayGainMode === 'track', 'ReplayGain track mode active');
+    const library = await getJson(baseUrl, '/api/library');
+    const rgState = await playerState();
+    const currentTrack = library.tracks.find((track) => track.id === rgState.currentTrackId);
+    assert.ok(currentTrack && typeof currentTrack.replayGainTrackDb === 'number', 'current track has a ReplayGain value');
+    assert.ok(Math.abs(rgState.activeReplayGainDb - currentTrack.replayGainTrackDb) < 0.01, 'active gain matches the stored estimate');
+    const expectedLinear = 10 ** (Math.max(-12, Math.min(12, currentTrack.replayGainTrackDb)) / 20);
+    const rgDebug = await audioDebug();
+    assert.ok(
+      rgDebug.replayGains.some((gain) => Math.abs(gain - expectedLinear) < 0.001),
+      `slot gain ${JSON.stringify(rgDebug.replayGains)} matches ${expectedLinear}`,
+    );
+    assert.match(await page.locator('[data-testid="replaygain-applied"]').innerText(), /Applied/);
+    const rgApi = await waitFor(async () => {
+      const payload = await getJson(baseUrl, '/api/player');
+      return payload.replayGainMode === 'track' ? payload : null;
+    }, 'ReplayGain mode saved to the server');
+    assert.equal(rgApi.replayGainMode, 'track');
+
+    // Crossfade in action: seek near the end and sample the equal-power gains.
+    const before = await playerState();
+    const startIndex = before.queueIndex;
+    await page.evaluate(() => {
+      const s = window.__galaxyPlayer.getState();
+      s.seek(Math.max(0, s.durationMs - 2600));
+    });
+    const samples = [];
+    const fadeDeadline = Date.now() + 12000;
+    let sawFade = false;
+    while (Date.now() < fadeDeadline) {
+      const snap = await playerState();
+      if (snap.fadeGains) {
+        sawFade = true;
+        samples.push({ ...snap.fadeGains, index: snap.queueIndex, playing: snap.isPlaying });
+      } else if (sawFade) {
+        break;
+      }
+      await page.waitForTimeout(60);
+    }
+    assert.ok(sawFade && samples.length >= 3, `crossfade produced samples (${samples.length})`);
+    for (const sample of samples) {
+      assert.ok(
+        Math.abs(sample.out * sample.out + sample.in * sample.in - 1) < 0.03,
+        `equal power at progress ${sample.progress}: out=${sample.out} in=${sample.in}`,
+      );
+      assert.ok(sample.playing, 'playback stays active during the fade');
+    }
+    assert.ok(samples[samples.length - 1].in >= samples[0].in, 'incoming gain rises during the fade');
+    const afterFade = await waitFor(async () => {
+      const snap = await playerState();
+      return !snap.fadeGains && snap.lastTransition?.mode === 'crossfade' && snap.isPlaying ? snap : null;
+    }, 'crossfade finished and next track is playing', 8000);
+    assert.equal(afterFade.queueIndex, startIndex + 1, 'queue advanced to the next track');
+    assert.notEqual(afterFade.currentTrackId, before.currentTrackId);
+    assert.ok(afterFade.currentTimeMs < 6000, 'incoming track is near its start');
+    console.log(
+      `  [measured] crossfade: ${samples.length} samples over ${Math.round(samples[samples.length - 1].progress * 2000)} ms, equal-power error <= ${Math.max(
+        ...samples.map((sample) => Math.abs(sample.out * sample.out + sample.in * sample.in - 1)),
+      ).toFixed(4)}`,
+    );
+
+    // Start another fade, then press Ctrl+→ (next) in the middle of it: the fade is cancelled and the next track plays.
+    await page.locator('[data-testid="now-playing-title"]').click();
+    const beforeSkip = await playerState();
+    const skipStartIndex = beforeSkip.queueIndex;
+    await page.evaluate(() => {
+      const s = window.__galaxyPlayer.getState();
+      s.seek(Math.max(0, s.durationMs - 2600));
+    });
+    await waitFor(async () => Boolean((await playerState()).fadeGains), 'second crossfade started', 10000);
+    const lastTransitionBeforeSkip = (await playerState()).lastTransition?.at ?? null;
+    await page.keyboard.press('Control+ArrowRight');
+    // startCrossfade already points queueIndex at the incoming track, so one more Next lands two entries ahead.
+    const afterSkip = await waitFor(async () => {
+      const snap = await playerState();
+      return !snap.fadeGains && snap.isPlaying && snap.queueIndex === skipStartIndex + 2 ? snap : null;
+    }, 'next during crossfade jumps to the following track', 8000);
+    assert.equal(afterSkip.lastTransition?.at ?? null, lastTransitionBeforeSkip, 'skipped fade is not recorded as a completed crossfade');
+    assert.notEqual(afterSkip.currentTrackId, beforeSkip.currentTrackId);
+
+    // Gapless: back to 0 s crossfade, then let the track run to its end.
+    await fadeThumb.focus();
+    await page.keyboard.press('Home');
+    await waitFor(async () => (await playerState()).crossfadeSec === 0, 'crossfade back to 0 s');
+    await waitFor(async () => (await getJson(baseUrl, '/api/player')).crossfadeSec === 0, '0 s crossfade saved');
+    await page.waitForTimeout(900);
+    const beforeGapless = await playerState();
+    const gaplessFrom = beforeGapless.queueIndex;
+    await page.evaluate(() => {
+      const s = window.__galaxyPlayer.getState();
+      s.seek(Math.max(0, s.durationMs - 1600));
+    });
+    const gapless = await waitFor(async () => {
+      const snap = await playerState();
+      return snap.queueIndex === gaplessFrom + 1 && snap.lastTransition?.mode === 'gapless' && snap.isPlaying ? snap : null;
+    }, 'gapless handoff at the track boundary', 10000);
+    const gapMs = gapless.lastGapMs;
+    assert.ok(typeof gapMs === 'number' && Number.isFinite(gapMs), 'gap was measured');
+    assert.ok(gapMs >= 0 && gapMs < 400, `gapless event gap ${gapMs} ms should be small`);
+    assert.equal(gapless.lastTransition.fromTrackId, beforeGapless.currentTrackId);
+    assert.equal(gapless.lastTransition.toTrackId, gapless.currentTrackId);
+    console.log(`  [measured] gapless gap: ${gapMs} ms between ended and playing events (headless Chrome, WebAudio graph, crossfade 0)`);
+  });
+
+  await step('player preferences and session restore survive a server restart', async () => {
+    const fadeThumb = page.locator('[data-testid="crossfade-slider-thumb"]');
+    await fadeThumb.scrollIntoViewIfNeeded();
+    await fadeThumb.focus();
+    for (let i = 0; i < 4; i += 1) await page.keyboard.press('ArrowRight');
+    await waitFor(async () => (await playerState()).crossfadeSec === 2, 'crossfade set back to 2 s');
+    await waitFor(async () => (await getJson(baseUrl, '/api/player')).crossfadeSec === 2, '2 s crossfade saved');
+
+    // Pause via the player strip and remember where we stopped.
+    if ((await playerState()).isPlaying) {
+      await page.locator('[data-testid="player-toggle"]').click();
+      await waitFor(async () => !(await playerState()).isPlaying, 'paused before restart', 5000);
+    }
+    await page.waitForTimeout(900);
+    const saved = await playerState();
+    assert.ok(saved.currentTrackId != null && saved.currentTimeMs > 0, 'a position is saved');
+    const apiBefore = await getJson(baseUrl, '/api/player');
+    assert.equal(apiBefore.eq.presetName, 'Bass');
+    assert.equal(apiBefore.crossfadeSec, 2);
+    assert.equal(apiBefore.replayGainMode, 'track');
+    assert.ok(apiBefore.eq.presets.some((preset) => preset.name === 'Night drive' && !preset.isBuiltin), 'user preset stored');
+
+    // Restart on the same port so the browser keeps the same origin, its localStorage
+    // session, and the saved resume position from before the restart.
+    const samePort = Number(new URL(baseUrl).port);
+    await app.close();
+    app = createGalaxyServer({ dataDir, port: samePort, offline: true });
+    await app.start(samePort);
+    baseUrl = app.url;
+    await page.goto(baseUrl + '/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="library-count"]', { timeout: 15000 });
+    const restored = await waitFor(async () => {
+      const snap = await playerState();
+      return snap.currentTrackId === saved.currentTrackId && !snap.isPlaying ? snap : null;
+    }, 'session restored paused on the same track', 10000);
+    assert.equal(restored.queueIndex, saved.queueIndex, 'queue index restored');
+    assert.deepEqual(restored.queue, saved.queue, 'queue restored');
+    assert.equal(restored.shuffle, saved.shuffle);
+    assert.equal(restored.repeatMode, saved.repeatMode);
+    assert.equal(restored.volume, saved.volume);
+    assert.ok(
+      Math.abs(restored.currentTimeMs - saved.currentTimeMs) < 2500,
+      `resume position ${restored.currentTimeMs} ms close to saved ${saved.currentTimeMs} ms`,
+    );
+
+    const apiAfter = await getJson(baseUrl, '/api/player');
+    assert.equal(apiAfter.eq.presetName, 'Bass');
+    assert.deepEqual(apiAfter.eq.bands, [5, 4.5, 3, 1, 0, 0, 0, 0, 0, 0]);
+    assert.equal(apiAfter.crossfadeSec, 2);
+    assert.equal(apiAfter.replayGainMode, 'track');
+    assert.ok(apiAfter.eq.presets.some((preset) => preset.name === 'Night drive' && !preset.isBuiltin), 'user preset survived restart');
+
+    // UI after restart reflects the saved settings.
+    await gotoPage(page, baseUrl, '/now-playing');
+    await page.waitForSelector('[data-testid="eq-panel"]');
+    await waitFor(async () => (await page.locator('[data-testid="eq-preset-bass"]').getAttribute('aria-pressed')) === 'true', 'Bass chip active after restart', 8000);
+    assert.equal(await page.locator('[data-testid="eq-preset-night-drive"]').count(), 1, 'user preset chip present after restart');
+    assert.match(await page.locator('[data-testid="crossfade-value"]').innerText(), /2\.0 s/);
+    assert.equal(await page.locator('[data-testid="replaygain-track"]').getAttribute('aria-pressed'), 'true');
+    const dbg = await audioDebug();
+    assert.deepEqual(dbg.bands, [5, 4.5, 3, 1, 0, 0, 0, 0, 0, 0], 'EQ applied to the audio graph after restart');
+
+    // Clean up the user preset for later checks.
+    await page.locator('[data-testid="eq-preset-night-drive"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="eq-delete-preset"]').count()) === 1, 'user preset selected');
+    await page.locator('[data-testid="eq-delete-preset"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="eq-preset-night-drive"]').count()) === 0, 'user preset deleted');
+  });
+
   console.log('\nPhase 3 — responsive checks at 375 px');
 
   await step('mobile layout: no horizontal overflow, drawer navigation, and player stickiness', async () => {

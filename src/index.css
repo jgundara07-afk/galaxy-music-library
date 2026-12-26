@@ -619,6 +619,33 @@ select.field {
   }
 }
 
+/* ---------- equalizer ---------- */
+
+.eq-curve {
+  display: block;
+  border-radius: 8px;
+  border: 1px solid var(--color-line);
+  background-color: var(--color-ground);
+}
+.eq-curve-grid {
+  stroke: var(--color-line);
+  stroke-width: 0.5;
+  opacity: 0.55;
+}
+.eq-curve-zero {
+  stroke: var(--color-line);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.eq-curve-line {
+  fill: none;
+  stroke: var(--color-bright);
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
 /* ---------- lyrics panel ---------- */
 
 .lyrics-scroll {

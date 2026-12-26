@@ -168,6 +168,17 @@ async function capturePopulated(context, baseUrl, label) {
     .catch(() => {});
   await shot(page, `${label}-now-playing`);
 
+  // Equalizer, crossfade, and ReplayGain panel with the Bass preset applied
+  await page.waitForSelector('[data-testid="eq-panel"]', { timeout: 10000 });
+  await page.locator('[data-testid="eq-preset-bass"]').scrollIntoViewIfNeeded();
+  await page.locator('[data-testid="eq-preset-bass"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="eq-preset-bass"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 8000 });
+  await page.waitForTimeout(450);
+  await page.locator('[data-testid="eq-panel"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await page.evaluate((offset) => window.scrollBy(0, -offset), isMobile ? 156 : 10);
+  await page.waitForTimeout(350);
+  await shot(page, `${label}-eq`);
+
   // Lyrics panel with synced lines and offset controls
   await page.waitForSelector('[data-testid="lyrics-synced"]', { timeout: 10000 }).catch(() => {});
   await page.locator('[data-testid="lyrics-panel"]').scrollIntoViewIfNeeded();
