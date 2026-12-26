@@ -183,7 +183,7 @@ async function captureMobile(browser, baseUrl) {
     await open(page, baseUrl, '/?source=pwa', '[data-testid="library-count"]');
     await page.waitForSelector('[data-testid="pwa-standalone-bar"]', { timeout: 10000 });
     const previewNote = await page.locator('[data-testid="pwa-standalone-bar"]').innerText();
-    assert.match(previewNote, /Install on a phone is not tested here\. Jatin can test install on his phone\./);
+    assert.match(previewNote, /Cached library preview only\. Not streaming or sync of the same library\./);
     await shot(page, '375-pwa-installed-preview');
 
     // Real offline state: load online once, wait for the service worker to control

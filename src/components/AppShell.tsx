@@ -121,7 +121,7 @@ function NavLinks({
           Prototype, not final. The current design stays the default. Jatin picks later.
         </p>
         <p className="px-3 text-[11px] leading-snug text-soft" data-testid="pwa-preview-note">
-          Mobile preview: install on a phone is not tested here. Jatin can test install on his phone.
+          Mobile stage: cached library preview only. Not streaming or sync of the same library. Phone install is not tested here.
         </p>
       </div>
     </nav>
@@ -507,10 +507,10 @@ export function AppShell() {
           <div className="pwa-standalone-bar" data-testid="pwa-standalone-bar">
             <div className="flex items-center justify-between gap-2">
               <BrandLockup compact />
-              <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-glow">Installed-style preview</span>
+              <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-glow">Cached library preview</span>
             </div>
             <p className="mt-1 text-[11px] leading-snug text-soft">
-              Mobile preview. Install on a phone is not tested here. Jatin can test install on his phone.
+              Cached library preview only. Not streaming or sync of the same library. Phone install is not tested here.
             </p>
           </div>
         ) : null}

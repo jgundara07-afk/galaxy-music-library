@@ -383,6 +383,24 @@ function currentSnapshot(store, trackId) {
   };
 }
 
+function rejectedProposals(validation, meta = {}) {
+  if (!validation || !Array.isArray(validation.rejected)) return [];
+  return validation.rejected.map((entry) => ({
+    field: entry.field || null,
+    value: entry.value ?? null,
+    url: entry.url || null,
+    reason: entry.reason || 'rejected_by_validator',
+    rejected: true,
+    sourceType: 'validator_reject',
+    source: 'Validator reject',
+    sourceName: 'Validator reject',
+    model: meta.model || null,
+    lane: meta.lane || null,
+    fixture: Boolean(meta.fixture),
+    explanation: `Rejected by the validator (${entry.reason || 'rejected_by_validator'}). Not applied. The track row is unchanged.`,
+  }));
+}
+
 function queueResearchReview(store, trackId, validation, meta = {}) {
   if (!validation || validation.accepted.length === 0) return null;
   const citations = validation.citations.map((entry) => ({
@@ -395,6 +413,7 @@ function queueResearchReview(store, trackId, validation, meta = {}) {
     fixture: Boolean(entry.fixture || meta.fixture),
     explanation: `${meta.fixture ? 'Fixture transcript (not live)' : 'Model research'}; citation checked by validator. Candidate only, not applied.`,
   }));
+  const rejected = rejectedProposals(validation, meta);
   const confidence = Math.max(...validation.accepted.map((entry) => Number(entry.confidence) || 0), 0);
   const existing = store.db
     .prepare("SELECT * FROM metadata_reviews WHERE track_id = ? AND status = 'pending' AND kind = 'research' ORDER BY id DESC LIMIT 1")
@@ -403,8 +422,8 @@ function queueResearchReview(store, trackId, validation, meta = {}) {
   if (existing) {
     const prevCandidate = JSON.parse(existing.candidate_json || '{}');
     const prevCitations = JSON.parse(existing.candidates_json || '[]');
-    const fields = new Set(citations.map((c) => c.field));
-    const mergedCitations = [...prevCitations.filter((c) => !fields.has(c.field)), ...citations];
+    const fields = new Set([...citations.map((c) => c.field), ...rejected.map((c) => c.field).filter(Boolean)]);
+    const mergedCitations = [...prevCitations.filter((c) => !c.rejected && !fields.has(c.field)), ...citations, ...rejected];
     const candidate = { ...prevCandidate, ...validation.fields };
     store.db
       .prepare('UPDATE metadata_reviews SET confidence = ?, current_json = ?, candidate_json = ?, candidates_json = ? WHERE id = ?')
@@ -417,7 +436,7 @@ function queueResearchReview(store, trackId, validation, meta = {}) {
     confidence,
     current: snapshot,
     candidate: validation.fields,
-    candidates: citations,
+    candidates: [...citations, ...rejected],
   });
   return review.id;
 }

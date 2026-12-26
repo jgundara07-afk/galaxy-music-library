@@ -779,7 +779,11 @@ export function MetadataEditorDialog() {
                   {researchInfo.data?.status.error ? <p className="mt-1">{researchInfo.data.status.error}</p> : null}
                   {!researchInfo.data && researchInfo.isError ? <p className="mt-1">{describeError(researchInfo.error, 'The lane status could not be read.')}</p> : null}
                   {researchInfo.data?.status.hint ? <p className="mt-1" data-testid="research-hint">{researchInfo.data.status.hint}</p> : null}
-                  <p className="mt-1">No result was invented. Track fields stay as they are.</p>
+                  <p className="mt-1" data-testid="research-setup-line">Research needs a local Ollama or llama.cpp model. Enrich (deterministic rules) still works without one.</p>
+                  <p className="mt-1">Cached sources were kept. No result was invented and no field was changed. Track fields stay as they are.</p>
+                  <button type="button" className="btn btn-secondary btn-sm mt-2" onClick={() => track && researchMutation.mutate({ trackId: track.id })} disabled={researchMutation.isPending} data-testid="research-retry">
+                    {researchMutation.isPending ? 'Retrying…' : 'Retry research'}
+                  </button>
                 </div>
               ) : researchOutcome && !researchOutcome.available ? (
                 <div className="mt-2 rounded-[8px] border border-line px-3 py-2 text-[12px] leading-relaxed text-soft" data-testid="research-unavailable">
@@ -791,12 +795,24 @@ export function MetadataEditorDialog() {
               ) : researchOutcome && researchOutcome.available && !researchOutcome.reviewId ? (
                 <div className="mt-2 rounded-[8px] border border-line px-3 py-2 text-[12px] leading-relaxed text-soft" data-testid="research-nothing">
                   <p className="font-semibold text-ink">Research returned nothing.</p>
-                  <p className="mt-1">Research returned no supported fields. Nothing was queued. The track was not changed.</p>
+                  <p className="mt-1">Research returned no supported fields. Nothing was queued. The track was not changed. Unknown fields stay unknown and need a checked citation first.</p>
                 </div>
               ) : researchInfo.data && researchJobsForTrack.length === 0 ? (
                 <p className="mt-2 text-[12px] leading-relaxed text-glow" data-testid="research-none-yet">
                   No research yet for this track. Missing fields stay unknown until you run Research.
                 </p>
+              ) : null}
+              {researchOutcome?.rejected?.length ? (
+                <div className="mt-2 rounded-[8px] border border-line bg-ground px-3 py-2 text-[12px] leading-relaxed" data-testid="research-rejected">
+                  <p className="font-semibold text-ink">Rejected proposals (not applied)</p>
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {researchOutcome.rejected.map((entry, index) => (
+                      <li key={`${entry.field || 'output'}-${index}`} className="font-mono text-ink">
+                        {entry.field ? entry.field.replace(/_/g, ' ') : 'output'}: {entry.reason || 'rejected_by_validator'} — not applied.
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ) : null}
               {researchInfo.data ? (
                 <div className="mt-2" data-testid="research-job-log">
@@ -1141,6 +1157,11 @@ export function MetadataEditorDialog() {
                                 ? 'Quality analysis is pending. Format and bitrate above are read from the file; no label is guessed.'
                                 : 'Analysis is recorded for this track.')}
                             </p>
+                            {quality.qualityLabel === 'lossless_container_unverified' ? (
+                              <p className="text-[12px] leading-relaxed text-glow" data-testid="quality-inconclusive">
+                                Evidence is not enough to call this lossless. Dark, lo-fi, vinyl and quiet audio can look like a transcode. Galaxy will not guess.
+                              </p>
+                            ) : null}
                             {facts.length > 0 ? (
                               <p className="font-mono text-[11px] leading-relaxed text-glow" data-testid="quality-facts">
                                 {facts.join(' / ')}
@@ -1283,6 +1304,17 @@ export function MetadataEditorDialog() {
                           </li>
                         ))}
                       </ul>
+                    </div>
+                  ) : null}
+                  {completeness ? (
+                    <div data-testid="explain-missing">
+                      <div className="label !mb-1">Missing fields</div>
+                      <p className="text-[13px] leading-relaxed text-ink">
+                        {completeness.missing.length > 0
+                          ? completeness.missing.map((item) => item.replace(/_/g, ' ')).join(', ')
+                          : 'None. All core fields are present.'}
+                      </p>
+                      <p className="mt-0.5 text-[12px] leading-relaxed text-glow">Missing fields stay unknown until you confirm a value or a validator-checked citation.</p>
                     </div>
                   ) : null}
                   {activeExplain.reverted && activeExplain.reverted.length > 0 ? (

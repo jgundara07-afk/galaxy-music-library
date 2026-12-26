@@ -429,6 +429,47 @@ test('fixture transcript is labeled fixture, never live, queues a review with a 
   }
 });
 
+test('validator rejection reason is stored on the queued review detail and nothing is applied', async () => {
+  const dataDir = tempDir();
+  const store = new GalaxyStore(dataDir);
+  try {
+    const id = addTrack(store, { title: 'Paper Satellites', year: null, originalName: 'paper_satellites.mp3' });
+    const source = {
+      url: 'fixture://validator-reject-test',
+      title: 'Fixture transcript (not live)',
+      tier: 'reference',
+      fixture: true,
+      excerpt: '[FIXTURE - not live] Paper Satellites is an unreleased demo. Leaked on March 14, 2022.',
+    };
+    const cite = (quote) => ({ url: source.url, quote });
+    const fixture = {
+      sources: [source],
+      transcript: {
+        fields: {
+          release_status: { value: 'leaked', citation: cite('Paper Satellites is an unreleased demo.'), confidence: 60 },
+          leaked_date: { value: '1999-01-01', citation: cite('Leaked on January 1, 1999.'), confidence: 60 },
+        },
+      },
+    };
+    const summary = await runResearch(store, id, { fixture });
+    assert.equal(summary.fixture, true);
+    assert.ok(summary.accepted.some((entry) => entry.field === 'release_status'), 'cited field is accepted');
+    assert.ok(summary.rejected.some((entry) => entry.field === 'leaked_date' && /quote_not_in_excerpt|prompt_injection|quote/.test(entry.reason || '')), 'uncited quote is rejected');
+    const review = store.getReview(summary.reviewId);
+    assert.ok(review, 'review exists for the accepted field');
+    const rejectedEntry = (review.candidates || []).find((entry) => entry.rejected && entry.field === 'leaked_date');
+    assert.ok(rejectedEntry, 'rejected proposal is stored on the review detail');
+    assert.match(rejectedEntry.reason || '', /quote|injection/);
+    assert.equal(rejectedEntry.sourceType, 'validator_reject');
+    assert.equal(review.candidate.leaked_date, undefined, 'rejected field is not in the candidate');
+    assert.equal(store.getTrack(id).year, null, 'track row unchanged');
+    assert.notEqual(store.getTrack(id).release_status, 'leaked', 'accepted research field waits in review, never auto-applies');
+  } finally {
+    store.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 // ---------- review accept, reject, revert with research provenance ----------
 
 test('accept research candidate writes value with research provenance, validator confidence, model and fixture label, never official', async () => {
@@ -943,6 +984,9 @@ test('doctor: local model works with only ffmpeg present, and no-model lane is l
     assert.equal(ready.fpcalc.found, false, 'no fpcalc needed for the local model lane');
     assert.ok(ready.tools.ffmpeg.found, 'ffmpeg is present');
     assert.ok(ready.modes.some((line) => /Research: local model ready/.test(line)));
+    assert.ok(ready.modes.some((line) => line.includes('qwen2.5:7b-instruct') && line.includes(model.url)), 'doctor shows the exact model and endpoint');
+    assert.match(ready.miniPlayer.nativeShell, /unproven/, 'doctor labels the mini-player native shell unproven');
+    assert.match(ready.miniPlayer.routePreview, /available/, 'doctor labels the mini-player route preview available');
     assert.ok(ready.modes.some((line) => /Fingerprinting: off\. Degraded/.test(line)));
 
     store.setSetting('researchLane', 'none');
@@ -955,6 +999,7 @@ test('doctor: local model works with only ffmpeg present, and no-model lane is l
     assert.match(none.research.hint, /llama\.cpp/);
     assert.match(none.research.hint, /ollama pull qwen2\.5:7b-instruct/);
     assert.ok(none.modes.some((line) => /Research:.*Degraded: deterministic rules and official sources still run/.test(line)));
+    assert.ok(none.modes.some((line) => /no model lane/i.test(line) && /unavailable/i.test(line)), 'doctor says the model lane is unavailable when none is set');
 
     store.setSetting('researchLane', 'cloud');
     const cloud = await buildDoctorReport(store, { version: '0.2.0', modelTimeoutMs: 1000 });

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { apiClient, startTestServer } from './helpers.mjs';
+import { classifyYouTubePlaylistError } from '../server/tools.mjs';
 
 const STUB_URL = 'https://www.youtube.com/playlist?list=PLfixture0001';
 
@@ -217,4 +218,23 @@ test('YouTube playlist: progress pause/resume/cancel, honest per-entry failure, 
   } finally {
     await app.close();
   }
+});
+
+test('YouTube playlist live errors read honestly for private, deleted, region locked and age restricted', () => {
+  const cases = [
+    ['ERROR: Private video. Sign in if you have access to this video', 'playlist_private', /private/i],
+    ['ERROR: [youtube:tab] This playlist does not exist or was removed', 'playlist_deleted', /deleted/i],
+    ['ERROR: The uploader has not made this video available in your country', 'playlist_region_locked', /region locked/i],
+    ['ERROR: Sign in to confirm your age. This video may be inappropriate', 'playlist_age_restricted', /age restricted/i],
+  ];
+  for (const [stderr, code, message] of cases) {
+    const result = classifyYouTubePlaylistError(stderr);
+    assert.equal(result.code, code);
+    assert.match(result.message, message);
+    assert.match(result.recovery, /Nothing was downloaded/i);
+    assert.doesNotMatch(result.message, /\n|Error:|Traceback/);
+  }
+  const other = classifyYouTubePlaylistError('some unexpected yt-dlp failure');
+  assert.equal(other.code, 'playlist_failed');
+  assert.match(other.recovery, /Nothing was downloaded/i);
 });

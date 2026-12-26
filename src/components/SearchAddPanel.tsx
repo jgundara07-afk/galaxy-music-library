@@ -229,6 +229,11 @@ export function SearchAddPanel() {
                           </a>
                         </div>
                         <p className="mt-1.5 text-[12px] leading-relaxed text-soft">{result.rightsNote}</p>
+                        {result.rightsState === 'unknown' ? (
+                          <p className="mt-1.5 text-[12px] font-medium text-glow" data-testid={`search-add-unknown-no-download-${index}`}>
+                            Unknown rights: wishlist only. No download happens.
+                          </p>
+                        ) : null}
                         {result.duplicate ? (
                           <p className="mt-1.5 text-[12px] font-medium text-glow" data-testid={`search-add-duplicate-${index}`}>
                             Duplicate result: {result.duplicateLabel}.

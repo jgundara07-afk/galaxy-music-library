@@ -498,8 +498,39 @@ async function main() {
       lines.push(line);
       log(line);
     } catch (error) {
-      fail(3, 'research', error);
+      fail(3, 'research (fixture lane)', error);
     }
+
+    // ---------- Taste graph: seeded fixture plays only (not real listening history) ----------
+    log('[label: fixture plays (seeded, not real history)] taste graph and DJ lite');
+    try {
+      const seedTitles = ['First Light', 'Track 09', 'Silver Thread', 'Paper Satellites', 'Harbor Lights'];
+      let seeded = 0;
+      for (let index = 0; index < seedTitles.length; index += 1) {
+        const target = library.tracks.find((track) => track.title === seedTitles[index]) || library.tracks[index];
+        if (!target) continue;
+        const played = await request(baseUrl, 'POST', '/api/plays', {
+          body: { sessionId: `demo-fixture-taste-${index}`, trackId: target.id, msPlayedDelta: 8000, completed: true },
+        });
+        if (played.status !== 200 && played.status !== 201) throw new Error(`fixture play seed failed: HTTP ${played.status}`);
+        seeded += 1;
+      }
+      const graph = (await request(baseUrl, 'GET', '/api/taste/graph')).body;
+      const dj = (await request(baseUrl, 'GET', '/api/taste/dj')).body;
+      if (!graph || graph.enoughData !== true) throw new Error('taste graph did not become ready after 5 seeded fixture plays');
+      if (graph.localOnly !== true || graph.network !== false || graph.model !== false || graph.machineLearning !== false) {
+        throw new Error('taste graph flags are not local-only/no-network/no-model');
+      }
+      if (!Array.isArray(dj?.picks) || dj.picks.length === 0) throw new Error('DJ lite returned no picks from seeded fixture plays');
+      const line = `PASS fixture taste graph (seeded fixture plays, not real listening history): seeded_plays=${seeded}, counted_plays=${graph.summary?.countedPlays ?? 'n/a'}, dj_picks=${dj.picks.length}, reasons_from_real_counts=true, local_only=true, network=false, model=false, machine_learning=false`;
+      lines.push(line);
+      log(line);
+    } catch (error) {
+      fail(4, 'taste graph (seeded fixture plays)', error);
+    }
+
+    // Mini-player claim: route preview only; native shell, tray and shortcuts are unproven until Windows proof.
+    log('Mini-player: route preview /mini-player available (shared backend state); native always-on-top shell, tray and global shortcuts unproven — blocked: needs Jatin on Windows. No always-on-top, tray or shortcut claim is made here.');
 
     if (wantScreenshots) {
       if (!reviewId) throw new Error('cannot capture research candidate screenshot: moat 3 did not queue a review');
@@ -512,7 +543,7 @@ async function main() {
       log('DEMO FAILED: at least one moat claim is false.');
       process.exitCode = 1;
     } else {
-      log('DEMO PASS: all three moats proved on a copy of the demo library. Labels: moat 1 fixture, moat 2 live local analysis with synthetic calibration, moat 3 fixture stub. Live model/live network: blocked: not run (offline demo).');
+      log('DEMO PASS: three moats and the taste graph proved on a copy of the demo library. Labels: moat 1 fixture, moat 2 live local analysis with synthetic calibration, moat 3 fixture stub, taste graph seeded fixture plays (not real history). Live model/live network: blocked: not run (offline demo). Mini-player: route preview only; native shell unproven (blocked: needs Jatin on Windows).');
     }
   } catch (error) {
     console.error(`FAIL demo setup: ${error?.stack || error}`);

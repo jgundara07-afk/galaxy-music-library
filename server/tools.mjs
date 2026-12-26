@@ -512,6 +512,30 @@ export function toolAvailable(binary) {
 }
 
 /** Reads public playlist metadata with yt-dlp (no audio download). Used only outside fixture mode. */
+/**
+ * Plain reasons for common yt-dlp playlist failures. Nothing is downloaded when
+ * a playlist preview fails, so the message says what happened and what to do.
+ */
+export function classifyYouTubePlaylistError(detail = '') {
+  const text = String(detail || '').toLowerCase();
+  if (/private video|video is private/.test(text)) {
+    return { code: 'playlist_private', message: 'This playlist is private.', recovery: 'Make the playlist public or unlisted, or use a link you can open in a browser. Nothing was downloaded.' };
+  }
+  if (/age[- ]restrict|confirm your age|sign in to confirm your age/.test(text)) {
+    return { code: 'playlist_age_restricted', message: 'This playlist is age restricted.', recovery: 'YouTube needs a signed-in account to show this playlist. Galaxy cannot read it. Nothing was downloaded.' };
+  }
+  if (/available in your country|not available in your region|blocked it in your country|geo[- ]restrict|region[- ]lock/.test(text)) {
+    return { code: 'playlist_region_locked', message: 'This playlist is region locked.', recovery: 'It is not available from this PC\'s region. Try a playlist that opens in your browser. Nothing was downloaded.' };
+  }
+  if (/private|members[- ]only|join this channel/.test(text)) {
+    return { code: 'playlist_private', message: 'This playlist is private or members only.', recovery: 'Only a public or unlisted playlist can be read. Ask the owner for a public link. Nothing was downloaded.' };
+  }
+  if (/has been removed|video unavailable|does not exist|deleted|playlist does not exist|404/.test(text)) {
+    return { code: 'playlist_deleted', message: 'This playlist was deleted or does not exist.', recovery: 'Check the link. A removed playlist cannot be read. Nothing was downloaded.' };
+  }
+  return { code: 'playlist_failed', message: 'The playlist could not be read.', recovery: 'Check that the playlist link opens in your browser, then try again. Nothing was downloaded.' };
+}
+
 export async function readYouTubePlaylistWithYtDlp(playlistUrl, { timeoutMs = 120000 } = {}) {
   const ytdlp = resolveTool('yt-dlp');
   if (!fs.existsSync(ytdlp)) {
@@ -528,15 +552,18 @@ export async function readYouTubePlaylistWithYtDlp(playlistUrl, { timeoutMs = 12
       { timeoutMs },
     );
   } catch (error) {
-    throw new AppError('playlist_failed', 'The playlist could not be read.', {
-      recovery: 'Check that the playlist link opens in your browser, then try again. Nothing was downloaded.',
+    const classified = classifyYouTubePlaylistError(error?.message || '');
+    throw new AppError(classified.code, classified.message, {
+      recovery: classified.recovery,
       detail: error?.message,
     });
   }
   if (result.code !== 0) {
-    throw new AppError('playlist_failed', 'The playlist could not be read.', {
-      recovery: 'Check that the playlist link opens in your browser, then try again. Nothing was downloaded.',
-      detail: result.stderr.trim().slice(-500),
+    const stderr = result.stderr.trim();
+    const classified = classifyYouTubePlaylistError(stderr);
+    throw new AppError(classified.code, classified.message, {
+      recovery: classified.recovery,
+      detail: stderr.slice(-500),
     });
   }
   let data;

@@ -752,6 +752,10 @@ export function SettingsPage() {
               <dd className="font-mono text-ink" data-testid="enrichment-acoustid">
                 {doctor.data.acoustid?.configured ? 'Configured' : 'Not set. Optional.'}
               </dd>
+              <dt className="font-mono text-glow">Mini-player</dt>
+              <dd className="font-mono text-ink" data-testid="mini-player-status">
+                Route preview available at /mini-player. Native always-on-top shell, tray and global shortcuts are unproven until the Windows compile.
+              </dd>
             </dl>
           ) : null}
         </section>

@@ -224,6 +224,8 @@ export interface ReviewCandidateSummary {
   fixture?: boolean;
   model?: string | null;
   sourceName?: string;
+  rejected?: boolean;
+  reason?: string;
 }
 
 export interface MetadataReview {
@@ -379,7 +381,7 @@ export interface ResearchSummary {
   actualCostCents: number;
   fields: Record<string, unknown>;
   accepted: string[];
-  rejected: unknown[];
+  rejected: Array<{ field?: string | null; reason?: string; value?: unknown; url?: string | null }>;
   reviewId: number | null;
   queued: number[];
   applied: string[];
@@ -404,6 +406,7 @@ export interface DoctorReport {
   fpcalc?: DoctorOptionalTool;
   research?: DoctorResearch;
   acoustid?: { configured: boolean; source: string | null; hint: string | null };
+  miniPlayer?: { routePreview: string; nativeShell: string; fallbackLabel: string };
   modes?: string[];
   mcp: { stdio: string; http: string; writeEnabled?: boolean; playbackEnabled?: boolean };
 }

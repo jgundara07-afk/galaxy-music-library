@@ -151,6 +151,12 @@ export function QualityEvidenceDialog() {
             )}
           </div>
 
+          {label === 'lossless_container_unverified' || quality.spectralConfidence === 'inconclusive' ? (
+            <div className="rounded-[10px] border border-line bg-raised px-3 py-2.5 text-[13px] leading-relaxed text-ink" data-testid="evidence-inconclusive">
+              Evidence is not enough to call this lossless or a transcode. Dark, lo-fi, vinyl and quiet audio can look like a transcode. Galaxy will not guess.
+            </div>
+          ) : null}
+
           <dl className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4" data-testid="evidence-values">
             <div className="rounded-[10px] border border-line bg-ground p-2.5 sm:p-3">
               <dt className="label !mb-0">Cutoff</dt>
@@ -176,7 +182,20 @@ export function QualityEvidenceDialog() {
                 {formatAnalyzed(quality.analyzedAt)}
               </dd>
             </div>
+            <div className="rounded-[10px] border border-line bg-ground p-2.5 sm:p-3 lg:col-span-4">
+              <dt className="label !mb-0">Transformations</dt>
+              <dd className="mt-1 font-mono text-[13px] text-ink" data-testid="evidence-transformations">
+                {quality.transformations.length > 0 ? quality.transformations.map((item) => item.replace(/_/g, ' ')).join(', ') : 'None recorded'}
+              </dd>
+            </div>
           </dl>
+
+          <div className="rounded-[10px] border border-line bg-ground p-3" data-testid="evidence-verify">
+            <div className="label !mb-1">What would verify a lossless origin</div>
+            <p className="text-[13px] leading-relaxed text-ink">
+              A credible lossless acquisition source (CD rip or a lossless store) plus a spectrum that stays consistent with lossless up to the passband limit and has no steep shelf. A different encoder or a damaged file can still hide the origin, so this stays evidence, not proof.
+            </p>
+          </div>
 
           <div className="rounded-[10px] border border-line bg-ground p-3">
             <div className="label !mb-1">Evidence sentence</div>

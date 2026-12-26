@@ -181,10 +181,13 @@ export async function buildDoctorReport(store, options = {}) {
   } catch {
     busyTimeout = null;
   }
+  const researchLaneLabel = research.lane === 'cloud' ? 'cloud' : research.lane === 'none' ? 'no model lane' : 'local';
+  const researchModelLabel = research.model || 'no model chosen';
+  const researchEndpointLabel = research.endpoint || 'no endpoint';
   const modes = [
     research.found && research.modelFound
-      ? `Research: ${research.lane === 'cloud' ? 'cloud' : 'local'} model ready (${research.model} at ${research.endpoint}).`
-      : `Research: model lane unavailable or not set (${research.error || 'no model chosen'}). Degraded: deterministic rules and official sources still run.`,
+      ? `Research: ${researchLaneLabel} model ready (${researchModelLabel} at ${researchEndpointLabel}).`
+      : `Research: ${researchLaneLabel} lane unavailable (model ${researchModelLabel} at ${researchEndpointLabel}): ${research.error || 'no model chosen'}. Degraded: deterministic rules and official sources still run.`,
     fpcalcFound ? `Fingerprinting: fpcalc ready (${fpcalc.version || fpcalc.path}).` : 'Fingerprinting: off. Degraded: fpcalc is missing, so no Chromaprint fingerprint or AcoustID lookup.',
     acoustid.configured ? 'AcoustID lookup: key configured.' : 'AcoustID lookup: off. Optional; fingerprints still store without a key.',
   ];
@@ -215,6 +218,11 @@ export async function buildDoctorReport(store, options = {}) {
     fpcalc,
     research,
     acoustid,
+    miniPlayer: {
+      routePreview: 'available at /mini-player (browser route against the local backend)',
+      nativeShell: 'unproven: the Tauri shell is not compiled on Linux; needs Jatin on Windows',
+      fallbackLabel: 'Linux preview · always-on-top, tray and global shortcuts blocked: needs Jatin on Windows',
+    },
     modes,
     mcp: {
       stdio: path.join(path.dirname(fileURLToPath(import.meta.url)), 'mcp-stdio.mjs'),
@@ -240,9 +248,12 @@ function printReport(report) {
   }
   line('fpcalc', report.fpcalc.found ? `${report.fpcalc.path} (${report.fpcalc.version || 'version unknown'})` : `not found. ${report.fpcalc.hint}`);
   if (report.research.found) {
-    line('Model', `${report.research.model || '(none chosen)'} ${report.research.modelFound ? 'ready' : 'not listed'} at ${report.research.endpoint} (${report.research.models.length} models: ${report.research.models.slice(0, 4).join(', ') || 'none'})`);
+    line('Model', `lane ${report.research.lane === 'cloud' ? 'cloud' : 'local'} / ${report.research.model || '(none chosen)'} ${report.research.modelFound ? 'ready' : 'not listed'} at ${report.research.endpoint} (${report.research.models.length} models: ${report.research.models.slice(0, 4).join(', ') || 'none'})`);
   } else {
-    line('Model', `not found at ${report.research.endpoint}. ${report.research.error || ''} ${report.research.hint || ''}`.trim());
+    line('Model', `lane ${report.research.lane === 'none' ? 'no model lane' : report.research.lane} unavailable / model ${report.research.model || '(none chosen)'} at ${report.research.endpoint || '(no endpoint)'}. ${report.research.error || ''} ${report.research.hint || ''}`.trim());
+  }
+  if (report.miniPlayer) {
+    line('Mini-player', `route preview ${report.miniPlayer.routePreview}; native shell ${report.miniPlayer.nativeShell}`);
   }
   line('AcoustID', report.acoustid.configured ? `key configured (${report.acoustid.source})` : `key not set. ${report.acoustid.hint}`);
   for (const mode of report.modes) process.stdout.write(`Mode           ${mode}\n`);

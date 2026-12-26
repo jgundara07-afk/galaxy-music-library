@@ -1,71 +1,79 @@
-# Galaxy Quick Delta Report (turn 1 of 3)
+# Galaxy Quick Delta Report (turn 2 of 3)
 
-Reviewed HEAD: `e839259`. Repo: `jgundara07-afk/galaxy-music-library`, branch `main`. Date: 2026-12-26. Builder: Buffy. Reviewer and final judge: Jatin. Orchestrator: Muse.
+Reviewed HEAD: `e839259` (turn 1 commit `68afcce`). Repo: `jgundara07-afk/galaxy-music-library`, branch `main`. Date: 2026-12-26. Builder: Buffy. Reviewer and final judge: Jatin. Orchestrator: Muse.
 
-Status language: **built** = code and build pass; **proven on Linux/headless** = script assertions, tests and screenshots on Buffy's VM; **unproven** = needs Jatin's target machine. No Windows, real-speaker, live-model or live-YouTube proof is claimed here.
+Status language: **built** = code and build pass; **proven on Linux/headless** = script assertions, tests and screenshots on Buffy's VM; **unproven** = needs Jatin's target machine. No Windows, real-speaker, live-model, live-YouTube or real-listening-history proof is claimed here.
 
 ## Delta item status
 
-| # | Delta item | Turn 1 status |
+| # | Delta item | Status |
 | --- | --- | --- |
-| 1 | Library visual slop cleanup | **Closed** on Linux/headless; Windows UI repeat pending |
-| 2 | Token safety verify | **Closed** on Linux/headless; Windows UI repeat pending |
-| 3 | README and demo claims honesty | **Closed**; Windows proof stays with Jatin |
-| 4 | Fixture labels live vs stub in app | Open (turn 2) |
-| 5 | Research empty and error states | Open (turn 2) |
-| 6 | Quality inconclusive explanation | Open (turn 2) |
-| 7 | Mini-player compile risk docs | Open (turn 2) |
-| 8 | Windows proof script polish | Open (turn 2) |
-| 9 | LinkedIn screenshot pack | Open (turn 2) |
-| 10 | Tests and report | Turn 1 report done; final close waits for turn 2 |
+| 1 | Library visual slop cleanup | **Closed** (turn 1) on Linux/headless; Windows UI repeat pending |
+| 2 | Token safety verify | **Closed** (turn 1) on Linux/headless; Windows UI repeat pending |
+| 3 | README and demo claims honesty | **Closed** (turn 1); Windows proof stays with Jatin |
+| 4 | Fixture labels live vs stub in app | **Closed** (turn 2) on Linux/headless; Windows UI repeat pending |
+| 5 | Research empty and error states | **Closed** (turn 2) on Linux/headless; live model run stays with Jatin |
+| 6 | Quality inconclusive explanation | **Closed** (turn 2) on Linux/headless; Windows UI repeat pending |
+| 7 | Mini-player compile risk docs | **Closed** (turn 2): docs and status done; native shell **Blocked: needs Jatin on Windows** |
+| 8 | Windows proof script polish | Open (turn 3) |
+| 9 | LinkedIn screenshot pack | Open (turn 3) |
+| 10 | Tests and report | Turn 2 report done; final close waits for turn 3 |
 
-Scored by Buffy on Linux scope: 3 of 3 turn 1 items closed (100% of turn 1 scope). Delta total: 3 of 10 items closed, pending Jatin's acceptance.
+Scored by Buffy on Linux scope: 4 of 4 turn 2 items closed (100% of turn 2 scope). Delta total: 7 of 10 items closed, pending Jatin's acceptance.
 
-## Item 1 — library cleanup (closed)
+## Item 4 — fixture labels live vs stub in the app (closed)
 
-Changed: `src/pages/LibraryPage.tsx`, `src/components/TrackList.tsx`, `src/components/Artwork.tsx`, `src/components/Starfield.tsx`, `src/components/AppShell.tsx`, `src/components/MetadataEditorDialog.tsx`, `src/index.css`. Identity, tokens, logo and layout skeleton stay the same.
+- **Search/add:** each unknown-rights result now says `Unknown rights: wishlist only. No download happens.` (`search-add-unknown-no-download-*`). The panel intro says it never downloads a file, the wishlist count says `wishlist only, never a download`, and every wishlist entry says `Wishlist entry only. Not downloaded.`
+- **Mobile PWA:** the sidebar note and the standalone top bar now say `Cached library preview only. Not streaming or sync of the same library. Phone install is not tested here.` No streaming or sync claim remains.
+- **YouTube playlist:** the proof uses the labeled fixture stub `fixtures/youtube-playlist-stub.json` only; README and this report say so. Live yt-dlp failures now map through `classifyYouTubePlaylistError` to plain reasons for private (or members-only), deleted, region locked and age restricted playlists, each with `Nothing was downloaded.` A new backend test covers all four cases.
+- **Research:** the proof uses the **fixture transcript** lane (`fixture-transcript`) and **mock endpoints**; no live model was called. Doctor now prints the live model lane with the exact model and endpoint, or says the lane is unavailable with the model and endpoint (for example `local lane unavailable (model qwen2.5:7b-instruct at http://127.0.0.1:11434)`), and `no model lane` when none is set. The `Model` line in `node server/doctor.mjs` shows lane, model and endpoint.
+- **Taste graph:** `scripts/demo-moat.mjs` now seeds 5 labeled fixture plays through `POST /api/plays` and prints `PASS fixture taste graph (seeded fixture plays, not real listening history): seeded_plays=5, counted_plays=5, dj_picks=10, ...`. This report and the demo label them as seeded fixture plays, not real listening history. The real-history empty state (`Not enough plays yet`, no picks, no graph shape) is unchanged and covered by `tests/taste.test.mjs`.
+- **No placeholder copy:** the proof script scans visible text on library, add, settings, review, taste and now playing for `lorem ipsum`, `coming soon`, `placeholder text` and `TODO`; none found. Labels are short and factual.
 
-- Pills: filter, quality and smart-view pills sit in one sideways scroll row with a right fade (`library-pill-row`). One row at 1440; one scroll row at 375 with no wrap and no page horizontal overflow. Sort and Clear filters sit on the next line.
-- Track table: columns are title `minmax(0, 1fr)`, album `minmax(120px, 260px)`, time 52px and actions 72px. Album sits inside the content measure, the empty right void is gone, long album names truncate with ellipsis and a title tooltip (260px cell, 503px text in the proof run).
-- Constellation: the starfield canvas is masked out under the reading area (visible only behind the sidebar and side gutters) and the constellation line opacity is 0.14. Reduced motion draws one static frame.
-- Counts: the header shows the one track total; the All tracks chip no longer repeats it; the review callout no longer repeats its number; the old duplicate count line is removed (narrowed views show `Showing X of Y tracks` in the header).
-- Private by design filler card is removed from the sidebar. The privacy fact is one line in Settings → Privacy.
-- Unknown quality badge: `.badge-muted`, 10px text, 18px tall, soft colour, transparent border, never red. Known quality labels stay clear. The Lossless only and Verified only filters still work.
-- Generated fallback covers: deterministic by album/title hash; 8 palettes, 4 layouts and per-cover stars. Real covers unchanged. Track detail provenance says `Cover art: generated fallback` when no cover file exists.
-- Search field: icon and `/` key clear the text; no clipping, no overlap.
+## Item 5 — research empty and error states (closed)
 
-Screenshots: `1440-library-before-delta.png`, `375-library-before-delta.png`, `1440-library-clean.png`, `375-library-clean.png`, refreshed `1440-library.png` and `375-library.png`. All viewed; no token visible.
+- **No model configured:** Research shows a one-line setup note (`Research needs a local Ollama or llama.cpp model. Enrich (deterministic rules) still works without one.`), the full Ollama/llama.cpp hint, and `Retry research`. The Enrich button stays enabled and deterministic enrichment still runs (asserted in the proof script and by API call).
+- **Model offline / timeout / source fetch fail / MusicBrainz 503:** calls fail with a plain job error, one retry is made on the model call (`tests/research.test.mjs` timeout test: 2 attempts, status `error`, track row unchanged), source fetches that fail are skipped and cached rows in `research_sources` are kept (`source fetch stores ... caches, and respects robots and rate limit` test). The UI error panel says `Cached sources were kept. No result was invented and no field was changed.` and offers **Retry research**. The proof clicked Retry against a closed local port (`127.0.0.1:9`), saw the job log record `unavailable` for the `local` lane, and asserted the track row is byte-identical before and after.
+- **No citations found:** research returns nothing, nothing is queued, unknown fields stay unknown, the review queue shows the honest `Nothing to review` empty state, and the explain drawer shows a `Missing fields` block.
+- **Validator / injection reject:** rejected proposals are now stored on the queued review as `Rejected proposals (not applied)` with the field, proposed value and reason (for example `Reason: quote_not_in_excerpt`), and the review says the track row is unchanged. Rejected values never enter the candidate or the citations list and are never applied. When every proposal is rejected, the research panel lists the rejected field and reason (`research-rejected`). New backend test: `validator rejection reason is stored on the queued review detail and nothing is applied`.
 
-## Item 2 — token safety (closed)
+Screenshots: `1440-research-no-model.png`, `1440-research-error.png`, `1440-review-rejected-reason.png`, `1440-explain-missing-fields.png`, `1440-review-empty.png`, `375-research-no-model.png`, `375-research-error.png`. All viewed; no token visible.
 
-Changed: `src/components/McpPanel.tsx` (short reminder: rotate the token before sharing a screenshot), `server/db.mjs` (`regenerateMcpToken` writes an audit line `mcp_token_rotate`, no secret), `tests/vault-mcp.test.mjs` (audit line exists; audit has no old or new token).
+## Item 6 — quality inconclusive explanation (closed)
 
-Proof script `scripts/screenshots-quick-delta.mjs` passed: token masked by default and absent from the DOM; copy keeps it masked and out of the DOM; reveal auto-hides after 15 s and is removed from the DOM; regenerate makes a new token, old token gets HTTP 401, new token gets HTTP 200, new token stays masked, audit line `mcp_token_rotate` exists and audit JSON contains neither token. Only the masked state was screenshotted: `1440-mcp-settings-masked.png`, `375-mcp-settings-masked.png`, refreshed `1440-mcp-settings.png`, `375-mcp-settings.png`.
+- Inconclusive state now shows: `Evidence is not enough to call this lossless or a transcode. Dark, lo-fi, vinyl and quiet audio can look like a transcode. Galaxy will not guess.` This copy appears in the quality evidence dialog (`evidence-inconclusive`) and in the track detail quality block (`quality-inconclusive`).
+- The spectrogram evidence dialog now shows cutoff, shelf, confidence, source ceiling, **transformations**, and a `What would verify a lossless origin` block (`evidence-verify`): a credible lossless acquisition source plus a spectrum consistent with lossless up to the passband limit and no steep shelf, and it states this stays evidence, not proof.
+- `docs/EVAL-QUALITY.md` gained a `Known limits (no detector certainty)` section: AAC 256 to FLAC is a measured miss, MP3 320 is a hard case, inconclusive is valid, synthetic files only. README quality row and does-not-claim list match.
+- Suspect wording stays evidence only (`evidence wording, not a verdict`; `never changes, deletes or replaces the audio file`). No FAKE stamp appears; the proof asserts `FAKE` is absent from the suspect dialog. Nothing is auto-deleted or auto-replaced.
+- Screenshots: `1440-quality-inconclusive.png`, `1440-quality-suspect.png` (seeded fixture quality rows for display proof only, not a new calibration run). Both viewed.
 
-## Item 3 — README and demo honesty (closed)
+## Item 7 — mini-player compile risk docs (closed; native shell blocked)
 
-- `README.md` top: demo screenshot, beta status, Windows install path (build commands and artifact paths), and a claims / does-not-claim matrix. `eval50` numbers are labeled **fixture**; quality calibration numbers are labeled **synthetic**. ChatGPT MCP edit is shown as proven by Jatin on 2026-12-26, with the exact path still missing. Windows installer, real speakers, live Qwen, iPhone install, native mini-player shell and live YouTube are listed **unproven**. No bit-perfect, no search-any-song, no public download claim.
-- `docs/EVAL-MOAT-SPRINT.md` and `docs/EVAL-QUALITY.md` carry a fixture and synthetic label at the top.
-- `scripts/demo-moat.mjs` prints a plain label per step: `PASS fixture moat 1 metadata`, `PASS live moat 2 quality (synthetic calibration)`, `PASS fixture moat 3 research`, and the final line states live network is `blocked: not run (offline demo)`. Stale single-video-only text in README and Settings was updated for the playlist fixture-stub path.
+- New `docs/MINI-PLAYER-STATUS.md`: states the Tauri shell was **not compiled or executed on Linux**, gives exact Windows compile steps (prerequisites, `npm ci`, `npm run build`, `prepare:runtime`, `npm run tauri:build`, checks with screenshots), lists likely failure points (Rust toolchain, MSVC/Windows SDK, WebView2 runtime, tray icon, global shortcuts, DPI scaling, multi-monitor), and notes the route preview fallback label.
+- Doctor now returns `miniPlayer: { routePreview, nativeShell, fallbackLabel }` and prints a `Mini-player` line: route preview available at `/mini-player`; native shell `unproven: the Tauri shell is not compiled on Linux; needs Jatin on Windows`. Settings shows `mini-player-status`: `Route preview available at /mini-player. Native always-on-top shell, tray and global shortcuts are unproven until the Windows compile.`
+- README and `scripts/demo-moat.mjs` make no always-on-top, tray or shortcut claim. The demo prints: `Mini-player: route preview /mini-player available (shared backend state); native always-on-top shell, tray and global shortcuts unproven — blocked: needs Jatin on Windows.`
+- Screenshots: `1440-settings-mini-player-status.png`, `375-settings-mini-player-status.png`. Viewed.
+- `blocked: needs Jatin on Windows` for compiling and running the native mini window, tray and global shortcuts, and for a screenshot over another app.
 
-## Checks run
+## Checks run (turn 2)
 
 | Check | Result |
 | --- | --- |
-| `npm run build` | Pass (Vite 5.4 s) |
-| Unit (`npm run test:unit`) | 111/111 pass, 11 files, 2.09 s |
-| Backend (`npm run test:backend`) | 123/123 pass, 72.8 s |
-| E2E (`npm run test:e2e`) | 38/38 pass, 117.2 s |
-| `node scripts/demo-moat.mjs` | 3 PASS with fixture/live/fixture labels |
-| `node scripts/screenshots-quick-delta.mjs` | Pass; 6 new screenshots and 4 refreshed, all assertions passed |
+| `npm run build` | Pass (Vite 4.2 s after final text fix) |
+| Unit (`npm run test:unit`) | 111/111 pass, 11 files, 2.07 s |
+| Backend (`npm run test:backend`) | 125/125 pass (2 new tests: YouTube live error wording, validator rejection on review detail) |
+| E2E (`npm run test:e2e`) | 38/38 pass, 118.2 s |
+| `node scripts/demo-moat.mjs` | 4 PASS: fixture moat 1, live moat 2 with synthetic calibration, fixture moat 3, fixture taste graph with 5 seeded fixture plays |
+| `node scripts/screenshots-quick-delta-t2.mjs` | Pass; 13 screenshots saved, all assertions passed |
 
 ## Blocked / unproven
 
-- Windows installer, real speakers, live Qwen, iPhone install, native mini-player shell, live YouTube: `blocked: needs Jatin on Windows` for the Windows UI repeat and target proof.
-- Windows UI look of the cleaned library and MCP settings is unproven until Jatin looks on his machine.
+- `blocked: needs Jatin on Windows` for the native mini-player compile, always-on-top/tray/shortcut proof, Windows installer, real speakers, live Qwen, iPhone install and live YouTube playlist import.
+- Windows UI look of the turn 2 states is unproven until Jatin looks on his machine.
+- Live model, live YouTube and real listening history are not run; fixture transcript, mock endpoints, fixture playlist stub and seeded fixture plays are labeled as such.
 
 ## Commit
 
-This turn: see `git log` on `main` (commit after `e839259`). Pushed to `jgundara07-afk/galaxy-music-library` `main`. Nothing was committed to The-Valut.
+Turn 2: see `git log` on `main` (commit after `68afcce`). Pushed to `jgundara07-afk/galaxy-music-library` `main`. Nothing was committed to The-Valut.
 
-Turn 2 comes from Muse.
+Turn 3 comes from Muse.

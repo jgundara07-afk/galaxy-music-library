@@ -72,7 +72,7 @@ function ReviewDiff({ review, track }: { review: MetadataReview; track?: Track }
       const from = currentValues[key] !== undefined && currentValues[key] !== null && currentValues[key] !== '' ? (currentValues[key] as string | number) : trackValue(track, key);
       const to = candidateValues[key] as string | number | null | undefined;
       if ((to ?? null) === (from ?? null)) return null;
-      const source = (review.candidates || []).find((entry) => entry.field === key || entry.field === '*');
+      const source = (review.candidates || []).find((entry) => !entry.rejected && (entry.field === key || entry.field === '*'));
       return { key, label, from, to, source };
     })
     .filter(Boolean) as Array<{ key: string; label: string; from: string | number | null | undefined; to: string | number | null | undefined; source?: MetadataReview['candidates'][number] }>;
@@ -243,6 +243,8 @@ export function ReviewPage() {
             const track = tracksById.get(review.trackId);
             const busy = busyId === review.id;
             const isDuplicate = review.kind === 'duplicate';
+            const acceptedCitations = (review.candidates || []).filter((candidate) => !candidate.rejected);
+            const rejectedProposals = (review.candidates || []).filter((candidate) => candidate.rejected);
             const confidenceTone = review.confidence >= 90 ? 'badge badge-tyrian' : 'badge badge-glow';
             return (
               <article key={review.id} className="panel px-4 py-4 sm:px-5" data-testid={`review-card-${review.id}`}>
@@ -294,10 +296,10 @@ export function ReviewPage() {
                         {review.candidates[0].score != null ? ` (score ${review.candidates[0].score})` : ''}
                       </p>
                     ) : null}
-                    {!isDuplicate && review.candidates.some((candidate) => candidate.source || candidate.quote || candidate.url) ? (
+                    {!isDuplicate && acceptedCitations.some((candidate) => candidate.source || candidate.quote || candidate.url) ? (
                       <div className="mt-3 flex flex-col gap-2" data-testid={`review-citations-${review.id}`}>
                         <div className="label !mb-0">Citations</div>
-                        {review.candidates.map((candidate, index) => (
+                        {acceptedCitations.map((candidate, index) => (
                           <div key={`${candidate.url || candidate.source || 'citation'}-${index}`} className="rounded-[8px] border border-line bg-ground px-3 py-2 text-[12px] leading-relaxed">
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                               <span className="font-semibold text-ink">
@@ -322,6 +324,22 @@ export function ReviewPage() {
                               </a>
                             ) : null}
                             {candidate.retrievedAt ? <div className="mt-1 font-mono text-glow">Retrieved: {candidate.retrievedAt}</div> : null}
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                    {rejectedProposals.length > 0 ? (
+                      <div className="mt-3 flex flex-col gap-2" data-testid={`review-rejected-${review.id}`}>
+                        <div className="label !mb-0">Rejected proposals (not applied)</div>
+                        {rejectedProposals.map((candidate, index) => (
+                          <div key={`rejected-${candidate.field || 'field'}-${index}`} className="rounded-[8px] border border-line bg-ground px-3 py-2 text-[12px] leading-relaxed">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="font-mono text-glow">{candidate.field ? candidate.field.replace(/_/g, ' ') : 'output'}</span>
+                              <span className="font-mono text-ink">
+                                {candidate.value == null ? 'blank' : typeof candidate.value === 'object' ? JSON.stringify(candidate.value) : String(candidate.value)}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-soft">Reason: {candidate.reason || 'rejected_by_validator'}. The validator rejected this proposal, so it was not applied and the track row is unchanged.</p>
                           </div>
                         ))}
                       </div>

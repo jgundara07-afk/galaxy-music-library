@@ -26,6 +26,13 @@ Pipeline: real `analyzeTrackQuality` path. ffprobe facts, ffmpeg PCM decode at 4
 | flac_dark_filtered_control | not_suspect_inconclusive | Lossless Container Unverified (`lossless_container_unverified`) | inconclusive | 17.52 | 4.2 | -59.7 | -22.4 | 100% | INCONCLUSIVE (accepted, not suspect) |
 | flac_quiet_control | not_suspect_inconclusive | Lossless Container Unverified (`lossless_container_unverified`) | inconclusive | 21.90 | 0.0 | -13.4 | -48.3 | 100% | INCONCLUSIVE (accepted, not suspect) |
 
+## Known limits (no detector certainty)
+
+- **AAC 256 to FLAC is a measured miss.** The synthetic AAC 256 transcode is labeled `lossless_container_unverified` (inconclusive), not `suspect_transcode`.
+- **MP3 320 to FLAC is a hard case.** It was detected in this synthetic run, but it sits close to the passband limit and stays listed as hard. Do not claim it will always be caught.
+- Inconclusive is a valid result. Dark, lo-fi, vinyl and quiet audio can look like a transcode, and Galaxy does not guess. Suspect wording is evidence only: no FAKE stamp, no auto-delete and no auto-replace.
+- All numbers here come from synthetic generated files, not real music.
+
 ## Aggregate numbers
 
 - Per-class accuracy (all 11 classes): **10/11 = 90.9%**.
