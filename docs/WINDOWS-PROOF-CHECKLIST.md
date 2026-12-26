@@ -179,6 +179,24 @@ Limits: at most 5 real public-domain or traditional titles, read-only MusicBrain
 
 Record: PASS/FAIL per service, date, tester, Windows version, outcome value, live fields written, retries used, exact errors, and the attached JSON path.
 
+## 7.7 Quality analysis capture (Slice 3, turn 1)
+
+Goal: repeat the local quality calibration and UI check on Windows. Everything is local: no network, no copyrighted audio, only synthetic files generated on this PC.
+
+1. Open PowerShell in the repo root on the Windows machine. Confirm ffmpeg and ffprobe are available (bundled tools folder or PATH):
+   `ffmpeg -version` and `ffprobe -version`
+2. Run the calibration:
+   `node scripts\eval-quality.mjs`
+   If either tool is missing, the script writes status `blocked` in `docs/EVAL-QUALITY.md` and exits 0 without numbers. That is the honest result. Record it and install FFmpeg to continue.
+3. Open `docs\EVAL-QUALITY.md` and `docs\EVAL-QUALITY.json`. Confirm status `completed`, the per-class table with cutoff and shelf values, the aggregate numbers, and the listed misses (AAC 256 to FLAC on the Linux run). Confirm no pass target was invented.
+4. Start the app and open track detail for a lossy MP3 (for example First Light). Scroll to Signal and quality. Before analysis the label must be Unknown with a reason. Click Analyze audio.
+5. Confirm the label becomes Lossy Source Ceiling, source ceiling says Lossy source (permanent), the evidence text describes a lossy MP3 and has no verdict word, facts show Codec MP3, and the analyzed time is set. Click Analyze again and confirm the label stays the same.
+6. If you can, open a FLAC from a trustworthy purchase or CD rip with a full-band spectrum and confirm Verified Lossless. Open a FLAC made from an MP3 and confirm Suspect Transcode with cutoff evidence and "not a verdict" wording.
+7. Missing tool check: close the app, set `$env:GALAXY_FFMPEG='C:\missing\ffmpeg.exe'`, start the API or app again, run Analyze on a fresh track. The label must stay Unknown and the card must say ffmpeg is missing. Remove the variable afterwards.
+8. Attach `docs\EVAL-QUALITY.md`, `docs\EVAL-QUALITY.json` and 1440x900 and 375x812 screenshots of the signal card. Confirm no token is visible and no horizontal overflow happens.
+
+Record: PASS/FAIL for calibration, PASS/FAIL for UI label and permanent ceiling, PASS/FAIL for missing tool Unknown, date, tester, Windows version, exact aggregate numbers, misses listed, and the attached files.
+
 ## 8. Bit-perfect (not claimed)
 
 No item here is required for this sprint. Do not claim bit-perfect audio in any demo. A future Windows WASAPI exclusive spike needs its own report.

@@ -14,6 +14,8 @@ import { chromium } from 'playwright-core';
 import { createGalaxyServer } from '../server/index.mjs';
 import { FIXTURES, ROOT, apiClient, createFakeYtDlp, fixturePath, importFixtureSet, tempDir } from '../tests/helpers.mjs';
 import { applyFieldWithProvenance, applySourceList, recordRejected } from '../server/provenance.mjs';
+import { analyzeTrackQuality } from '../server/quality.mjs';
+import { generateQualityFixtureSet } from './quality-fixtures.mjs';
 
 process.env.GALAXY_OFFLINE = '1';
 
@@ -64,6 +66,8 @@ function generateLinkSource(dir) {
 let saved = 0;
 let expectedLibraryCount = 13;
 let liveMatchedTitle = null;
+let qualityVerifiedTitle = null;
+let qualitySuspectTitle = null;
 
 async function shot(page, name) {
   await page.evaluate(() => document.fonts.ready);
@@ -294,6 +298,31 @@ async function capturePopulated(context, baseUrl, label) {
     await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
   }
 
+  // Quality signal card screenshots: live verified FLAC and suspect transcode FLAC.
+  for (const [title, shotName] of [
+    [qualityVerifiedTitle, `${label}-quality-verified`],
+    [qualitySuspectTitle, `${label}-quality-suspect`],
+  ]) {
+    if (!title) continue;
+    await open(page, baseUrl, '/', '[data-testid="library-filter-input"]');
+    await page.waitForFunction((expected) => document.querySelector('[data-testid="library-count"]')?.textContent === expected, `${expectedLibraryCount} tracks`, { timeout: 15000 });
+    await page.locator('[data-testid="library-filter-input"]').fill(title);
+    const row = page.locator('[data-testid^="track-row-"]').filter({ hasText: title }).first();
+    await row.waitFor({ timeout: 10000 });
+    const rowId = await row.getAttribute('data-track-id');
+    await row.locator(`[data-testid="track-menu-${rowId}"]`).click();
+    await page.getByRole('menuitem', { name: 'Edit metadata' }).click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]');
+    await page.waitForSelector('[data-testid="extra-quality"]', { timeout: 10000 });
+    await page.locator('[data-testid="extra-quality"]').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500);
+    await shot(page, shotName);
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
+    await page.locator('[data-testid="library-filter-input"]').fill('');
+    await page.waitForFunction((expected) => document.querySelector('[data-testid="library-count"]')?.textContent === expected, `${expectedLibraryCount} tracks`, { timeout: 15000 });
+  }
+
   // Batch editor with a preview diff (dialog is cancelled, nothing is written)
   await open(page, baseUrl, '/', '[data-testid="library-count"]');
   await page.waitForSelector('[data-testid="open-batch-edit"]');
@@ -446,6 +475,53 @@ async function main() {
     }
   } catch {
     // No live data file present: screenshots still work with the 13 fixture tracks.
+  }
+
+  // Seed three synthetic quality demo tracks from the calibration fixture set:
+  // a credible-origin FLAC (Verified Lossless), an MP3-to-FLAC transcode (Suspect Transcode)
+  // and a YouTube MP3 (Lossy Source Ceiling). All analysis is real and local.
+  try {
+    const qualityFilesDir = path.join(root, 'quality-files');
+    const generated = generateQualityFixtureSet(qualityFilesDir);
+    const qualityArtist = app.store.getOrCreateArtist('Calibration Fixture');
+    const addQualityTrack = async (title, file, format, opts, extraTrack = {}) => {
+      const trackId = app.store.insertTrack({
+        title,
+        artistId: qualityArtist,
+        albumId: null,
+        year: null,
+        durationMs: 12000,
+        filePath: file,
+        fileHash: `shot-quality-${title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`,
+        sourceHash: `shot-quality-src-${title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`,
+        format,
+        originalName: path.basename(file),
+        sourceType: extraTrack.sourceType || 'local',
+        sourceUrl: extraTrack.sourceUrl || null,
+        albumArtist: 'Calibration Fixture',
+      });
+      const quality = await analyzeTrackQuality(app.store, trackId, { dataDir, ...opts });
+      return { trackId, quality };
+    };
+    const verifiedFile = generated.files.find((entry) => entry.id === 'flac_original').file;
+    const suspectFile = generated.files.find((entry) => entry.id === 'mp3_128_to_flac').file;
+    const youtubeFile = path.join(qualityFilesDir, 'temp_mp3_128_to_flac.mp3');
+    const verifiedDemo = await addQualityTrack('Still Water (Verified Demo)', verifiedFile, 'flac', { acquisitionOrigin: 'bandcamp', acquisitionSource: 'Bandcamp purchase' });
+    const suspectDemo = await addQualityTrack('Signal Lost (Transcode Demo)', suspectFile, 'flac', { acquisitionOrigin: 'unknown', acquisitionSource: 'unknown' });
+    if (fs.existsSync(youtubeFile)) {
+      await addQualityTrack('Window Light (YouTube Demo)', youtubeFile, 'mp3', {}, { sourceType: 'youtube', sourceUrl: 'https://www.youtube.com/watch?v=qualityDemo' });
+    }
+    if (verifiedDemo.quality?.qualityLabel === 'verified_lossless') {
+      qualityVerifiedTitle = 'Still Water (Verified Demo)';
+      expectedLibraryCount += 1;
+    }
+    if (suspectDemo.quality?.qualityLabel === 'suspect_transcode') {
+      qualitySuspectTitle = 'Signal Lost (Transcode Demo)';
+      expectedLibraryCount += 1;
+    }
+    if (fs.existsSync(youtubeFile)) expectedLibraryCount += 1;
+  } catch (error) {
+    console.log(`Quality demo tracks were skipped: ${error.message}`);
   }
 
   const library = (await api.get('/api/library')).body;

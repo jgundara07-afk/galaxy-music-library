@@ -158,6 +158,8 @@ export const api = {
   settings: () => request<SettingsData>('/api/settings'),
   doctor: () => request<DoctorReport>('/api/doctor'),
   trackMetadataExtra: (trackId: number) => request<TrackMetadataExtra>(`/api/tracks/${trackId}/metadata-extra`),
+  analyzeTrackQuality: (trackId: number) =>
+    request<{ quality: NonNullable<TrackMetadataExtra['quality']>; extra: TrackMetadataExtra }>(`/api/tracks/${trackId}/quality/analyze`, { method: 'POST', body: {} }),
   explainTrack: (trackId: number) => request<ExplainResponse>(`/api/tracks/${trackId}/explain`),
   revertField: (trackId: number, field: string) => request<{ field: string; value: unknown; track: Track }>(`/api/tracks/${trackId}/provenance/revert`, { method: 'POST', body: { field } }),
   enrichTrack: (trackId: number) => request<EnrichSummary>(`/api/tracks/${trackId}/enrich`, { method: 'POST', body: {} }),

@@ -649,7 +649,7 @@ async function main() {
     assert.match(extraText, /No recorded, leaked, released or uploaded dates yet/, 'empty dates state shown');
     assert.match(extraText, /No credits recorded yet\. Unknown credits stay unknown\./, 'empty credits state shown');
     assert.match(extraText, /No samples recorded yet\. Unknown samples stay unknown\./, 'empty samples state shown');
-    assert.match(extraText, /Quality analysis pending/, 'empty quality state shown');
+    assert.match(extraText, /Unknown\. Quality analysis has not run/, 'empty quality state shown');
     assert.match(extraText, /No provenance records yet/, 'empty provenance state shown');
     await page.locator('[data-testid="meta-title"]').fill('');
     await page.locator('[data-testid="save-metadata"]').click();
@@ -1255,6 +1255,47 @@ async function main() {
     assert.deepEqual(explain.fields.find((field) => field.field === 'samples').value, []);
     assert.equal(explain.fields.find((field) => field.field === 'samples').tier, 'user');
 
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
+  });
+
+  await step('slice 3 turn 1: quality signal card shows Unknown first, Analyze writes the label with evidence, and the audio file is untouched', async () => {
+    const lib = await getJson(baseUrl, '/api/library');
+    const firstLight = lib.tracks.find((track) => track.title === 'First Light');
+    assert.ok(firstLight, 'First Light exists');
+    const rawBefore = { ...app.store.db.prepare('SELECT file_hash, file_path, recording_id FROM tracks WHERE id = ?').get(firstLight.id) };
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    const row = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'First Light' }).first();
+    await row.scrollIntoViewIfNeeded();
+    const idAttr = await row.getAttribute('data-track-id');
+    await row.locator(`[data-testid="track-menu-${idAttr}"]`).click();
+    await page.getByRole('menuitem', { name: 'Edit metadata' }).click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]');
+    await page.waitForSelector('[data-testid="extra-quality"]', { timeout: 10000 });
+    await page.locator('[data-testid="extra-quality"]').scrollIntoViewIfNeeded();
+    assert.equal(await page.locator('[data-testid="quality-label"]').innerText(), 'Unknown', 'pending quality label is Unknown');
+    assert.match(await page.locator('[data-testid="quality-evidence"]').innerText(), /Unknown\. Quality analysis has not run|ffprobe is missing|ffmpeg is missing/, 'pending quality explains why');
+    await page.locator('[data-testid="quality-analyze"]').click();
+    await waitFor(async () => (await page.locator('[data-testid="quality-label"]').innerText()) === 'Lossy Source Ceiling', 'quality label after analyze', 20000);
+    assert.match(await page.locator('[data-testid="quality-ceiling"]').innerText(), /Lossy source \(permanent\)/, 'source ceiling says permanent');
+    const evidence = await page.locator('[data-testid="quality-evidence"]').innerText();
+    assert.match(evidence, /Lossy MP3|lossy source ceiling|permanent/i, `evidence wording: ${evidence}`);
+    assert.doesNotMatch(evidence, /fake/i, 'quality evidence never uses a fake verdict');
+    const facts = await page.locator('[data-testid="quality-facts"]').innerText();
+    assert.match(facts, /Codec MP3/i, `quality facts: ${facts}`);
+    const spectral = await page.locator('[data-testid="quality-spectral"]').innerText();
+    assert.match(spectral, /Spectrum:/, 'signal card lists spectral evidence');
+    const extra = await getJson(baseUrl, `/api/tracks/${firstLight.id}/metadata-extra`);
+    assert.equal(extra.quality.qualityLabel, 'lossy_source_ceiling');
+    assert.equal(extra.quality.codec, 'mp3');
+    assert.equal(extra.quality.sourceCeiling, 'lossy_source');
+    assert.equal(extra.quality.spectralConfidence, 'inconclusive');
+    assert.ok(extra.quality.analyzedAt, 'analyzed timestamp saved');
+    const rawAfter = { ...app.store.db.prepare('SELECT file_hash, file_path, recording_id FROM tracks WHERE id = ?').get(firstLight.id) };
+    assert.deepEqual(rawAfter, rawBefore, 'quality analysis leaves the audio file and recording identity untouched');
+    const explain = await getJson(baseUrl, `/api/tracks/${firstLight.id}/explain`);
+    assert.ok(Array.isArray(explain.fields), 'explain still loads after quality analysis');
     await page.getByRole('button', { name: 'Cancel' }).click();
     await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
   });

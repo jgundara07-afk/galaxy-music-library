@@ -73,3 +73,64 @@ Status: complete on Linux and headless. Windows UI and the Windows live-source r
 - Windows repeat of the fixture-track live pass with `docs/WINDOWS-PROOF-CHECKLIST.md` §7.5.
 - Windows repeat of the real-title live pass with the steps below (add §7.6 note in the checklist).
 - Windows install, migration with real user data, real speakers and live-service proof as listed in the proof matrix.
+
+## Slice 3: Lossless quality truth (turn 1 of up to 3)
+
+Status: turn 1 delivered on Linux and headless. Later-turn UI items (badges on rows, album summary, Lossless only filter, Verified only toggle, spectrogram evidence view, upgrade queue, replace flow with archive and undo, storage budget panel) are not built yet. Bit-perfect playback is not claimed.
+
+### Quality schema and recording identity
+
+- `track_quality` in schema v6 already holds every column listed in spec 6.1: `track_id`, `codec`, `container`, `bit_depth`, `sample_rate`, `bitrate`, `encoder`, `source_ceiling` (`lossless_source`, `lossy_source`, `unknown`), `acquisition_source`, `transformations_json`, `quality_label`, `spectral_cutoff_hz`, `spectral_shelf_db_per_khz`, `spectral_confidence`, `spectrogram_file`, `analyzed_at`, `quality_notes`.
+- No new schema bump was needed. The existing v6 migration creates the table with the backup and rollback pattern, and `tests/migration.test.mjs` still proves backup, idempotent reopen, rollback and kill-mid-migration. New quality tests assert every column and that recording identity (`recording_id`, `musicbrainz_recording_id`) stays on `tracks`, separate from the replaceable file asset (`file_hash`, `file_path`, `format`). Analysis never changes file hash, file path or recording identity.
+- "Migrate safely" therefore means the v6 migration that introduced `track_quality` is the migration path, and this slice does not alter it. Windows migration with real data remains a target-proof item in `docs/PROOF-MATRIX.md` row 1.1.
+
+### Local analysis and label rules
+
+- `server/audioAnalysis.mjs`: ffprobe reads codec, container, bit depth, sample rate, bitrate, encoder, duration and channels. ffmpeg decodes up to 180 s to mono 16-bit PCM at 48 kHz; Welch PSD uses a Hann window of 4096 with up to 320 frames. It measures effective cutoff (first bin above -45 dB from the 300 Hz to 3 kHz passband median, searched up to the source Nyquist minus 150 Hz), shelf steepness in dB per kHz across the cutoff, HF holes, high band floor, noise floor, RMS and peak. A spectrogram thumbnail is rendered with ffmpeg to `Spectrograms/spectrogram-track-<id>-<time>.png`.
+- `server/quality.mjs`: pure label rules plus storage and the per-track analyze entry point. A quality label write also records an `audio_analysis` provenance row with quote, confidence and date when the label is not Unknown. Nothing auto-deletes, auto-replaces or converts a file.
+- Missing ffprobe or ffmpeg keeps the track Unknown and writes the exact reason in `quality_notes`; the UI shows that reason. No codec fact or label is guessed.
+- Labels are exactly: Verified Lossless, Lossless Container Unverified, Suspect Transcode, Lossy High, Lossy Source Ceiling, Unknown. Evidence wording is used; no verdict word.
+- Verified Lossless needs a lossless codec, a consistent spectrum and a credible lossless origin (CD rip, purchased, Bandcamp, artist or official).
+- Suspect Transcode needs lossless container plus steep cutoff evidence (shelf at least 30 dB/kHz, high band at most -45 dB below passband, cutoff ratio under 0.96 of source Nyquist). The text says evidence of a likely lossy ancestor and "not a verdict".
+- Inconclusive is first class: gentle rolloff (dark, filtered, vinyl, vintage) stays Lossless Container Unverified; quiet signal (RMS below -38 dBFS) also stays inconclusive. Neither is called a transcode.
+- Source ceiling is permanent. YouTube, SoundCloud, stream rip or known lossy download maps to `lossy_source`, and a lossless container from that origin stays Lossy Source Ceiling. Re-analysis with a later "credible" hint cannot upgrade it. A YouTube Opus file is Lossy Source Ceiling even at a high bitrate.
+- Lossy High tiers: MP3 256 kbps and up, AAC 224 kbps and up, Opus 144 kbps and up, Vorbis/WMA/generic 192 kbps and up. Lower-bitrate lossy files and all lossy-origin files stay Lossy Source Ceiling. Thresholds live in `THRESHOLDS` in `server/quality.mjs`.
+- Signal card in track detail (inside the existing metadata dialog): label pill, source ceiling text with "(permanent)" for lossy sources, evidence wording, codec/container/bit depth/sample rate/bitrate/encoder facts, spectral confidence, cutoff and shelf, transformations, analyzed time, acquisition source, spectrogram thumbnail, and an Analyze audio / Analyze again button. Before analysis the label is Unknown and the card says why. No token is shown.
+- API: `POST /api/tracks/:id/quality/analyze`, `GET /api/tracks/:id/spectrogram` (PNG when a thumbnail exists), `GET /api/quality/labels`. Audio is local only; the analysis makes no network call.
+
+### Synthetic calibration eval (spec 6.4)
+
+- Runner: `npm run eval:quality` (`scripts/eval-quality.mjs`, fixture generator `scripts/quality-fixtures.mjs`). Report: `docs/EVAL-QUALITY.md`, data: `docs/EVAL-QUALITY.json`. ffmpeg and ffprobe were found on this build machine (ffmpeg 7.0.2-static). fpcalc is not found and is optional; it was not used.
+- Source: synthetic stereo 12 s 44.1 kHz 16-bit PCM with pink noise plus 440 Hz and 1760 Hz tones, generated with ffmpeg. No copyrighted audio, no network. Elapsed 5732 ms (latest run; exact value in JSON).
+- Per-class accuracy: **10/11 = 90.9%**.
+  - Original FLAC with CD-rip origin: Verified Lossless, consistent, cutoff 21.9 kHz, shelf 0, RMS -22.2 dBFS. PASS.
+  - MP3 128 to FLAC: Suspect Transcode, cutoff 16.76 kHz, shelf 95.3 dB/kHz. DETECTED.
+  - MP3 192 to FLAC: Suspect Transcode, cutoff 18.82 kHz, shelf 96.7 dB/kHz. DETECTED.
+  - MP3 256 to FLAC: Suspect Transcode, cutoff 19.52 kHz, shelf 96.9 dB/kHz. DETECTED.
+  - MP3 320 to FLAC: Suspect Transcode, cutoff 20.20 kHz, shelf 96.9 dB/kHz. DETECTED on this synthetic set. MP3 320 is still a known hard case in general; the detector was not tuned to force it.
+  - AAC 128 to FLAC: Suspect Transcode, cutoff 17.29 kHz, shelf 101.0 dB/kHz. DETECTED.
+  - AAC 256 to FLAC: **MISS**. Label Lossless Container Unverified, spectral confidence consistent, cutoff 21.9 kHz, shelf 0. The FFmpeg native AAC encoder kept HF content above the threshold on this synthetic source. Reported as a miss, not hidden.
+  - Opus 96 to FLAC: Suspect Transcode, cutoff 20.38 kHz, shelf 63.5 dB/kHz. DETECTED.
+  - Opus 160 to FLAC: Suspect Transcode, cutoff 20.37 kHz, shelf 63.8 dB/kHz. DETECTED.
+  - Dark-filtered FLAC control (low-pass 5.5 kHz): Lossless Container Unverified, spectral confidence inconclusive, cutoff 17.56 kHz, shelf 4.2 dB/kHz. Accepted inconclusive, not suspect.
+  - Quiet FLAC control (-26 dB): Lossless Container Unverified, spectral confidence inconclusive (quiet signal), RMS -48.2 dBFS. Accepted inconclusive, not suspect.
+- Transcode detection: **7/8 = 87.5%**; excluding the MP3 320 hard case **6/7 = 85.7%**. (The one miss is AAC 256, so the non-hard-case rate is lower than the all-case rate here.)
+- False suspect rate: **0/3 = 0%** (original plus two controls).
+- Inconclusive rate (spectral confidence inconclusive or Lossless Container Unverified): **3/11 = 27.3%** (AAC 256 miss, dark control, quiet control).
+- Controls not labelled Suspect Transcode: **2/2**. Verified Lossless accuracy on the clean lossless class: **100%**. Provenance rows written for quality labels: **11/11**.
+- Exact numbers and cutoff values: `docs/EVAL-QUALITY.md` and `docs/EVAL-QUALITY.json`.
+
+### Proof counts for Slice 3 turn 1
+
+- Build: pass (`tsc -b` and vite build).
+- Unit: 75/75 pass.
+- Backend: 81/81 pass (includes 10 new quality tests: label rules, evidence wording, source ceiling, missing tools, schema and recording identity, real local analysis, API analyze and spectrogram).
+- E2E: 34/34 pass, 134.2 s (new slice 3 turn 1 check).
+- Quality calibration: numbers above, one honest miss (AAC 256 to FLAC).
+- Screenshots: 69 at 1440x900 and 375x812, including `quality-verified` and `quality-suspect` signal cards from real local analysis of synthetic calibration tracks seeded into the screenshot library. Viewed at both sizes: no token visible, no horizontal overflow.
+
+### What stays pending on Jatin's Windows machine (Slice 3 turn 1)
+
+- Windows repeat of `npm run eval:quality` with bundled or installed ffmpeg/ffprobe, and the Windows UI check for the signal card, using `docs/WINDOWS-PROOF-CHECKLIST.md` §7.7.
+- Windows check that missing ffmpeg or ffprobe keeps the label Unknown with the exact reason.
+- Later-turn items list above; Windows install, migration with real data and real speakers remain pending from earlier slices.

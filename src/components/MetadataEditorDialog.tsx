@@ -41,6 +41,23 @@ interface CoverState {
 const EMPTY_FORM: FormState = { title: '', artist: '', album: '', trackNumber: '', year: '', genre: '' };
 const EMPTY_COVER: CoverState = { previewUrl: null, payload: null, remove: false };
 const CREDIT_ROLES = ['primary_artist', 'featured_artist', 'producer', 'co_producer', 'writer', 'composer', 'arranger', 'mixer', 'mastering', 'engineer', 'sample_source_artist', 'performer'];
+const QUALITY_LABEL_TEXT: Record<string, string> = {
+  verified_lossless: 'Verified Lossless',
+  lossless_container_unverified: 'Lossless Container Unverified',
+  suspect_transcode: 'Suspect Transcode',
+  lossy_high: 'Lossy High',
+  lossy_source_ceiling: 'Lossy Source Ceiling',
+  unknown: 'Unknown',
+};
+const SOURCE_CEILING_TEXT: Record<string, string> = {
+  lossless_source: 'Lossless source',
+  lossy_source: 'Lossy source (permanent)',
+  unknown: 'Unknown',
+};
+
+function qualityLabelText(label: string | null | undefined): string {
+  return QUALITY_LABEL_TEXT[String(label || 'unknown')] || 'Unknown';
+}
 
 function roleLabel(role: string): string {
   return role.replace(/_/g, ' ');
@@ -210,6 +227,17 @@ export function MetadataEditorDialog() {
       );
     },
     onError: (err: unknown) => setError(describeError(err, 'That credit or sample could not be saved. Try again.')),
+  });
+
+  const qualityMutation = useMutation({
+    mutationFn: (trackId: number) => api.analyzeTrackQuality(trackId),
+    onSuccess: (result, trackId) => {
+      queryClient.setQueryData(['track-metadata-extra', trackId], result.extra);
+      refreshKnowledge(trackId);
+      const label = qualityLabelText(result.quality?.qualityLabel);
+      showToast(`Quality label: ${label}. The audio file was not changed.`, result.quality?.qualityLabel === 'unknown' ? 'info' : 'success');
+    },
+    onError: (err: unknown) => setError(describeError(err, 'Quality analysis could not run for this track. Try again.')),
   });
 
   const revertMutation = useMutation({
@@ -927,13 +955,102 @@ export function MetadataEditorDialog() {
                       : 'Musical estimates are recorded for this track.'}
                   </p>
                 </div>
-                <div data-testid="extra-quality">
-                  <h4 className="label !mb-1">Quality</h4>
-                  <p className="text-[12px] leading-relaxed text-glow">
-                    {extra.data.quality
-                      ? `Label: ${extra.data.quality.qualityLabel.replace(/_/g, ' ')}. Source ceiling: ${extra.data.quality.sourceCeiling.replace(/_/g, ' ')}.`
-                      : 'Quality analysis pending. Format and bitrate above are read from the file; no quality label yet.'}
-                  </p>
+                <div data-testid="extra-quality" className="sm:col-span-2 rounded-[12px] border border-line bg-ground p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="label !mb-0">Signal and quality</h4>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => track && qualityMutation.mutate(track.id)}
+                      disabled={qualityMutation.isPending}
+                      data-testid="quality-analyze"
+                    >
+                      {qualityMutation.isPending ? <LoaderCircle size={13} className="spin" aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}
+                      {qualityMutation.isPending ? 'Analyzing...' : extra.data.quality?.analyzedAt ? 'Analyze again' : 'Analyze audio'}
+                    </button>
+                  </div>
+                  {(() => {
+                    const quality = extra.data.quality;
+                    const label = qualityLabelText(quality?.qualityLabel);
+                    const facts = quality
+                      ? [
+                          quality.codec ? `Codec ${quality.codec.toUpperCase()}` : null,
+                          quality.container ? `container ${quality.container.toUpperCase()}` : null,
+                          quality.bitDepth ? `${quality.bitDepth}-bit` : null,
+                          quality.sampleRate ? `${(quality.sampleRate / 1000).toFixed(quality.sampleRate % 1000 === 0 ? 0 : 1)} kHz` : null,
+                          quality.bitrate ? `${Math.round(quality.bitrate / 1000)} kbps` : null,
+                          quality.encoder ? `encoder ${quality.encoder}` : null,
+                        ].filter(Boolean)
+                      : [];
+                    const evidence = quality?.qualityNotes || (quality && quality.qualityLabel !== 'unknown' ? null : null);
+                    return (
+                      <div className="mt-2 flex flex-col gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className="inline-flex items-center rounded-full border border-line bg-raised px-2.5 py-0.5 text-[12px] font-semibold text-ink"
+                            data-testid="quality-label"
+                            data-label={quality?.qualityLabel || 'unknown'}
+                          >
+                            {label}
+                          </span>
+                          {quality ? (
+                            <span className="text-[12px] text-glow" data-testid="quality-ceiling">
+                              Source ceiling: {SOURCE_CEILING_TEXT[quality.sourceCeiling] || 'Unknown'}
+                            </span>
+                          ) : null}
+                        </div>
+                        {quality ? (
+                          <>
+                            <p className="text-[12px] leading-relaxed text-glow" data-testid="quality-evidence">
+                              {evidence || (quality.qualityLabel === 'unknown'
+                                ? 'Quality analysis is pending. Format and bitrate above are read from the file; no label is guessed.'
+                                : 'Analysis is recorded for this track.')}
+                            </p>
+                            {facts.length > 0 ? (
+                              <p className="font-mono text-[11px] leading-relaxed text-glow" data-testid="quality-facts">
+                                {facts.join(' / ')}
+                              </p>
+                            ) : null}
+                            <div className="grid gap-1 text-[12px] leading-relaxed text-glow sm:grid-cols-2">
+                              <p data-testid="quality-spectral">
+                                Spectrum: {quality.spectralConfidence
+                                  ? quality.spectralConfidence === 'likely_transcode'
+                                    ? 'likely transcode evidence'
+                                    : quality.spectralConfidence
+                                  : 'not measured'}
+                                {quality.spectralCutoffHz != null ? ` / cutoff ${(quality.spectralCutoffHz / 1000).toFixed(1)} kHz` : ''}
+                                {quality.spectralShelfDbPerKhz != null ? ` / shelf ${Number(quality.spectralShelfDbPerKhz).toFixed(0)} dB per kHz` : ''}
+                              </p>
+                              <p data-testid="quality-transformations">
+                                Transformations: {quality.transformations.length > 0 ? quality.transformations.map((item) => item.replace(/_/g, ' ')).join(', ') : 'none recorded'}
+                              </p>
+                              <p data-testid="quality-analyzed">
+                                {quality.analyzedAt ? `Analyzed ${quality.analyzedAt}` : 'Not analyzed yet'}
+                              </p>
+                              {quality.acquisitionSource ? <p>Acquisition: {String(quality.acquisitionSource).replace(/_/g, ' ')}</p> : null}
+                            </div>
+                            {quality.spectrogramFile ? (
+                              <img
+                                src={`/api/tracks/${track.id}/spectrogram?t=${encodeURIComponent(quality.analyzedAt || '')}`}
+                                alt="Spectrogram thumbnail for this track"
+                                className="mt-1 h-auto w-full max-w-[520px] rounded-[8px] border border-line"
+                                data-testid="quality-spectrogram"
+                              />
+                            ) : null}
+                          </>
+                        ) : (
+                          <p className="text-[12px] leading-relaxed text-glow" data-testid="quality-evidence">
+                            Unknown. Quality analysis has not run for this track yet. Analyze reads codec facts with ffprobe and the spectrum with ffmpeg on this PC. If a tool is missing, the label stays Unknown and the reason shows here.
+                          </p>
+                        )}
+                        {qualityMutation.isError ? (
+                          <p className="text-[12px] text-ink" role="alert" data-testid="quality-error">
+                            {describeError(qualityMutation.error, 'Quality analysis could not run for this track.')}
+                          </p>
+                        ) : null}
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div data-testid="extra-provenance">
                   <h4 className="label !mb-1">Provenance</h4>

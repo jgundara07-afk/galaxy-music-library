@@ -18,6 +18,7 @@ import { buildDoctorReport } from './doctor.mjs';
 import { enrichTrack, runEnrichmentBatch, enrichmentStatus, completenessForTrack } from './enrichment.mjs';
 import { explainTrack, revertField, recordUserListEdit } from './provenance.mjs';
 import { CREDIT_ROLES } from './db.mjs';
+import { analyzeTrackQuality, analyzeTracks, LABEL_TEXT, SOURCE_CEILING_TEXT } from './quality.mjs';
 import crypto from 'node:crypto';
 import { VaultWatcher, applyVaultMarkdown, generateVault, readVaultNote, syncVault, vaultStatus } from './vault.mjs';
 import {
@@ -780,6 +781,36 @@ export function createGalaxyServer(options = {}) {
       const extra = store.getMetadataExtra(id);
       if (!extra) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
       sendJson(res, 200, { ...extra, completeness: completenessForTrack(store, id) });
+      return;
+    }
+
+    // Lossless quality truth: local ffprobe + ffmpeg analysis. Never deletes, replaces or converts a file.
+    match = /^\/api\/tracks\/(\d+)\/quality\/analyze$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = intParam(match[1], 'track');
+      if (!store.getTrack(id)) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      const quality = await analyzeTrackQuality(store, id, { dataDir: store.dataDir });
+      sendJson(res, 200, { quality, extra: store.getMetadataExtra(id), track: store.getTrack(id), explain: explainTrack(store, id), completeness: completenessForTrack(store, id) });
+      return;
+    }
+
+    match = /^\/api\/quality\/labels$/.exec(pathname);
+    if (match && method === 'GET') {
+      sendJson(res, 200, { labels: LABEL_TEXT, sourceCeilings: SOURCE_CEILING_TEXT });
+      return;
+    }
+
+    match = /^\/api\/tracks\/(\d+)\/spectrogram$/.exec(pathname);
+    if (match && method === 'GET') {
+      const id = intParam(match[1], 'track');
+      const extra = store.getMetadataExtra(id);
+      if (!extra) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+      const name = extra.quality?.spectrogramFile ? path.basename(String(extra.quality.spectrogramFile)) : null;
+      const file = name ? path.join(store.dataDir, 'Spectrograms', name) : null;
+      if (!file || !fs.existsSync(file)) throw new AppError('spectrogram_missing', 'No spectrogram thumbnail has been made for this track yet.', { status: 404, recovery: 'Run Analyze on this track first.' });
+      const png = fs.readFileSync(file);
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': png.length, 'Cache-Control': 'no-store' });
+      res.end(png);
       return;
     }
 
