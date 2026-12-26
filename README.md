@@ -20,9 +20,15 @@ A private, local-first Windows desktop music library for the music you own, plus
 - **Settings** — shows data and library locations, the MP3-conversion toggle, the AI and MCP panel, a JSON catalog backup export (catalog, playlists, history — no audio), and a safe move of the managed library folder to another drive.
 - **Galaxy backdrop** — a Canvas starfield with 120 twinkling stars (3–6 s), constellation lines at 0.18 opacity, mouse parallax, an orbital pulse, and album glow. It turns off for `prefers-reduced-motion` and pauses when the window is hidden.
 
-## Moat claims and proof status
+## What Galaxy claims and does not claim
 
-The moat sprint adds three claims: complete metadata with provenance, open-model research with citations, and a lossless quality system with honest labels. Each claim has a proof status in [`docs/PROOF-MATRIX.md`](docs/PROOF-MATRIX.md) with claimed, proven where, proven target, date, tester, and evidence. A claim that needs Windows, real speakers, or live services stays pending until Jatin records target proof. No claim of bit-perfect audio is made.
+Galaxy makes three claims. Each has a proof status in [`docs/PROOF-MATRIX.md`](docs/PROOF-MATRIX.md) and a summary in [`docs/REPORT-MOAT-SPRINT.md`](docs/REPORT-MOAT-SPRINT.md).
+
+- **Metadata:** Galaxy fills missing track details from rules and cited official sources. Every auto-filled field has a source record. Unknown fields stay empty. Research suggestions are not official and wait for human review.
+- **Research:** Galaxy can use a local open model (Ollama or llama.cpp) or an optional cloud model to suggest missing details with citations. A validator checks each suggestion, and candidates wait in review. Research never writes a track row. Fixture and mock runs are labeled as such, not shown as live.
+- **Quality:** Galaxy checks audio locally and shows an evidence label (Verified Lossless, Lossless Container Unverified, Suspect Transcode, Lossy High, Lossy Source Ceiling, Unknown). Inconclusive is a valid result. Galaxy never automatically deletes, replaces or converts a file. A user-asked replace keeps the old file in an archive and supports undo.
+
+Galaxy does not claim bit-perfect playback, a signed installer, Windows proof from a Linux run, a real local model run on the Linux build machine, live-source accuracy, real-speaker proof, migration on a real user database, or detection of AAC 256 to FLAC (it is a measured miss). Windows, real local model, live source, speaker and real-database checks stay pending on Jatin's machine.
 
 ## MCP tools
 

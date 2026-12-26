@@ -1,12 +1,12 @@
 {
   "eval": "Galaxy Metadata Eval50",
-  "generatedAt": "2026-12-26T14:54:05.599Z",
+  "generatedAt": "2026-12-26T15:08:49.952Z",
   "manifestExpectedRecordedAt": "2026-12-26T10:00:00.000Z",
   "manifestSha256": "7ceac0e77f295a21094d3698fdb660af41171cdf1943c6f247c17a01b6425c64",
   "schemaVersion": 9,
   "modelLane": "none (deterministic rules + fixture official sources; no model, no live network)",
   "costCents": 0,
-  "elapsedMs": 767,
+  "elapsedMs": 2322,
   "trackCount": 50,
   "metrics": {
     "titleAccuracy": {

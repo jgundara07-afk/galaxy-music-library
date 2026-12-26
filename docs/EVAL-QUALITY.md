@@ -1,6 +1,6 @@
 # Quality calibration eval (Slice 3)
 
-Date: 2026-12-26. Status: **completed**. Elapsed: 6684 ms. Schema v9.
+Date: 2026-12-26. Status: **completed**. Elapsed: 13669 ms. Schema v9.
 
 Tools: ffmpeg ffmpeg version 7.0.2-static https://johnvansickle.com/ffmpeg/  Copyright (c) 2000-2024 the FFmpeg developers; ffprobe ffprobe version 7.0.2-static https://johnvansickle.com/ffmpeg/  Copyright (c) 2007-2024 the FFmpeg developers; fpcalc not found (optional, not used in this eval).
 
@@ -12,17 +12,17 @@ Pipeline: real `analyzeTrackQuality` path. ffprobe facts, ffmpeg PCM decode at 4
 
 | Class | Expected | Actual label | Spectral confidence | Cutoff kHz | Shelf dB/kHz | HF floor dB | RMS dBFS | Accuracy | Outcome |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| flac_original | verified_lossless | Verified Lossless (`verified_lossless`) | consistent | 21.90 | 0.0 | -13.2 | -22.2 | 100% | PASS |
-| mp3_128_to_flac | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 16.76 | 94.9 | -73.5 | -22.7 | 100% | DETECTED |
-| mp3_192_to_flac | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 18.83 | 96.5 | -73.7 | -22.5 | 100% | DETECTED |
-| mp3_256_to_flac | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 19.52 | 96.8 | -74.0 | -22.3 | 100% | DETECTED |
-| mp3_320_to_flac (hard case) | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 20.21 | 96.3 | -74.0 | -22.3 | 100% | DETECTED |
-| aac_128_to_flac | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 17.29 | 101.6 | -73.9 | -22.3 | 100% | DETECTED |
-| aac_256_to_flac | suspect_transcode | Lossless Container Unverified (`lossless_container_unverified`) | consistent | 21.90 | 0.0 | -13.3 | -22.3 | 0% | MISS |
-| opus_96_to_flac | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 20.38 | 63.2 | -73.3 | -22.3 | 100% | DETECTED |
-| opus_160_to_flac | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 20.37 | 63.8 | -73.1 | -22.3 | 100% | DETECTED |
-| flac_dark_filtered_control | not_suspect_inconclusive | Lossless Container Unverified (`lossless_container_unverified`) | inconclusive | 17.57 | 4.4 | -59.7 | -22.4 | 100% | INCONCLUSIVE (accepted, not suspect) |
-| flac_quiet_control | not_suspect_inconclusive | Lossless Container Unverified (`lossless_container_unverified`) | inconclusive | 21.90 | 0.0 | -13.2 | -48.2 | 100% | INCONCLUSIVE (accepted, not suspect) |
+| flac_original | verified_lossless | Verified Lossless (`verified_lossless`) | consistent | 21.90 | 0.0 | -13.4 | -22.3 | 100% | PASS |
+| mp3_128_to_flac | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 16.76 | 95.3 | -73.7 | -22.7 | 100% | DETECTED |
+| mp3_192_to_flac | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 18.83 | 96.3 | -73.9 | -22.5 | 100% | DETECTED |
+| mp3_256_to_flac | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 19.52 | 96.5 | -74.2 | -22.3 | 100% | DETECTED |
+| mp3_320_to_flac (hard case) | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 20.20 | 96.7 | -74.2 | -22.3 | 100% | DETECTED |
+| aac_128_to_flac | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 17.29 | 101.1 | -74.1 | -22.3 | 100% | DETECTED |
+| aac_256_to_flac | suspect_transcode | Lossless Container Unverified (`lossless_container_unverified`) | consistent | 21.90 | 0.0 | -13.4 | -22.3 | 0% | MISS |
+| opus_96_to_flac | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 20.37 | 63.9 | -73.4 | -22.3 | 100% | DETECTED |
+| opus_160_to_flac | suspect_transcode | Suspect Transcode (`suspect_transcode`) | likely_transcode | 20.37 | 63.7 | -73.3 | -22.3 | 100% | DETECTED |
+| flac_dark_filtered_control | not_suspect_inconclusive | Lossless Container Unverified (`lossless_container_unverified`) | inconclusive | 17.52 | 4.2 | -59.7 | -22.4 | 100% | INCONCLUSIVE (accepted, not suspect) |
+| flac_quiet_control | not_suspect_inconclusive | Lossless Container Unverified (`lossless_container_unverified`) | inconclusive | 21.90 | 0.0 | -13.4 | -48.3 | 100% | INCONCLUSIVE (accepted, not suspect) |
 
 ## Aggregate numbers
 
@@ -59,8 +59,8 @@ Alternate measurement settings: frame size 8192, hop 1024, max frames 640, mono 
 | Controls not suspect | 2/2 | 2/2 |
 | Inconclusive rate | 3/11 = 27.3% | 3/11 = 27.3% |
 
-AAC 256 baseline: lossless_container_unverified (consistent), cutoff 21.90 kHz, shelf 0.0 dB/kHz, high band -13.3 dB, outcome miss.
-AAC 256 experiment: lossless_container_unverified (consistent), cutoff 21.90 kHz, shelf 0.0 dB/kHz, high band -13.2 dB, outcome miss.
+AAC 256 baseline: lossless_container_unverified (consistent), cutoff 21.90 kHz, shelf 0.0 dB/kHz, high band -13.4 dB, outcome miss.
+AAC 256 experiment: lossless_container_unverified (consistent), cutoff 21.90 kHz, shelf 0.0 dB/kHz, high band -13.4 dB, outcome miss.
 
 Decision: Kept the baseline rule and left AAC 256 as a measured miss. The alternate window changed AAC 256 by 0 kHz cutoff and kept shelf 0 dB/kHz: the FFmpeg AAC encoder at 256 kbps kept a spectrum as full-band as the lossless original. A lower cutoff or shelf threshold to catch it would raise false suspects on noisy lossless controls, so it was not adopted. Fixtures were not changed.
 
