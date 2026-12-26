@@ -12,7 +12,12 @@ A private, local-first Windows desktop music library for the music you own, plus
 - **Now Playing and queue** — a pill player pinned at the bottom, full Now Playing screen with seek, shuffle, repeat (off / all / one), volume, a queue you can reorder by playing next, add to, jump to, or clear.
 - **Stats** — computed only from real, counted plays: total plays, listening time, unique tracks, top artist, 14-day chart, most played tracks/artists/albums, and recent plays. Counted plays are private and stay on this PC. Clearing history asks for confirmation.
 - **Metadata editor** — fix any track's title, artist, album, track number, year, and genre, upload cover art, or look up candidates on MusicBrainz (disabled when offline). Saving rewrites the MP3 ID3 tags and clears the review flag. An incomplete confidence score (< 90) flags a track for review; only a MusicBrainz match scoring above 90 is auto-applied.
-- **Settings** — shows data and library locations, the MP3-conversion toggle, a JSON catalog backup export (catalog, playlists, history — no audio), and a safe move of the managed library folder to another drive.
+- **Player V2** — WebAudio 10-band equalizer with presets, user presets, a live curve and limiter; equal-power crossfade; ReplayGain (off, track, album); gapless playback; and OS media keys through the Media Session API. The queue, queue index, shuffle, repeat, volume, EQ, crossfade and resume position are stored in SQLite (`player_session` and player settings). localStorage is only a fast cache that can be rebuilt from the database, so an origin or port change does not lose the queue.
+- **Discovery** — full-text search with FTS5, including sidecar `.lrc` lyrics; liked tracks; smart views; artist pages; M3U8 export and import with a missing-file report; a lyrics panel with synced lines, click-to-seek, offset, and offline search message; Stats computed from counted plays.
+- **Smart metadata** — an Inbox folder with an optional watcher, a filename cleaner, a review queue for low-confidence metadata, and a batch editor with a preview diff, backup, rollback and undo journal. MusicBrainz lookups are off when `GALAXY_OFFLINE=1`.
+- **Markdown vault** — one-way generation from the database to `Vault/Artists/<artist>/<album>/<title>.md`, with guarded two-way sync for AI Notes and `ai_tags` (read-only `track_id` and `file_path`, rejected tampering, backup before overwrite, SHA-256 loop guard, optional folder watcher, orphan report without deletes).
+- **AI and MCP** — a local MCP server over stdio (`server/mcp-stdio.mjs`) and Streamable HTTP on `127.0.0.1` with a bearer token. 11 tools and 5 resources; read-only by default; separate write and playback toggles; an audit log for every call with JSON export; config snippets for Claude Desktop, Cursor, Codex and ChatGPT, plus a safe config merge that backs up the file first. Playback tools run through the open Galaxy window and fail with a clear message when the app is closed.
+- **Settings** — shows data and library locations, the MP3-conversion toggle, the AI and MCP panel, a JSON catalog backup export (catalog, playlists, history — no audio), and a safe move of the managed library folder to another drive.
 - **Galaxy backdrop** — a Canvas starfield with 120 twinkling stars (3–6 s), constellation lines at 0.18 opacity, mouse parallax, an orbital pulse, and album glow. It turns off for `prefers-reduced-motion` and pauses when the window is hidden.
 
 ## Running the app
@@ -28,6 +33,25 @@ The Tauri shell starts the bundled Node runtime (`runtime/node/node.exe runtime/
 | Bundled runtime | `runtime/` (`node/node.exe`, `server/`, `dist/`, `tools/bin/{ffmpeg,ffprobe,yt-dlp}.exe`) |
 
 The release exe expects a `runtime/` folder next to itself (or as a Tauri resource). The installer ships `runtime/` as a resource. For a portable copy, place `galaxy-music-library.exe` and `runtime/` in the same folder.
+
+#### Windows build from a fresh clone (PowerShell)
+
+Requirements: Windows 10/11, Node.js 24+, Git, the Microsoft C++ Build Tools (Desktop development with C++), the WebView2 runtime, and Rust via rustup (`rustup default stable-msvc`).
+
+```powershell
+git clone https://github.com/jgundara07-afk/galaxy-music-library.git
+git checkout main
+cd galaxy-music-library
+npm install
+npm test
+npm run build
+npm run prepare:runtime
+npm run tauri:build
+node server/doctor.mjs
+.\src-tauri\target\release\galaxy-music-library.exe
+```
+
+`npm run prepare:runtime` needs `yt-dlp.exe` in `tools/bin` and finds FFmpeg (or downloads a BtbN win64 shared build on first run); the Tauri build runs it again before compiling. The report and the Windows test list are in [`docs/REPORT-GALAXY-V2.md`](docs/REPORT-GALAXY-V2.md).
 
 ### Portable launcher (no install, no Tauri)
 
