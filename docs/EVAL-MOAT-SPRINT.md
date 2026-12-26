@@ -1,8 +1,8 @@
 # Galaxy Metadata Eval50 Report (first run, Slice 2)
 
-Generated: 2026-12-26T10:52:45.595Z. Schema v6. Manifest expected values recorded: 2026-12-26T10:00:00.000Z. Manifest SHA-256: `7ceac0e77f295a21094d3698fdb660af41171cdf1943c6f247c17a01b6425c64`.
+Generated: 2026-12-26T11:15:00.669Z. Schema v6. Manifest expected values recorded: 2026-12-26T10:00:00.000Z. Manifest SHA-256: `7ceac0e77f295a21094d3698fdb660af41171cdf1943c6f247c17a01b6425c64`.
 
-Source data in this run is **fixture official-source data** stored in `fixtures/eval50-manifest.json` (labeled fixture, not live network). The model lane is **none**: deterministic rules plus structured official fixtures only. Cost: 0 cents. Elapsed: 870 ms.
+Source data in this run is **fixture official-source data** stored in `fixtures/eval50-manifest.json` (labeled fixture, not live network). The model lane is **none**: deterministic rules plus structured official fixtures only. Cost: 0 cents. Elapsed: 461 ms.
 
 ## Targets vs actual (honest deltas)
 
@@ -37,7 +37,7 @@ Source data in this run is **fixture official-source data** stored in `fixtures/
 ## Other measured checks
 
 - Duplicate detection: 2/2 expected pairs found; false duplicates on the live-version control: 0.
-- Provenance coverage: 152/152 autofilled fields have an applied provenance row (100%).
+- Provenance coverage: 160/160 autofilled fields have an applied provenance row (100%).
 - Fabricated fields: 0.
 - Review rate: 1 queued fields out of 300 evaluated fields (0.3%). Evaluated fields = 6 per track (title, artist, album, display year, version, release status).
 
@@ -51,5 +51,34 @@ Source data in this run is **fixture official-source data** stored in `fixtures/
 
 - This run uses fixture official-source responses, not the live MusicBrainz/Cover Art Archive/LRCLIB network.
 - Wrong embedded year entries with a gap over one year are queued for review with both citations and keep the old year until a human accepts. That is counted as a display-year miss in the table above.
-- Credits and samples data are written by the engine; the dedicated credits and samples editing UI stays for turn 2 of Slice 2. The explain drawer, completeness bar, review queue citations and Settings enrichment run are delivered and covered by E2E and screenshots.
+- Credits and samples display and edit are delivered in track detail with user provenance, edit, delete and revert. Credits from embedded text also carry a provenance row. The explain drawer, completeness bar, review queue citations, Settings enrichment run and live-source pass are covered by E2E and screenshots.
 - JSON data: `docs/EVAL-MOAT-SPRINT.json`.
+
+
+<!-- LIVE-PASS:START -->
+## Live-source pass (bounded, read-only public APIs)
+
+Date: 2026-12-26. Tracks: 25 of max 25 fixture tracks. Outcome: **completed_with_errors**. Elapsed: 54192 ms. Schema v6.
+
+Limits kept: read-only public APIs only, no audio downloads, no credentials, no spend, at least 1100 ms between HTTP requests, no model lane, lyric text never stored or printed. Counts and field names only.
+
+Endpoints:
+- `MusicBrainz GET https://musicbrainz.org/ws/2/recording/?query=<title artist album>&fmt=json&limit=5`
+- `Cover Art Archive GET https://coverartarchive.org/release-group/<id>/front-500`
+- `LRCLIB GET https://lrclib.net/api/get?track_name=<title>&artist_name=<artist>`
+
+| Service | Attempted | Succeeded (2xx) | Not found (404) | HTTP errors | Network errors |
+| --- | --- | --- | --- | --- | --- |
+| MusicBrainz | 25 | 10 | 0 | 15 | 0 |
+| Cover Art Archive | 0 | 0 | 0 | 0 | 0 |
+| LRCLIB | 25 | 0 | 25 | 25 | 0 |
+
+Exact errors seen (degraded cleanly, no guesses):
+- MusicBrainz: HTTP 503 Service Temporarily Unavailable at musicbrainz.org/ws/2/recording/
+- LRCLIB: HTTP 404 Not Found at lrclib.net/api/get
+
+Fields applied with provenance: version_type (25), release_status (2), title (8), credits (4), artist (6). Missing provenance rows: 0.
+Fields queued for review: none.
+
+Notes: fixture track names are synthetic, so zero matches is expected and is not a pass claim. Cover Art Archive made 0 requests because no MusicBrainz result carried a cover URL. The applied fields in this pass came from deterministic rules, not from a live source match. LRCLIB returned 404 (no lyrics found) for all 25 tracks. The pass proves the live request path, polite pacing, clean degradation with exact errors, and provenance coverage for every field that did apply. Full JSON: `docs/EVAL-MOAT-SPRINT-LIVE.json`.
+<!-- LIVE-PASS:END -->

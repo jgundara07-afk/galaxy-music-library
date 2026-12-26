@@ -1,0 +1,353 @@
+{
+  "kind": "live bounded pass (read-only public APIs)",
+  "date": "2026-12-26",
+  "generatedAt": "2026-12-26T11:02:38.614Z",
+  "schemaVersion": 6,
+  "trackCount": 25,
+  "maxTracks": 25,
+  "endpoints": [
+    "MusicBrainz GET https://musicbrainz.org/ws/2/recording/?query=<title artist album>&fmt=json&limit=5",
+    "Cover Art Archive GET https://coverartarchive.org/release-group/<id>/front-500",
+    "LRCLIB GET https://lrclib.net/api/get?track_name=<title>&artist_name=<artist>"
+  ],
+  "limits": {
+    "readOnlyPublicApis": true,
+    "noAudioDownloads": true,
+    "noCredentials": true,
+    "noSpend": true,
+    "minIntervalMs": 1100,
+    "lyricTextStored": false,
+    "modelLane": "none"
+  },
+  "outcome": "completed_with_errors",
+  "elapsedMs": 54192,
+  "tracksWithError": 0,
+  "services": {
+    "MusicBrainz": {
+      "attempted": 25,
+      "succeeded": 10,
+      "notFound": 0,
+      "httpErrors": 15,
+      "networkErrors": 0,
+      "httpStatuses": {
+        "200": 10,
+        "503": 15
+      },
+      "errors": [
+        "MusicBrainz: HTTP 503 Service Temporarily Unavailable at musicbrainz.org/ws/2/recording/"
+      ]
+    },
+    "Cover Art Archive": {
+      "attempted": 0,
+      "succeeded": 0,
+      "notFound": 0,
+      "httpErrors": 0,
+      "networkErrors": 0,
+      "httpStatuses": {},
+      "errors": []
+    },
+    "LRCLIB": {
+      "attempted": 25,
+      "succeeded": 0,
+      "notFound": 25,
+      "httpErrors": 25,
+      "networkErrors": 0,
+      "httpStatuses": {
+        "404": 25
+      },
+      "errors": [
+        "LRCLIB: HTTP 404 Not Found at lrclib.net/api/get"
+      ]
+    }
+  },
+  "errors": [
+    "MusicBrainz: HTTP 503 Service Temporarily Unavailable at musicbrainz.org/ws/2/recording/",
+    "LRCLIB: HTTP 404 Not Found at lrclib.net/api/get"
+  ],
+  "appliedFieldCounts": {
+    "version_type": 25,
+    "release_status": 2,
+    "title": 8,
+    "credits": 4,
+    "artist": 6
+  },
+  "queuedFieldCounts": {},
+  "provenance": {
+    "autofilledFields": 45,
+    "missingRows": [],
+    "missingCount": 0
+  },
+  "perTrack": [
+    {
+      "track": "eval50#1",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#2",
+      "appliedFields": [
+        "version_type",
+        "release_status"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#3",
+      "appliedFields": [
+        "version_type",
+        "release_status"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#4",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#5",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#6",
+      "appliedFields": [
+        "title",
+        "credits",
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#7",
+      "appliedFields": [
+        "title",
+        "credits",
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#8",
+      "appliedFields": [
+        "artist",
+        "credits",
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#9",
+      "appliedFields": [
+        "title",
+        "credits",
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#10",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#11",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#12",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#13",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#14",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#15",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#16",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#17",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#18",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#19",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#20",
+      "appliedFields": [
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#21",
+      "appliedFields": [
+        "title",
+        "artist",
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#22",
+      "appliedFields": [
+        "title",
+        "artist",
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#23",
+      "appliedFields": [
+        "title",
+        "artist",
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#24",
+      "appliedFields": [
+        "title",
+        "artist",
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    },
+    {
+      "track": "eval50#25",
+      "appliedFields": [
+        "title",
+        "artist",
+        "version_type"
+      ],
+      "queuedFields": [],
+      "offline": false,
+      "degraded": false,
+      "error": null
+    }
+  ],
+  "note": "Counts, field names and call results only. No lyric text, no credentials, no audio downloaded. Cover Art Archive made 0 requests because no MusicBrainz result carried a cover URL. Applied fields in this pass came from deterministic rules, not from a live source match. LRCLIB returned 404 for all 25 synthetic fixture tracks."
+}

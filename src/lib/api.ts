@@ -5,6 +5,7 @@ import type {
   EnrichSummary,
   EnrichmentStatus,
   ExplainResponse,
+  ListEditResponse,
   TrackMetadataExtra,
   EqActiveState,
   EqPreset,
@@ -163,6 +164,12 @@ export const api = {
   runEnrichment: (body: { limit?: number; force?: boolean; trackIds?: number[] } = {}) =>
     request<{ batchId: string; total: number; processed: number; appliedFields: number; queuedFields: number; failed: number; status: EnrichmentStatus }>('/api/enrichment/run', { method: 'POST', body }),
   enrichmentStatus: () => request<EnrichmentStatus>('/api/enrichment/status'),
+  saveCredit: (trackId: number, body: { creditId?: number; personName: string; role: string }) =>
+    request<ListEditResponse>(`/api/tracks/${trackId}/credits`, { method: 'POST', body }),
+  deleteCredit: (trackId: number, creditId: number) => request<ListEditResponse>(`/api/tracks/${trackId}/credits/${creditId}`, { method: 'DELETE', body: {} }),
+  saveSample: (trackId: number, body: { sampleId?: number; sampledTitle: string; sampledArtist: string; sampledYear: number | null }) =>
+    request<ListEditResponse>(`/api/tracks/${trackId}/samples`, { method: 'POST', body }),
+  deleteSample: (trackId: number, sampleId: number) => request<ListEditResponse>(`/api/tracks/${trackId}/samples/${sampleId}`, { method: 'DELETE', body: {} }),
   updateSettings: (patch: {
     convertToMp3?: boolean;
     inboxDir?: string;

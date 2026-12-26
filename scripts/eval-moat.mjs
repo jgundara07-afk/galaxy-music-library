@@ -106,7 +106,6 @@ try {
 
     // Provenance coverage: every autofilled field must have an applied provenance row.
     for (const field of applied) {
-      if (field === 'credits') continue;
       appliedFieldsTotal.count += 1;
       if (currentProvenance(store, trackId, field)) appliedFieldsTotal.withProvenance += 1;
       else appliedFieldsTotal.missing.push({ id: entry.id, field });
@@ -314,9 +313,17 @@ try {
   md.push('');
   md.push('- This run uses fixture official-source responses, not the live MusicBrainz/Cover Art Archive/LRCLIB network.');
   md.push('- Wrong embedded year entries with a gap over one year are queued for review with both citations and keep the old year until a human accepts. That is counted as a display-year miss in the table above.');
-  md.push('- Credits and samples data are written by the engine; the dedicated credits and samples editing UI stays for turn 2 of Slice 2. The explain drawer, completeness bar, review queue citations and Settings enrichment run are delivered and covered by E2E and screenshots.');
+  md.push('- Credits and samples display and edit are delivered in track detail with user provenance, edit, delete and revert. Credits from embedded text also carry a provenance row. The explain drawer, completeness bar, review queue citations, Settings enrichment run and live-source pass are covered by E2E and screenshots.');
   md.push('- JSON data: `docs/EVAL-MOAT-SPRINT.json`.');
-  fs.writeFileSync(OUT_MD, `${md.join('\n')}\n`, 'utf8');
+  let liveBlock = '';
+  try {
+    const previous = fs.existsSync(OUT_MD) ? fs.readFileSync(OUT_MD, 'utf8') : '';
+    const match = /<!-- LIVE-PASS:START -->[\s\S]*?<!-- LIVE-PASS:END -->/.exec(previous);
+    if (match) liveBlock = `\n\n${match[0]}`;
+  } catch {
+    liveBlock = '';
+  }
+  fs.writeFileSync(OUT_MD, `${md.join('\n')}\n${liveBlock}\n`, 'utf8');
 
   console.log(`Eval50 complete: ${elapsedMs} ms`);
   console.log(`title ${titleOk}/${total}, artist ${artistOk}/${total}, displayYear ${yearOk}/${total}, version ${versionOk}/${total}`);

@@ -647,7 +647,8 @@ async function main() {
     await page.waitForSelector('[data-testid="metadata-extra"]', { timeout: 10000 });
     const extraText = await page.locator('[data-testid="metadata-extra"]').innerText();
     assert.match(extraText, /No recorded, leaked, released or uploaded dates yet/, 'empty dates state shown');
-    assert.match(extraText, /No credits or samples yet/, 'empty credits state shown');
+    assert.match(extraText, /No credits recorded yet\. Unknown credits stay unknown\./, 'empty credits state shown');
+    assert.match(extraText, /No samples recorded yet\. Unknown samples stay unknown\./, 'empty samples state shown');
     assert.match(extraText, /Quality analysis pending/, 'empty quality state shown');
     assert.match(extraText, /No provenance records yet/, 'empty provenance state shown');
     await page.locator('[data-testid="meta-title"]').fill('');
@@ -1163,6 +1164,99 @@ async function main() {
     const enrichedExplain = await getJson(baseUrl, `/api/tracks/${firstLight.id}/explain`);
     const versionField = enrichedExplain.fields.find((field) => field.field === 'version_type');
     assert.ok(versionField && versionField.sourceName === 'Version rule', 'enrichment wrote deterministic provenance for version_type');
+  });
+
+  await step('slice 2 turn 2: credits and samples in track detail with edit, delete, revert, empty states and user provenance', async () => {
+    const lib = await getJson(baseUrl, '/api/library');
+    const firstLight = lib.tracks.find((track) => track.title === 'First Light');
+    assert.ok(firstLight, 'First Light exists');
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    const row = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'First Light' }).first();
+    await row.scrollIntoViewIfNeeded();
+    const idAttr = await row.getAttribute('data-track-id');
+    await row.locator(`[data-testid="track-menu-${idAttr}"]`).click();
+    await page.getByRole('menuitem', { name: 'Edit metadata' }).click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]');
+    await page.waitForSelector('[data-testid="credits-section"]', { timeout: 10000 });
+    await page.locator('[data-testid="credits-section"]').scrollIntoViewIfNeeded();
+
+    // Honest empty states when data is missing.
+    assert.match(await page.locator('[data-testid="credits-empty"]').innerText(), /No credits recorded yet\. Unknown credits stay unknown\./, 'credits empty state honest');
+    assert.match(await page.locator('[data-testid="samples-empty"]').innerText(), /No samples recorded yet\. Unknown samples stay unknown\./, 'samples empty state honest');
+
+    // Add a credit with user provenance.
+    await page.locator('[data-testid="credit-add"]').click();
+    await page.locator('[data-testid="credit-name"]').fill('Nova Sound');
+    await page.locator('[data-testid="credit-role"]').selectOption('producer');
+    await page.locator('[data-testid="credit-save"]').click();
+    await page.waitForSelector('[data-testid^="credit-row-"]', { timeout: 10000 });
+    let creditText = await page.locator('[data-testid^="credit-row-"]').innerText();
+    assert.match(creditText, /Nova Sound/, `credit name: ${creditText}`);
+    assert.match(creditText, /producer/, `credit role: ${creditText}`);
+    assert.match(creditText, /Source: user_edit/, `credit source: ${creditText}`);
+    assert.match(creditText, /provenance #\d+/, `credit provenance link: ${creditText}`);
+    let extra = await getJson(baseUrl, `/api/tracks/${firstLight.id}/metadata-extra`);
+    assert.equal(extra.credits.length, 1);
+    assert.ok(extra.credits[0].provenanceId, 'credit has a provenance row id');
+    let explain = await getJson(baseUrl, `/api/tracks/${firstLight.id}/explain`);
+    let creditsField = explain.fields.find((field) => field.field === 'credits');
+    assert.equal(creditsField.tier, 'user');
+    assert.equal(creditsField.sourceType, 'user_edit');
+    assert.equal(creditsField.value[0].personName, 'Nova Sound');
+
+    // Edit the credit (role change) and check the superseded provenance row chain.
+    const creditId = extra.credits[0].id;
+    await page.locator(`[data-testid="credit-edit-${creditId}"]`).click();
+    await page.locator('[data-testid="credit-role"]').selectOption('writer');
+    await page.locator('[data-testid="credit-save"]').click();
+    await waitFor(async () => /writer/.test(await page.locator('[data-testid^="credit-row-"]').innerText()), 'credit role updated to writer', 10000);
+    const provRows = app.store.db.prepare("SELECT * FROM metadata_provenance WHERE track_id = ? AND field = 'credits' ORDER BY id").all(firstLight.id);
+    assert.ok(provRows.length >= 2, 'edit wrote a second provenance row');
+    assert.equal(provRows[provRows.length - 2].superseded_by, provRows[provRows.length - 1].id, 'older row is superseded, not deleted');
+    assert.equal(provRows[provRows.length - 1].source_type, 'user_edit');
+
+    // Revert credits restores the previous applied list.
+    await page.locator('[data-testid="credits-revert"]').click();
+    await waitFor(async () => /producer/.test(await page.locator('[data-testid^="credit-row-"]').innerText()), 'revert restored producer role', 10000);
+    explain = await getJson(baseUrl, `/api/tracks/${firstLight.id}/explain`);
+    creditsField = explain.fields.find((field) => field.field === 'credits');
+    assert.match(creditsField.sourceName, /Reverted/i);
+    assert.equal(creditsField.value[0].role, 'producer');
+
+    // Samples: add with blank year (stays unknown), edit year, remove, provenance stays.
+    await page.locator('[data-testid="sample-add"]').click();
+    await page.locator('[data-testid="sample-title"]').fill('Glass Hours');
+    await page.locator('[data-testid="sample-artist"]').fill('Nova Vale');
+    await page.locator('[data-testid="sample-save"]').click();
+    await page.waitForSelector('[data-testid^="sample-row-"]', { timeout: 10000 });
+    let sampleText = await page.locator('[data-testid^="sample-row-"]').innerText();
+    assert.match(sampleText, /Glass Hours/);
+    assert.match(sampleText, /Nova Vale \/ year unknown/, `blank year stays unknown: ${sampleText}`);
+    assert.match(sampleText, /Source: user_edit/);
+    assert.match(sampleText, /provenance #\d+/);
+    extra = await getJson(baseUrl, `/api/tracks/${firstLight.id}/metadata-extra`);
+    assert.equal(extra.samples.length, 1);
+    assert.equal(extra.samples[0].sampledYear, null);
+    const sampleId = extra.samples[0].id;
+    await page.locator(`[data-testid="sample-edit-${sampleId}"]`).click();
+    await page.locator('[data-testid="sample-year"]').fill('2021');
+    await page.locator('[data-testid="sample-save"]').click();
+    await waitFor(async () => /2021/.test(await page.locator('[data-testid^="sample-row-"]').innerText()), 'sample year saved', 10000);
+    explain = await getJson(baseUrl, `/api/tracks/${firstLight.id}/explain`);
+    const samplesField = explain.fields.find((field) => field.field === 'samples');
+    assert.equal(samplesField.tier, 'user');
+    assert.equal(samplesField.value[0].sampledYear, 2021);
+    extra = await getJson(baseUrl, `/api/tracks/${firstLight.id}/metadata-extra`);
+    const editedSampleId = extra.samples[0].id;
+    await page.locator(`[data-testid="sample-remove-${editedSampleId}"]`).click();
+    await page.waitForSelector('[data-testid="samples-empty"]', { timeout: 10000 });
+    explain = await getJson(baseUrl, `/api/tracks/${firstLight.id}/explain`);
+    assert.deepEqual(explain.fields.find((field) => field.field === 'samples').value, []);
+    assert.equal(explain.fields.find((field) => field.field === 'samples').tier, 'user');
+
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
   });
 
   console.log('\nPhase 2c — full-text search with lyrics, likes, smart views, artist view, M3U8, lyrics panel');

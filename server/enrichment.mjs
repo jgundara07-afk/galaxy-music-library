@@ -16,6 +16,7 @@ import { AppError } from './errors.mjs';
 import { RELEASE_STATUSES } from './db.mjs';
 import * as rules from './rules.mjs';
 import {
+  applyAutoCredits,
   applyFieldWithProvenance,
   applyReviewedCandidate,
   currentProvenance,
@@ -208,15 +209,26 @@ async function runDeterministic(store, track, row, ctx) {
     });
     if (result.applied) ctx.applied.add('artist');
   }
-  // Credits: featured artists and producer tags from embedded text.
-  if (norm) {
-    for (const name of norm.featured) {
-      addCredit(store, track.id, { personName: name, role: 'featured_artist', source: 'embedded_tag', confidence: 90, provenanceType: 'embedded_tag', quote: `Featured in title/artist: "${track.title}"` });
-    }
-    for (const name of norm.producers) {
-      addCredit(store, track.id, { personName: name, role: 'producer', source: 'embedded_tag', confidence: 85, provenanceType: 'deterministic_rule', quote: `Producer tag in title: "${track.title}"` });
-    }
-    if (norm.featured.length > 0 || norm.producers.length > 0) ctx.applied.add('credits');
+  // Credits: featured artists and producer tags from embedded text. One provenance row covers the credits list.
+  if (norm && (norm.featured.length > 0 || norm.producers.length > 0)) {
+    const creditEntries = [
+      ...norm.featured.map((name) => ({ personName: name, role: 'featured_artist' })),
+      ...norm.producers.map((name) => ({ personName: name, role: 'producer' })),
+    ];
+    const creditResult = applyAutoCredits(
+      store,
+      track.id,
+      creditEntries,
+      {
+        sourceType: norm.sourceType,
+        sourceName: norm.sourceName,
+        evidenceTier: norm.evidenceTier,
+        confidence: norm.confidence,
+        quote: `Credit text in title/artist: "${track.title}" / "${track.artist}"`,
+      },
+      { jobId, batchId, confidence: norm.confidence, note: 'deterministic rule: featured/producer credits' },
+    );
+    if (creditResult.applied) ctx.applied.add('credits');
   }
   // Version type, release status and explicit marker from tokens.
   if (version && !userFields.has('version_type') && version.versionType && version.versionType !== 'unknown') {
@@ -271,19 +283,6 @@ async function runDeterministic(store, track, row, ctx) {
     if (result.applied) ctx.applied.add('release_status');
   }
   return version;
-}
-
-function addCredit(store, trackId, credit, provenanceId = null) {
-  const personKey = rules.normalizePersonKey(credit.personName || '');
-  if (!personKey) return null;
-  const existing = store.db
-    .prepare('SELECT id FROM track_credits WHERE track_id = ? AND person_key = ? AND role = ?')
-    .get(Number(trackId), personKey, credit.role);
-  if (existing) return Number(existing.id);
-  const info = store.db
-    .prepare('INSERT INTO track_credits (track_id, person_name, person_key, person_mbid, role, source, confidence, provenance_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(Number(trackId), credit.personName, personKey, credit.personMbid || null, credit.role, credit.source || null, credit.confidence == null ? null : Number(credit.confidence), provenanceId, nowIso());
-  return Number(info.lastInsertRowid);
 }
 
 // ---------- official structured step ----------

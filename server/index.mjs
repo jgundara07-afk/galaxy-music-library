@@ -16,7 +16,8 @@ import { randomId, toolReport } from './tools.mjs';
 import { safeUnlink } from './fsUtil.mjs';
 import { buildDoctorReport } from './doctor.mjs';
 import { enrichTrack, runEnrichmentBatch, enrichmentStatus, completenessForTrack } from './enrichment.mjs';
-import { explainTrack, revertField } from './provenance.mjs';
+import { explainTrack, revertField, recordUserListEdit } from './provenance.mjs';
+import { CREDIT_ROLES } from './db.mjs';
 import crypto from 'node:crypto';
 import { VaultWatcher, applyVaultMarkdown, generateVault, readVaultNote, syncVault, vaultStatus } from './vault.mjs';
 import {
@@ -37,6 +38,29 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_VERSION = '0.2.0';
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
+
+/** Read-only summary of the last bounded live-source pass (counts and field names only, no lyrics). */
+function livePassInfo() {
+  try {
+    const file = path.resolve(__dirname, '..', 'docs', 'EVAL-MOAT-SPRINT-LIVE.json');
+    if (!fs.existsSync(file)) return null;
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return {
+      date: data.date || null,
+      trackCount: data.trackCount == null ? null : Number(data.trackCount),
+      endpoints: Array.isArray(data.endpoints) ? data.endpoints : [],
+      outcome: data.outcome || null,
+      errors: Array.isArray(data.errors) ? data.errors.slice(0, 5) : [],
+      reportPath: 'docs/EVAL-MOAT-SPRINT-LIVE.json',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function liveEnrichmentStatus(store) {
+  return { ...enrichmentStatus(store), livePass: livePassInfo() };
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -783,6 +807,83 @@ export function createGalaxyServer(options = {}) {
       return;
     }
 
+    // Credits and samples: display and edit only, every user edit carries user-tier provenance.
+    match = /^\/api\/tracks\/(\d+)\/(credits|samples)$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = intParam(match[1], 'track');
+      const field = match[2];
+      const extra = store.getMetadataExtra(id);
+      if (!extra) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404 });
+      const body = await readJsonBody(req);
+      let next;
+      let note;
+      if (field === 'credits') {
+        const list = extra.credits.map((item) => ({ personName: item.personName, role: item.role, personMbid: item.personMbid }));
+        const personName = String(body.personName || '').trim().slice(0, 200);
+        const role = String(body.role || '').trim();
+        if (!personName) throw new AppError('invalid_credit', 'Add a name for this credit.', { status: 400, recovery: 'Type the person or group name, then save.' });
+        if (!CREDIT_ROLES.includes(role)) throw new AppError('invalid_role', 'Choose a valid credit role.', { status: 400, recovery: 'Pick one role from the list.' });
+        const creditId = body.creditId == null ? null : Number(body.creditId);
+        if (creditId != null) {
+          const index = extra.credits.findIndex((item) => item.id === creditId);
+          if (index < 0) throw new AppError('credit_not_found', 'That credit row is no longer there.', { status: 404 });
+          list[index] = { personName, role, personMbid: extra.credits[index].personMbid };
+          note = 'credit edited by user';
+        } else {
+          list.push({ personName, role, personMbid: null });
+          note = 'credit added by user';
+        }
+        next = list;
+      } else {
+        const list = extra.samples.map((item) => ({ sampledTitle: item.sampledTitle, sampledArtist: item.sampledArtist, sampledYear: item.sampledYear }));
+        const sampledTitle = String(body.sampledTitle || '').trim().slice(0, 240) || null;
+        const sampledArtist = String(body.sampledArtist || '').trim().slice(0, 240) || null;
+        if (!sampledTitle && !sampledArtist) throw new AppError('invalid_sample', 'Add a title or an artist for this sample.', { status: 400, recovery: 'Fill in the sampled title or the sampled artist, then save.' });
+        let sampledYear = null;
+        if (body.sampledYear !== null && body.sampledYear !== undefined && String(body.sampledYear).trim() !== '') {
+          const year = Number(body.sampledYear);
+          if (!Number.isInteger(year) || year < 1900 || year > 2100) throw new AppError('invalid_sample_year', 'Sample year must be a four-digit year between 1900 and 2100, or left blank.', { status: 400 });
+          sampledYear = year;
+        }
+        const sampleId = body.sampleId == null ? null : Number(body.sampleId);
+        if (sampleId != null) {
+          const index = extra.samples.findIndex((item) => item.id === sampleId);
+          if (index < 0) throw new AppError('sample_not_found', 'That sample row is no longer there.', { status: 404 });
+          list[index] = { sampledTitle, sampledArtist, sampledYear };
+          note = 'sample edited by user';
+        } else {
+          list.push({ sampledTitle, sampledArtist, sampledYear });
+          note = 'sample added by user';
+        }
+        next = list;
+      }
+      const result = recordUserListEdit(store, id, field, next, { note, sourceName: 'Manual edit in Galaxy' });
+      store.addMcpAudit({ transport: 'api', tool: `edit_${field}`, permission: 'write', argsSummary: `track ${id} ${field}`, result: 'applied', status: 'ok' });
+      sendJson(res, 200, { ...result, track: store.getTrack(id), extra: store.getMetadataExtra(id), explain: explainTrack(store, id), completeness: completenessForTrack(store, id) });
+      return;
+    }
+
+    match = /^\/api\/tracks\/(\d+)\/(credits|samples)\/(\d+)$/.exec(pathname);
+    if (match && method === 'DELETE') {
+      const id = intParam(match[1], 'track');
+      const field = match[2];
+      const rowId = intParam(match[3], 'row');
+      const extra = store.getMetadataExtra(id);
+      if (!extra) throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404 });
+      let next;
+      if (field === 'credits') {
+        if (!extra.credits.some((item) => item.id === rowId)) throw new AppError('credit_not_found', 'That credit row is no longer there.', { status: 404 });
+        next = extra.credits.filter((item) => item.id !== rowId).map((item) => ({ personName: item.personName, role: item.role, personMbid: item.personMbid }));
+      } else {
+        if (!extra.samples.some((item) => item.id === rowId)) throw new AppError('sample_not_found', 'That sample row is no longer there.', { status: 404 });
+        next = extra.samples.filter((item) => item.id !== rowId).map((item) => ({ sampledTitle: item.sampledTitle, sampledArtist: item.sampledArtist, sampledYear: item.sampledYear }));
+      }
+      const result = recordUserListEdit(store, id, field, next, { note: `${field === 'credits' ? 'credit' : 'sample'} removed by user`, sourceName: 'Manual edit in Galaxy' });
+      store.addMcpAudit({ transport: 'api', tool: `remove_${field}`, permission: 'write', argsSummary: `track ${id} ${field} row ${rowId}`, result: 'applied', status: 'ok' });
+      sendJson(res, 200, { ...result, track: store.getTrack(id), extra: store.getMetadataExtra(id), explain: explainTrack(store, id), completeness: completenessForTrack(store, id) });
+      return;
+    }
+
     if (pathname === '/api/enrichment/run' && method === 'POST') {
       const body = await readJsonBody(req);
       const summary = await runEnrichmentBatch(store, {
@@ -792,12 +893,12 @@ export function createGalaxyServer(options = {}) {
         limit: body.limit,
         force: body.force === true,
       });
-      sendJson(res, 200, { ...summary, status: enrichmentStatus(store) });
+      sendJson(res, 200, { ...summary, status: liveEnrichmentStatus(store) });
       return;
     }
 
     if (pathname === '/api/enrichment/status' && method === 'GET') {
-      sendJson(res, 200, enrichmentStatus(store));
+      sendJson(res, 200, liveEnrichmentStatus(store));
       return;
     }
 

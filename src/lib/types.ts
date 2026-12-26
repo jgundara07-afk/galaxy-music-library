@@ -443,6 +443,15 @@ export interface EnrichSummary {
   track?: Track;
 }
 
+export interface LivePassInfo {
+  date: string | null;
+  trackCount: number | null;
+  endpoints: string[];
+  outcome: string | null;
+  errors: string[];
+  reportPath: string;
+}
+
 export interface EnrichmentStatus {
   statusCounts: Record<string, number>;
   pendingReviews: number;
@@ -451,6 +460,17 @@ export interface EnrichmentStatus {
   offline?: boolean;
   officialOffline?: boolean;
   label?: string | null;
+  livePass?: LivePassInfo | null;
+}
+
+export interface ListEditResponse {
+  field: 'credits' | 'samples';
+  value: unknown;
+  provenanceId: number;
+  track: Track;
+  extra: TrackMetadataExtra;
+  explain: ExplainResponse;
+  completeness: TrackMetadataExtra['completeness'];
 }
 
 export interface ImportRecord {

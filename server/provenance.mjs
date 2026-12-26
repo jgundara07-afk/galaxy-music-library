@@ -5,7 +5,8 @@
  * and are never overwritten by enrichment.
  */
 import { AppError } from './errors.mjs';
-import { PROVENANCE_SOURCE_TYPES, EVIDENCE_TIERS } from './db.mjs';
+import { PROVENANCE_SOURCE_TYPES, EVIDENCE_TIERS, CREDIT_ROLES } from './db.mjs';
+import { normalizePersonKey } from './rules.mjs';
 import { randomId } from './tools.mjs';
 
 const nowIso = () => new Date().toISOString();
@@ -40,7 +41,47 @@ export const EXTRA_FIELD_COLUMNS = {
   lyrics: 'lyrics_plain',
   lyrics_source: 'lyrics_source',
 };
-export const PROVENANCE_FIELDS = [...LEGACY_FIELDS, ...Object.keys(EXTRA_FIELD_COLUMNS)];
+export const LIST_FIELDS = ['credits', 'samples'];
+export const PROVENANCE_FIELDS = [...LEGACY_FIELDS, ...Object.keys(EXTRA_FIELD_COLUMNS), ...LIST_FIELDS];
+
+/** Normalises a credits list before it is stored in track_credits. */
+export function normalizeCredits(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue;
+    const personName = String(entry.personName ?? entry.person_name ?? '').trim().slice(0, 200);
+    const role = String(entry.role ?? '').trim();
+    if (!personName || !CREDIT_ROLES.includes(role)) continue;
+    const personKey = normalizePersonKey(personName);
+    if (!personKey || seen.has(`${personKey}|${role}`)) continue;
+    seen.add(`${personKey}|${role}`);
+    out.push({ personName, role, personMbid: entry.personMbid ?? entry.person_mbid ?? null });
+  }
+  return out;
+}
+
+/** Normalises a samples list before it is stored in track_samples. Never invents a year. */
+export function normalizeSamples(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue;
+    const sampledTitle = String(entry.sampledTitle ?? entry.sampled_title ?? '').trim().slice(0, 240) || null;
+    const sampledArtist = String(entry.sampledArtist ?? entry.sampled_artist ?? '').trim().slice(0, 240) || null;
+    const rawYear = entry.sampledYear ?? entry.sampled_year;
+    let sampledYear = null;
+    if (rawYear !== null && rawYear !== undefined && rawYear !== '') {
+      const n = Number(rawYear);
+      if (!Number.isInteger(n) || n < 1900 || n > 2100) continue;
+      sampledYear = n;
+    }
+    if (!sampledTitle && !sampledArtist) continue;
+    out.push({ sampledTitle, sampledArtist, sampledYear });
+  }
+  return out;
+}
 
 function ensureValid(sourceType, evidenceTier) {
   if (!PROVENANCE_SOURCE_TYPES.includes(sourceType)) {
@@ -130,8 +171,28 @@ function supersedePrior(store, trackId, field, newId) {
     .run(Number(newId), Number(trackId), field, Number(newId));
 }
 
-/** Writes a field value into the tracks table (or cover/lyrics helpers). */
-export function writeTrackField(store, trackId, field, value) {
+/** Writes a field value into the tracks table (or cover/lyrics/list helpers). */
+export function writeTrackField(store, trackId, field, value, provenanceId = null) {
+  if (field === 'credits') {
+    const list = normalizeCredits(value);
+    store.db.prepare('DELETE FROM track_credits WHERE track_id = ?').run(Number(trackId));
+    for (const entry of list) {
+      store.db
+        .prepare('INSERT INTO track_credits (track_id, person_name, person_key, person_mbid, role, source, confidence, provenance_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(Number(trackId), entry.personName, normalizePersonKey(entry.personName), entry.personMbid || null, entry.role, 'user_edit', 100, provenanceId, nowIso());
+    }
+    return;
+  }
+  if (field === 'samples') {
+    const list = normalizeSamples(value);
+    store.db.prepare('DELETE FROM track_samples WHERE track_id = ?').run(Number(trackId));
+    for (const entry of list) {
+      store.db
+        .prepare('INSERT INTO track_samples (track_id, sampled_title, sampled_artist, sampled_year, source, confidence, provenance_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(Number(trackId), entry.sampledTitle, entry.sampledArtist, entry.sampledYear, 'user_edit', 100, provenanceId, nowIso());
+    }
+    return;
+  }
   if (LEGACY_FIELDS.includes(field)) {
     if (field === 'trackNumber' || field === 'discNumber') {
       if (value != null && !Number.isInteger(Number(value))) return;
@@ -159,6 +220,18 @@ export function writeTrackField(store, trackId, field, value) {
 export function readTrackFieldValue(store, trackId, field) {
   const row = store.db.prepare('SELECT * FROM tracks WHERE id = ?').get(Number(trackId));
   if (!row) return null;
+  if (field === 'credits') {
+    return store.db
+      .prepare('SELECT person_name, role, person_mbid FROM track_credits WHERE track_id = ? ORDER BY id')
+      .all(Number(trackId))
+      .map((entry) => ({ personName: entry.person_name, role: entry.role, personMbid: entry.person_mbid || null }));
+  }
+  if (field === 'samples') {
+    return store.db
+      .prepare('SELECT sampled_title, sampled_artist, sampled_year FROM track_samples WHERE track_id = ? ORDER BY id')
+      .all(Number(trackId))
+      .map((entry) => ({ sampledTitle: entry.sampled_title, sampledArtist: entry.sampled_artist, sampledYear: entry.sampled_year == null ? null : Number(entry.sampled_year) }));
+  }
   if (LEGACY_FIELDS.includes(field)) {
     const map = { albumArtist: row.album_artist, trackNumber: row.track_number, discNumber: row.disc_number };
     return map[field] !== undefined ? map[field] : row[field] ?? null;
@@ -200,7 +273,7 @@ export function applyFieldWithProvenance(store, trackId, entry) {
       note: entry.note || null,
     });
     supersedePrior(store, trackId, field, provenanceId);
-    writeTrackField(store, trackId, field, entry.value);
+    writeTrackField(store, trackId, field, entry.value, provenanceId);
     for (const rejected of entry.rejected || []) {
       recordRejected(store, {
         trackId,
@@ -333,7 +406,7 @@ export function revertField(store, trackId, field) {
       note: 'field reverted',
     });
     if (previous) store.db.prepare('UPDATE metadata_provenance SET superseded_by = ? WHERE id = ?').run(newId, previous.id);
-    writeTrackField(store, trackId, field, restoredValue);
+    writeTrackField(store, trackId, field, restoredValue, newId);
     store.addUndoEntry({
       batchId: `revert-${randomId(6)}`,
       trackId,
@@ -344,6 +417,95 @@ export function revertField(store, trackId, field) {
     });
   });
   return { field, value: restoredValue, provenanceId: newId, previous: previous ? { value: previous.value, sourceType: previous.sourceType } : null };
+}
+
+/**
+ * Adds autofilled credits (featured artists from titles, producer tags) with one
+ * provenance row for the credits list. Never runs when the user has edited credits.
+ */
+export function applyAutoCredits(store, trackId, entries, candidate, options = {}) {
+  const additions = normalizeCredits(entries);
+  if (additions.length === 0) return { applied: false, added: 0 };
+  if (userEditedFields(store, trackId).has('credits')) return { applied: false, skipped: 'user_edit_locked', added: 0 };
+  const existing = readTrackFieldValue(store, trackId, 'credits') || [];
+  const existingKeys = new Set(existing.map((item) => `${normalizePersonKey(item.personName)}|${item.role}`));
+  const fresh = additions.filter((item) => !existingKeys.has(`${normalizePersonKey(item.personName)}|${item.role}`));
+  if (fresh.length === 0) return { applied: false, added: 0 };
+  const next = [...existing, ...fresh];
+  const batchId = options.batchId || `enr-${randomId(6)}`;
+  let provenanceId = null;
+  store.transaction(() => {
+    provenanceId = recordProvenance(store, {
+      trackId,
+      field: 'credits',
+      value: next,
+      sourceType: candidate.sourceType,
+      sourceName: candidate.sourceName,
+      sourceUrl: candidate.sourceUrl || null,
+      evidenceTier: candidate.evidenceTier || 'structured',
+      confidence: options.confidence ?? candidate.confidence,
+      quote: candidate.quote,
+      retrievedAt: candidate.retrievedAt || nowIso(),
+      applied: true,
+      jobId: options.jobId ?? null,
+      note: options.note || 'credits from embedded text',
+    });
+    supersedePrior(store, trackId, 'credits', provenanceId);
+    for (const item of fresh) {
+      store.db
+        .prepare('INSERT INTO track_credits (track_id, person_name, person_key, person_mbid, role, source, confidence, provenance_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(Number(trackId), item.personName, normalizePersonKey(item.personName), item.personMbid || null, item.role, candidate.sourceType, options.confidence ?? candidate.confidence ?? null, provenanceId, nowIso());
+    }
+    for (const item of existing) {
+      store.db
+        .prepare('UPDATE track_credits SET provenance_id = COALESCE(provenance_id, ?) WHERE track_id = ? AND person_key = ? AND role = ?')
+        .run(provenanceId, Number(trackId), normalizePersonKey(item.personName), item.role);
+    }
+    store.addUndoEntry({
+      batchId,
+      trackId,
+      backupPath: null,
+      prior: { fields: { credits: existing }, source: 'enrichment-field' },
+      after: { fields: { credits: next }, source: 'enrichment-field', provenanceId },
+      source: 'enrichment',
+    });
+  });
+  return { applied: true, added: fresh.length, provenanceId };
+}
+
+/** User edit of the credits or samples list: user tier, supersedes the previous provenance row, undo row kept. */
+export function recordUserListEdit(store, trackId, field, value, options = {}) {
+  if (!LIST_FIELDS.includes(field)) throw new AppError('invalid_field', `Not a list field: ${field}`, { status: 400 });
+  const normalised = field === 'credits' ? normalizeCredits(value) : normalizeSamples(value);
+  const before = readTrackFieldValue(store, trackId, field) || [];
+  let provenanceId = null;
+  store.transaction(() => {
+    provenanceId = recordProvenance(store, {
+      trackId,
+      field,
+      value: normalised,
+      sourceType: 'user_edit',
+      sourceName: options.sourceName || 'Manual edit in Galaxy',
+      sourceUrl: null,
+      evidenceTier: 'user',
+      confidence: 100,
+      quote: null,
+      retrievedAt: nowIso(),
+      applied: true,
+      note: options.note || (field === 'credits' ? 'credits edited by user' : 'samples edited by user'),
+    });
+    supersedePrior(store, trackId, field, provenanceId);
+    writeTrackField(store, trackId, field, normalised, provenanceId);
+    store.addUndoEntry({
+      batchId: options.batchId || `edit-${randomId(6)}`,
+      trackId,
+      backupPath: null,
+      prior: { fields: { [field]: before }, source: 'user-list-edit' },
+      after: { fields: { [field]: normalised }, source: 'user-list-edit', provenanceId },
+      source: options.source || 'edit',
+    });
+  });
+  return { field, value: normalised, provenanceId };
 }
 
 /** Builds the explain drawer payload for one track. */

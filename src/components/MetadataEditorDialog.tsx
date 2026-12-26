@@ -7,6 +7,8 @@ import {
   ImagePlus,
   Info,
   LoaderCircle,
+  Pencil,
+  Plus,
   RotateCcw,
   Search,
   Sparkles,
@@ -38,6 +40,31 @@ interface CoverState {
 
 const EMPTY_FORM: FormState = { title: '', artist: '', album: '', trackNumber: '', year: '', genre: '' };
 const EMPTY_COVER: CoverState = { previewUrl: null, payload: null, remove: false };
+const CREDIT_ROLES = ['primary_artist', 'featured_artist', 'producer', 'co_producer', 'writer', 'composer', 'arranger', 'mixer', 'mastering', 'engineer', 'sample_source_artist', 'performer'];
+
+function roleLabel(role: string): string {
+  return role.replace(/_/g, ' ');
+}
+
+function formatExplainValue(value: unknown): string {
+  if (value == null || value === '') return 'Not set';
+  if (Array.isArray(value)) {
+    if (value.length === 0) return 'None';
+    return value
+      .map((entry, index) => {
+        if (entry && typeof entry === 'object') {
+          const item = entry as Record<string, unknown>;
+          if ('personName' in item) return `${index + 1}. ${String(item.personName)} (${roleLabel(String(item.role || ''))})`;
+          if ('sampledTitle' in item || 'sampledArtist' in item) {
+            return `${index + 1}. ${String(item.sampledTitle || 'Unknown title')} / ${String(item.sampledArtist || 'Unknown artist')}${item.sampledYear ? ` (${item.sampledYear})` : ' / year unknown'}`;
+          }
+        }
+        return `${index + 1}. ${String(entry)}`;
+      })
+      .join('\n');
+  }
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
 
 function mimeForFile(file: File): string | null {
   const type = (file.type || '').toLowerCase();
@@ -81,6 +108,8 @@ export function MetadataEditorDialog() {
     retry: false,
   });
   const [explainField, setExplainField] = useState<string | null>(null);
+  const [creditDraft, setCreditDraft] = useState<{ id: number | null; personName: string; role: string } | null>(null);
+  const [sampleDraft, setSampleDraft] = useState<{ id: number | null; sampledTitle: string; sampledArtist: string; sampledYear: string } | null>(null);
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [cover, setCover] = useState<CoverState>(EMPTY_COVER);
@@ -110,6 +139,8 @@ export function MetadataEditorDialog() {
     setLookupError(null);
     setUsingCandidate(null);
     setExplainField(null);
+    setCreditDraft(null);
+    setSampleDraft(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editorTrackId, track?.id]);
 
@@ -147,6 +178,38 @@ export function MetadataEditorDialog() {
       showToast(label, summary.error ? 'error' : summary.degraded ? 'info' : 'success');
     },
     onError: (err: unknown) => setError(describeError(err, 'Enrichment could not run for this track. Try again.')),
+  });
+
+  const listEditMutation = useMutation({
+    mutationFn: async (input: { trackId: number; kind: 'credit' | 'sample'; action: 'save' | 'delete'; id?: number; personName?: string; role?: string; sampledTitle?: string; sampledArtist?: string; sampledYear?: number | null }) => {
+      if (input.kind === 'credit') {
+        if (input.action === 'delete') return api.deleteCredit(input.trackId, input.id as number);
+        return api.saveCredit(input.trackId, { ...(input.id != null ? { creditId: input.id } : {}), personName: input.personName || '', role: input.role || '' });
+      }
+      if (input.action === 'delete') return api.deleteSample(input.trackId, input.id as number);
+      return api.saveSample(input.trackId, {
+        ...(input.id != null ? { sampleId: input.id } : {}),
+        sampledTitle: input.sampledTitle || '',
+        sampledArtist: input.sampledArtist || '',
+        sampledYear: input.sampledYear ?? null,
+      });
+    },
+    onSuccess: (_result, input) => {
+      setCreditDraft(null);
+      setSampleDraft(null);
+      refreshKnowledge(input.trackId);
+      showToast(
+        input.kind === 'credit'
+          ? input.action === 'delete'
+            ? 'Credit removed. Your edit is saved with user-tier provenance.'
+            : 'Credit saved with user-tier provenance.'
+          : input.action === 'delete'
+            ? 'Sample removed. Your edit is saved with user-tier provenance.'
+            : 'Sample saved with user-tier provenance.',
+        'success',
+      );
+    },
+    onError: (err: unknown) => setError(describeError(err, 'That credit or sample could not be saved. Try again.')),
   });
 
   const revertMutation = useMutation({
@@ -207,6 +270,43 @@ export function MetadataEditorDialog() {
   if (editorTrackId === null) return null;
 
   const update = (key: keyof FormState, value: string) => setForm((current) => ({ ...current, [key]: value }));
+
+  const saveCreditDraft = () => {
+    if (!track || !creditDraft) return;
+    if (!creditDraft.personName.trim()) {
+      setError('Add a name for this credit.');
+      return;
+    }
+    setError(null);
+    listEditMutation.mutate({ trackId: track.id, kind: 'credit', action: 'save', id: creditDraft.id ?? undefined, personName: creditDraft.personName.trim(), role: creditDraft.role });
+  };
+
+  const saveSampleDraft = () => {
+    if (!track || !sampleDraft) return;
+    if (!sampleDraft.sampledTitle.trim() && !sampleDraft.sampledArtist.trim()) {
+      setError('Add a title or an artist for this sample.');
+      return;
+    }
+    let sampledYear: number | null = null;
+    if (sampleDraft.sampledYear.trim() !== '') {
+      const year = Number(sampleDraft.sampledYear);
+      if (!Number.isInteger(year) || year < 1900 || year > 2100) {
+        setError('Sample year must be a four-digit year between 1900 and 2100, or left blank.');
+        return;
+      }
+      sampledYear = year;
+    }
+    setError(null);
+    listEditMutation.mutate({
+      trackId: track.id,
+      kind: 'sample',
+      action: 'save',
+      id: sampleDraft.id ?? undefined,
+      sampledTitle: sampleDraft.sampledTitle.trim(),
+      sampledArtist: sampleDraft.sampledArtist.trim(),
+      sampledYear,
+    });
+  };
 
   const explainFields = explain.data?.fields ?? [];
   const activeExplain: ExplainField | undefined = explainField ? explainFields.find((entry) => entry.field === explainField) : undefined;
@@ -616,11 +716,26 @@ export function MetadataEditorDialog() {
               <div className="mt-3 grid gap-4 sm:grid-cols-2">
                 <div data-testid="extra-dates">
                   <h4 className="label !mb-1">Dates</h4>
-                  <p className="text-[12px] leading-relaxed text-glow">
-                    {extra.data.dates.recorded || extra.data.dates.leaked || extra.data.dates.released || extra.data.dates.uploaded
-                      ? 'Dates are listed with their source in provenance below.'
-                      : 'No recorded, leaked, released or uploaded dates yet. The year field stays the display year.'}
-                  </p>
+                  {(['released', 'leaked', 'recorded', 'uploaded'] as const).some((key) => extra.data.dates[key]) ? (
+                    <ul className="flex flex-col gap-1 text-[12px] leading-relaxed">
+                      {(['released', 'leaked', 'recorded', 'uploaded'] as const)
+                        .filter((key) => extra.data.dates[key])
+                        .map((key) => (
+                          <li key={key} className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-glow">{key}</span>
+                            <span className="font-mono text-ink">{extra.data.dates[key]}</span>
+                            {explainFields.some((entry) => entry.field === `${key}_date`) ? (
+                              <button type="button" className="btn btn-ghost btn-sm !px-2 !py-0.5 text-[11px]" onClick={() => setExplainField(`${key}_date`)} data-testid={`explain-date-${key}`}>
+                                Explain
+                              </button>
+                            ) : null}
+                          </li>
+                        ))}
+                    </ul>
+                  ) : (
+                    <p className="text-[12px] leading-relaxed text-glow">No recorded, leaked, released or uploaded dates yet. The year field stays the display year.</p>
+                  )}
+                  {extra.data.displayYear != null ? <p className="mt-1 text-[12px] text-glow">Display year: {extra.data.displayYear}</p> : null}
                 </div>
                 <div data-testid="extra-version">
                   <h4 className="label !mb-1">Version and era</h4>
@@ -630,13 +745,179 @@ export function MetadataEditorDialog() {
                       : `Version: ${extra.data.identity.versionType}. Status: ${extra.data.identity.releaseStatus}.${extra.data.identity.era ? ` Era: ${extra.data.identity.era}.` : ''}`}
                   </p>
                 </div>
-                <div data-testid="extra-credits">
-                  <h4 className="label !mb-1">Credits and samples</h4>
-                  <p className="text-[12px] leading-relaxed text-glow">
-                    {extra.data.credits.length === 0 && extra.data.samples.length === 0
-                      ? 'No credits or samples yet. Unknown credits stay unknown.'
-                      : `${extra.data.credits.length} credits and ${extra.data.samples.length} samples recorded.`}
-                  </p>
+                <div data-testid="extra-credits" className="sm:col-span-2">
+                  <h4 className="label !mb-2">Credits and samples</h4>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div data-testid="credits-section">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h5 className="text-[12px] font-semibold text-ink">Credits</h5>
+                        <div className="flex flex-wrap gap-1.5">
+                          {explainFields.some((entry) => entry.field === 'credits') ? (
+                            <>
+                              <button type="button" className="btn btn-ghost btn-sm !px-2 !py-0.5 text-[11px]" onClick={() => setExplainField('credits')} data-testid="credits-explain">
+                                <Info size={12} aria-hidden="true" /> Explain
+                              </button>
+                              <button type="button" className="btn btn-ghost btn-sm !px-2 !py-0.5 text-[11px]" onClick={() => track && revertMutation.mutate({ trackId: track.id, field: 'credits' })} disabled={revertMutation.isPending} data-testid="credits-revert">
+                                <RotateCcw size={12} aria-hidden="true" /> Revert credits
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                      {extra.data.credits.length === 0 && !creditDraft ? (
+                        <p className="mt-1.5 text-[12px] leading-relaxed text-glow" data-testid="credits-empty">
+                          No credits recorded yet. Unknown credits stay unknown.
+                        </p>
+                      ) : (
+                        <ul className="mt-1.5 flex flex-col gap-1.5" data-testid="credits-list">
+                          {extra.data.credits.map((credit) => (
+                            <li key={credit.id} className="rounded-[8px] border border-line bg-surface px-2.5 py-2 text-[12px]" data-testid={`credit-row-${credit.id}`}>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="truncate font-semibold text-ink">{credit.personName}</div>
+                                  <div className="font-mono text-glow">{roleLabel(credit.role)}</div>
+                                </div>
+                                <div className="flex gap-1">
+                                  <button type="button" className="btn btn-ghost btn-sm !px-2 !py-0.5" aria-label={`Edit credit ${credit.personName}`} onClick={() => setCreditDraft({ id: credit.id, personName: credit.personName || '', role: credit.role })} data-testid={`credit-edit-${credit.id}`}>
+                                    <Pencil size={12} aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm !px-2 !py-0.5"
+                                    aria-label={`Remove credit ${credit.personName}`}
+                                    onClick={() => track && listEditMutation.mutate({ trackId: track.id, kind: 'credit', action: 'delete', id: credit.id })}
+                                    disabled={listEditMutation.isPending}
+                                    data-testid={`credit-remove-${credit.id}`}
+                                  >
+                                    <Trash2 size={12} aria-hidden="true" />
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="mt-1 font-mono text-[11px] text-glow" data-testid={`credit-source-${credit.id}`}>
+                                Source: {credit.source || 'unknown'}
+                                {credit.confidence != null ? ` / confidence ${credit.confidence}` : ''}
+                                {credit.provenanceId ? ` / provenance #${credit.provenanceId}` : ' / no provenance row'}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {creditDraft ? (
+                        <div className="mt-2 rounded-[8px] border border-line bg-ground p-2.5" data-testid="credit-form">
+                          <label className="label !mb-1" htmlFor="credit-role">Role</label>
+                          <select id="credit-role" className="field" value={creditDraft.role} onChange={(event) => setCreditDraft((current) => (current ? { ...current, role: event.target.value } : current))} data-testid="credit-role">
+                            {CREDIT_ROLES.map((role) => (
+                              <option key={role} value={role}>
+                                {roleLabel(role)}
+                              </option>
+                            ))}
+                          </select>
+                          <label className="label mt-2 !mb-1" htmlFor="credit-name">Name</label>
+                          <input id="credit-name" className="field" value={creditDraft.personName} maxLength={200} autoComplete="off" onChange={(event) => setCreditDraft((current) => (current ? { ...current, personName: event.target.value } : current))} placeholder="Person or group" data-testid="credit-name" />
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            <button type="button" className="btn btn-primary btn-sm" onClick={saveCreditDraft} disabled={listEditMutation.isPending} data-testid="credit-save">
+                              {listEditMutation.isPending ? <LoaderCircle size={13} className="spin" aria-hidden="true" /> : null}
+                              Save credit
+                            </button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCreditDraft(null)} disabled={listEditMutation.isPending} data-testid="credit-cancel">
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button type="button" className="btn btn-secondary btn-sm mt-2" onClick={() => setCreditDraft({ id: null, personName: '', role: 'producer' })} data-testid="credit-add">
+                          <Plus size={13} aria-hidden="true" /> Add credit
+                        </button>
+                      )}
+                    </div>
+
+                    <div data-testid="samples-section">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h5 className="text-[12px] font-semibold text-ink">Samples</h5>
+                        <div className="flex flex-wrap gap-1.5">
+                          {explainFields.some((entry) => entry.field === 'samples') ? (
+                            <>
+                              <button type="button" className="btn btn-ghost btn-sm !px-2 !py-0.5 text-[11px]" onClick={() => setExplainField('samples')} data-testid="samples-explain">
+                                <Info size={12} aria-hidden="true" /> Explain
+                              </button>
+                              <button type="button" className="btn btn-ghost btn-sm !px-2 !py-0.5 text-[11px]" onClick={() => track && revertMutation.mutate({ trackId: track.id, field: 'samples' })} disabled={revertMutation.isPending} data-testid="samples-revert">
+                                <RotateCcw size={12} aria-hidden="true" /> Revert samples
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                      {extra.data.samples.length === 0 && !sampleDraft ? (
+                        <p className="mt-1.5 text-[12px] leading-relaxed text-glow" data-testid="samples-empty">
+                          No samples recorded yet. Unknown samples stay unknown.
+                        </p>
+                      ) : (
+                        <ul className="mt-1.5 flex flex-col gap-1.5" data-testid="samples-list">
+                          {extra.data.samples.map((sample) => (
+                            <li key={sample.id} className="rounded-[8px] border border-line bg-surface px-2.5 py-2 text-[12px]" data-testid={`sample-row-${sample.id}`}>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="truncate font-semibold text-ink">{sample.sampledTitle || 'Unknown title'}</div>
+                                  <div className="truncate text-glow">
+                                    {sample.sampledArtist || 'Unknown artist'} / {sample.sampledYear != null ? sample.sampledYear : 'year unknown'}
+                                  </div>
+                                </div>
+                                <div className="flex gap-1">
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm !px-2 !py-0.5"
+                                    aria-label={`Edit sample ${sample.sampledTitle || 'Unknown title'}`}
+                                    onClick={() => setSampleDraft({ id: sample.id, sampledTitle: sample.sampledTitle || '', sampledArtist: sample.sampledArtist || '', sampledYear: sample.sampledYear != null ? String(sample.sampledYear) : '' })}
+                                    data-testid={`sample-edit-${sample.id}`}
+                                  >
+                                    <Pencil size={12} aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm !px-2 !py-0.5"
+                                    aria-label={`Remove sample ${sample.sampledTitle || 'Unknown title'}`}
+                                    onClick={() => track && listEditMutation.mutate({ trackId: track.id, kind: 'sample', action: 'delete', id: sample.id })}
+                                    disabled={listEditMutation.isPending}
+                                    data-testid={`sample-remove-${sample.id}`}
+                                  >
+                                    <Trash2 size={12} aria-hidden="true" />
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="mt-1 font-mono text-[11px] text-glow" data-testid={`sample-source-${sample.id}`}>
+                                Source: {sample.source || 'unknown'}
+                                {sample.confidence != null ? ` / confidence ${sample.confidence}` : ''}
+                                {sample.provenanceId ? ` / provenance #${sample.provenanceId}` : ' / no provenance row'}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {sampleDraft ? (
+                        <div className="mt-2 rounded-[8px] border border-line bg-ground p-2.5" data-testid="sample-form">
+                          <label className="label !mb-1" htmlFor="sample-title">Sampled title</label>
+                          <input id="sample-title" className="field" value={sampleDraft.sampledTitle} maxLength={240} autoComplete="off" onChange={(event) => setSampleDraft((current) => (current ? { ...current, sampledTitle: event.target.value } : current))} placeholder="Title of the sampled song" data-testid="sample-title" />
+                          <label className="label mt-2 !mb-1" htmlFor="sample-artist">Sampled artist</label>
+                          <input id="sample-artist" className="field" value={sampleDraft.sampledArtist} maxLength={240} autoComplete="off" onChange={(event) => setSampleDraft((current) => (current ? { ...current, sampledArtist: event.target.value } : current))} placeholder="Artist of the sampled song" data-testid="sample-artist" />
+                          <label className="label mt-2 !mb-1" htmlFor="sample-year">Sampled year (optional)</label>
+                          <input id="sample-year" className="field" value={sampleDraft.sampledYear} inputMode="numeric" autoComplete="off" onChange={(event) => setSampleDraft((current) => (current ? { ...current, sampledYear: event.target.value } : current))} placeholder="Leave blank if unknown" data-testid="sample-year" />
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            <button type="button" className="btn btn-primary btn-sm" onClick={saveSampleDraft} disabled={listEditMutation.isPending} data-testid="sample-save">
+                              {listEditMutation.isPending ? <LoaderCircle size={13} className="spin" aria-hidden="true" /> : null}
+                              Save sample
+                            </button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSampleDraft(null)} disabled={listEditMutation.isPending} data-testid="sample-cancel">
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button type="button" className="btn btn-secondary btn-sm mt-2" onClick={() => setSampleDraft({ id: null, sampledTitle: '', sampledArtist: '', sampledYear: '' })} data-testid="sample-add">
+                          <Plus size={13} aria-hidden="true" /> Add sample
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
                 <div data-testid="extra-musical">
                   <h4 className="label !mb-1">Musical attributes</h4>
@@ -691,8 +972,8 @@ export function MetadataEditorDialog() {
                 <div className="mt-4 flex flex-col gap-4 text-[14px]">
                   <div>
                     <div className="label !mb-1">Current value</div>
-                    <div className="break-words font-mono text-[16px] text-ink" data-testid="explain-value">
-                      {activeExplain.value == null || activeExplain.value === '' ? 'Not set' : typeof activeExplain.value === 'object' ? JSON.stringify(activeExplain.value) : String(activeExplain.value)}
+                    <div className="break-words whitespace-pre-line font-mono text-[16px] text-ink" data-testid="explain-value">
+                      {formatExplainValue(activeExplain.value)}
                     </div>
                     <div className="mt-1 font-mono text-[12px] text-glow" data-testid="explain-tier">
                       Tier: {activeExplain.tier || 'none'}

@@ -130,6 +130,30 @@ Record: PASS/FAIL, date, tester, evidence file paths.
 
 Record: PASS/FAIL, date, tester, ports used.
 
+## 7.5 Live-source pass capture (Slice 2, read-only public APIs)
+
+Goal: repeat the same bounded live run on Windows and attach the output. Windows stays the target proof.
+
+Limits (same as the Linux run): read-only public APIs only (MusicBrainz, Cover Art Archive, LRCLIB), at most 25 fixture tracks, no audio downloads, no credentials, no spend. The script waits at least 1100 ms between HTTP requests. It stores counts, field names and call results only. It never stores or prints lyric text.
+
+1. Open PowerShell in the repo root on the Windows machine.
+2. Clear the offline gate for this run only:
+   `Remove-Item Env:GALAXY_OFFLINE -ErrorAction SilentlyContinue`
+3. Run the bounded pass:
+   `node scripts\eval-live.mjs`
+4. Read the console summary. It prints one line per service: attempted, ok, 404, HTTP errors, network errors, plus applied fields and missing provenance rows. Exit code 0 means the pass completed or degraded with exact errors. Exit code 2 means blocked: no endpoint responded.
+5. Open `docs\EVAL-MOAT-SPRINT-LIVE.json` and `docs\EVAL-MOAT-SPRINT.md` (section between `LIVE-PASS:START` and `LIVE-PASS:END`). Confirm:
+   - `date`, `trackCount` (25 or fewer), `outcome` (`completed`, `completed_with_errors`, `degraded` or `blocked`), and `elapsedMs` are present.
+   - `endpoints` lists MusicBrainz, Cover Art Archive and LRCLIB.
+   - `services` shows counts per endpoint and `errors` lists the exact HTTP or network error if one happened.
+   - `provenance.missingCount` is 0, or the missing rows are listed.
+   - No lyric text appears anywhere in either file. Search for a known lyric line and confirm no hit.
+6. Start the app, open Settings, scroll to Enrichment. Confirm the `Live-source pass` box shows the date, track count, endpoints and outcome from the JSON file.
+7. If MusicBrainz returns HTTP 503 on some calls, that is a normal public-API rate limit on a shared address. Record the exact count and do not retry in a loop.
+8. Run `git status` and attach the changed evidence files. Do not paste lyric text into the report or screenshots.
+
+Record: PASS/FAIL per endpoint, date, tester, Windows version, outcome value, exact errors, and the attached JSON path.
+
 ## 8. Bit-perfect (not claimed)
 
 No item here is required for this sprint. Do not claim bit-perfect audio in any demo. A future Windows WASAPI exclusive spike needs its own report.

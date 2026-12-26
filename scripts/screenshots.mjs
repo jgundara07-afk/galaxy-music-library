@@ -251,6 +251,13 @@ async function capturePopulated(context, baseUrl, label) {
   await page.waitForSelector('[data-testid="metadata-dialog"]');
   await page.waitForSelector('[data-testid="completeness-score"]', { timeout: 10000 });
   await page.locator('[data-testid="metadata-extra"]').scrollIntoViewIfNeeded();
+  // Credits and samples panel with user provenance.
+  await page.waitForSelector('[data-testid="credits-list"]', { timeout: 10000 });
+  await page.locator('[data-testid="extra-credits"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await page.evaluate((offset) => window.scrollBy(0, -offset), isMobile ? 156 : 10);
+  await page.waitForTimeout(450);
+  await shot(page, `${label}-credits-samples`);
+  await page.locator('[data-testid="explain-field-leaked_date"]').scrollIntoViewIfNeeded();
   await page.waitForSelector('[data-testid="explain-field-leaked_date"]', { timeout: 10000 });
   await page.locator('[data-testid="explain-field-leaked_date"]').click();
   await page.waitForSelector('[data-testid="explain-drawer"]');
@@ -489,21 +496,30 @@ async function main() {
     note: 'display year cache from dates',
   });
 
-  // Review queue citation example: a low-confidence genre candidate with its official source.
+  // Credits and samples for the track detail panel, written through the same API the UI uses.
+  const creditsAdded = await api.post(`/api/tracks/${afterglow.id}/credits`, { personName: 'Nova Sound', role: 'producer' });
+  assert.equal(creditsAdded.status, 200);
+  const creditsFeatured = await api.post(`/api/tracks/${afterglow.id}/credits`, { personName: 'Sol Reyes', role: 'featured_artist' });
+  assert.equal(creditsFeatured.status, 200);
+  const sampleAdded = await api.post(`/api/tracks/${afterglow.id}/samples`, { sampledTitle: 'Glass Hours', sampledArtist: 'Nova Vale', sampledYear: 2021 });
+  assert.equal(sampleAdded.status, 200);
+
+  // Review queue citation example: a low-confidence genre candidate with its official source (differs from the current tag).
+  const saltAir = trackByTitle('Salt Air');
   app.store.createReview({
-    trackId: trackByTitle('Salt Air').id,
+    trackId: saltAir.id,
     kind: 'enrichment',
     confidence: 80,
-    current: { genre: trackByTitle('Salt Air').genre },
-    candidate: { genre: 'Dream Pop' },
+    current: { genre: saltAir.genre },
+    candidate: { genre: 'Shoegaze' },
     candidates: [
       {
         field: 'genre',
-        value: 'Dream Pop',
+        value: 'Shoegaze',
         source: 'MusicBrainz',
         sourceType: 'musicbrainz',
         url: 'https://musicbrainz.org/release-group/shot-rg-salt-air',
-        quote: 'Genres: Dream Pop, Shoegaze',
+        quote: 'Genres: Shoegaze, Dream Pop',
         evidenceTier: 'structured',
         confidence: 80,
         retrievedAt,

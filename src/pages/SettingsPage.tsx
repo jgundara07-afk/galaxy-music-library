@@ -454,6 +454,23 @@ export function SettingsPage() {
               </span>
             ) : null}
           </div>
+          {enrichment.data?.livePass ? (
+            <div className="mt-3 rounded-[8px] border border-line bg-ground px-3 py-2 text-[12px] leading-relaxed" data-testid="enrichment-live-pass">
+              <span className="font-mono text-glow">Live-source pass</span>{' '}
+              <span className="text-ink">
+                {enrichment.data.livePass.date || 'undated'} / {enrichment.data.livePass.trackCount ?? 0} fixture tracks / {enrichment.data.livePass.endpoints.join(', ') || 'no endpoints recorded'} / outcome: {enrichment.data.livePass.outcome || 'unknown'}
+              </span>
+              {enrichment.data.livePass.errors.length > 0 ? (
+                <div className="mt-1 font-mono text-[11px] text-glow" data-testid="enrichment-live-pass-errors">
+                  Degraded: {enrichment.data.livePass.errors.join(' ; ')}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <p className="mt-3 text-[12px] leading-relaxed text-glow" data-testid="enrichment-live-pass-empty">
+              No live-source pass recorded yet. The app works offline with deterministic rules only.
+            </p>
+          )}
           {enrichment.data && enrichment.data.recentJobs.length > 0 ? (
             <ul className="mt-3 flex flex-col gap-1 font-mono text-[12px] text-glow" data-testid="enrichment-jobs">
               {enrichment.data.recentJobs.slice(0, 5).map((job) => (

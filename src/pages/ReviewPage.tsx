@@ -10,7 +10,7 @@ import { Artwork } from '../components/Artwork';
 import { BatchEditorDialog } from '../components/BatchEditorDialog';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 
-const FIELD_ORDER: Array<{ key: keyof TrackEditFields; label: string }> = [
+const FIELD_ORDER: Array<{ key: string; label: string }> = [
   { key: 'title', label: 'Title' },
   { key: 'artist', label: 'Artist' },
   { key: 'albumArtist', label: 'Album artist' },
@@ -19,6 +19,15 @@ const FIELD_ORDER: Array<{ key: keyof TrackEditFields; label: string }> = [
   { key: 'discNumber', label: 'Disc no.' },
   { key: 'year', label: 'Year' },
   { key: 'genre', label: 'Genre' },
+  { key: 'release_status', label: 'Release status' },
+  { key: 'version_type', label: 'Version' },
+  { key: 'era', label: 'Era' },
+  { key: 'explicit', label: 'Explicit' },
+  { key: 'recorded_date', label: 'Recorded date' },
+  { key: 'leaked_date', label: 'Leaked date' },
+  { key: 'released_date', label: 'Released date' },
+  { key: 'uploaded_date', label: 'Uploaded date' },
+  { key: 'language', label: 'Language' },
 ];
 
 function describeError(error: unknown, fallback: string): string {
@@ -31,7 +40,7 @@ function showValue(value: string | number | null | undefined): string {
   return String(value);
 }
 
-function trackValue(track: Track | undefined, key: keyof TrackEditFields): string | number | null {
+function trackValue(track: Track | undefined, key: string): string | number | null {
   if (!track) return null;
   switch (key) {
     case 'title':
@@ -56,16 +65,27 @@ function trackValue(track: Track | undefined, key: keyof TrackEditFields): strin
 }
 
 function ReviewDiff({ review, track }: { review: MetadataReview; track?: Track }) {
-  const rows = FIELD_ORDER.filter(({ key }) => review.candidate[key] !== undefined)
+  const currentValues = review.current as Record<string, unknown>;
+  const candidateValues = review.candidate as Record<string, unknown>;
+  const rows = FIELD_ORDER.filter(({ key }) => candidateValues[key] !== undefined)
     .map(({ key, label }) => {
-      const from = review.current[key] !== undefined && review.current[key] !== null && review.current[key] !== '' ? review.current[key] : trackValue(track, key);
-      const to = review.candidate[key];
+      const from = currentValues[key] !== undefined && currentValues[key] !== null && currentValues[key] !== '' ? (currentValues[key] as string | number) : trackValue(track, key);
+      const to = candidateValues[key] as string | number | null | undefined;
       if ((to ?? null) === (from ?? null)) return null;
       return { key, label, from, to };
     })
     .filter(Boolean) as Array<{ key: string; label: string; from: string | number | null | undefined; to: string | number | null | undefined }>;
   if (rows.length === 0) {
-    return <p className="mt-2 text-[12px] text-glow">No field changes. Accept to confirm the current tags are right.</p>;
+    const conflict = review.kind === 'enrichment-date-conflict';
+    return (
+      <p className="mt-2 text-[12px] text-glow">
+        {conflict
+          ? 'Sources disagree on this value. Nothing is chosen here. Reject to keep the current value, or Edit to set it yourself.'
+          : review.kind === 'enrichment'
+            ? 'Review the citations below. Accept to confirm, or Edit to change the fields yourself.'
+            : 'No field changes. Accept to confirm the current tags are right.'}
+      </p>
+    );
   }
   return (
     <dl className="mt-2 grid gap-x-4 gap-y-1 text-[14px] sm:grid-cols-[140px_minmax(0,1fr)]">

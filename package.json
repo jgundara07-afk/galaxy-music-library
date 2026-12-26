@@ -17,6 +17,7 @@
     "fixtures": "node scripts/generate-fixtures.mjs",
     "doctor": "node server/doctor.mjs",
     "eval": "node scripts/eval-moat.mjs",
+    "eval:live": "node scripts/eval-live.mjs",
     "db:rollback": "node scripts/rollback-db.mjs",
     "prepare:runtime": "node scripts/prepare-runtime.mjs",
     "tauri": "tauri",
