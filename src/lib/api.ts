@@ -31,6 +31,9 @@ import type {
   MetadataSavePayload,
   Playlist,
   SearchData,
+  SearchAddResponse,
+  SearchWishlistEntry,
+  SearchWishlistResponse,
   SettingsData,
   SmartViewsData,
   StatsData,
@@ -123,6 +126,25 @@ function fileToBase64(file: Blob): Promise<string> {
 
 export const api = {
   library: () => request<LibraryData>('/api/library'),
+  searchAdd: (title: string, artist = '') => {
+    const params = new URLSearchParams({ title, artist });
+    return request<SearchAddResponse>(`/api/search/add?${params.toString()}`);
+  },
+  searchWishlist: () => request<SearchWishlistResponse>('/api/search/wishlist'),
+  addToSearchWishlist: (payload: {
+    title: string;
+    artist: string;
+    album?: string;
+    year?: number | null;
+    source: string;
+    sourceUrl: string;
+    rightsState: string;
+    rightsEvidence?: string | null;
+  }) =>
+    request<{ entry: SearchWishlistEntry; alreadyAdded: boolean; count: number; downloadClaim: false; wishlistOnly: true }>('/api/search/wishlist', {
+      method: 'POST',
+      body: payload,
+    }),
   search: (query: string, limit = 200) => {
     const params = new URLSearchParams({ q: query, limit: String(limit) });
     return request<SearchData>(`/api/search?${params.toString()}`);

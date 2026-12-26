@@ -15,3 +15,13 @@ createRoot(container).render(
     <App />
   </StrictMode>,
 );
+
+// Mobile PWA preview: register the app-shell service worker in production builds.
+// Install on a phone is not tested here; see docs and UI copy.
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      // The app still works without the service worker.
+    });
+  });
+}

@@ -447,7 +447,8 @@ select.field {
   z-index: 30;
   display: none;
   flex-direction: column;
-  padding: 28px 16px 24px;
+  padding: 28px 16px 20px;
+  overflow-y: auto;
   background-color: rgba(18, 14, 30, 0.82);
   border-right: 1px solid var(--color-line);
 }
@@ -1387,4 +1388,131 @@ select.field {
   .icon-btn:active:not(:disabled) {
     transform: none;
   }
+}
+
+/* ---------- Slice 6: rights badges, PWA preview, offline, prototype B ---------- */
+
+.rights-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.15;
+  white-space: normal;
+}
+.rights-badge-confirmed {
+  border-color: #2f6f55;
+  background-color: #123326;
+  color: #b7f4d7;
+}
+.rights-badge-unknown {
+  border-color: #7a5c20;
+  background-color: #2e2412;
+  color: #f4d69b;
+}
+.rights-badge-blocked {
+  border-color: var(--color-danger);
+  background-color: #3a1620;
+  color: var(--color-rose);
+}
+
+.offline-banner {
+  position: sticky;
+  top: 0;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background-color: #3a2a10;
+  border-bottom: 1px solid #7a5c20;
+  color: #f7e2b8;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+}
+@media (max-width: 1023px) {
+  .offline-banner {
+    position: relative;
+  }
+}
+
+.pwa-standalone-bar {
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 16px calc(10px + env(safe-area-inset-top, 0px));
+  padding-top: calc(10px + env(safe-area-inset-top, 0px));
+  background-color: var(--color-surface);
+  border-bottom: 1px solid var(--color-line);
+}
+@media (max-width: 1023px) {
+  .pwa-standalone-bar {
+    display: flex;
+  }
+}
+
+.prototype-banner {
+  margin: 0 0 0 var(--sidebar-width);
+  padding: 8px 40px;
+  background-color: #062d35;
+  border-bottom: 1px solid #147d8c;
+  color: #c9f4fb;
+  font-size: 12px;
+  line-height: 1.4;
+}
+@media (max-width: 1023px) {
+  .prototype-banner {
+    margin-left: 0;
+    padding: 8px 16px;
+  }
+}
+
+/* Prototype B palette: "Tidal Teal". Named palette and tokens live in docs/DESIGN.md.
+ * Prototype, not final. The default "Cosmic Plum" palette stays unchanged. */
+.design-prototype {
+  --color-ground: #08131a;
+  --color-surface: #0f2029;
+  --color-raised: #16323d;
+  --color-ink: #f1fbfb;
+  --color-soft: #9bb9bd;
+  --color-tyrian: #0f6f78;
+  --color-bright: #14b8a6;
+  --color-glow: #7dd3fc;
+  --color-line: #23434d;
+  --color-danger: #9f2f45;
+  --color-rose: #ffb4c0;
+  background-color: var(--color-ground);
+  color: var(--color-ink);
+}
+.design-prototype .sidebar {
+  background-color: rgba(8, 19, 26, 0.92);
+}
+.design-prototype .starfield {
+  opacity: 0.22;
+}
+.design-prototype .panel,
+.design-prototype .panel-raised {
+  border-radius: 18px;
+}
+.design-prototype .btn,
+.design-prototype .chip,
+.design-prototype .field {
+  border-radius: 10px;
+}
+.design-prototype .btn-primary {
+  background-color: var(--color-tyrian);
+  border-color: rgba(125, 211, 252, 0.45);
+}
+.design-prototype .btn-primary:hover:not(:disabled) {
+  background-color: #148a95;
+}
+.design-prototype .mobile-header {
+  background-color: var(--color-ground);
 }

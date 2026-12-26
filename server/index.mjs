@@ -21,6 +21,7 @@ import { CREDIT_ROLES } from './db.mjs';
 import { analyzeTrackQuality, analyzeTracks, LABEL_TEXT, SOURCE_CEILING_TEXT } from './quality.mjs';
 import { checkUpgradeMatch, computeStorageBudget, computeUpgradeQueue, listReplacements, replaceTrackAsset, undoReplacement, wishlistCsv } from './upgrade.mjs';
 import { researchInfo, runResearch, runResearchBatch } from './research.mjs';
+import { addSearchWishlist, listSearchWishlist, searchRightsSafe } from './searchAdd.mjs';
 import crypto from 'node:crypto';
 import { VaultWatcher, applyVaultMarkdown, generateVault, readVaultNote, syncVault, vaultStatus } from './vault.mjs';
 import {
@@ -806,6 +807,28 @@ export function createGalaxyServer(options = {}) {
     // Upgrade queue, wishlist export, careful replace flow and archive undo (Slice 3, spec 6.5).
     if (pathname === '/api/upgrade/queue' && method === 'GET') {
       sendJson(res, 200, computeUpgradeQueue(store));
+      return;
+    }
+    // Rights-safe search and add (Slice 6 item 1). Add writes a wishlist entry only.
+    if (pathname === '/api/search/add' && method === 'GET') {
+      const title = url.searchParams.get('title') || '';
+      const artist = url.searchParams.get('artist') || '';
+      const result = await searchRightsSafe(store, { title, artist }, {
+        ...(options.searchOptions || {}),
+        offline: options.searchOptions?.offline ?? Boolean(options.offline),
+      });
+      sendJson(res, 200, result);
+      return;
+    }
+    if (pathname === '/api/search/wishlist' && method === 'GET') {
+      const entries = listSearchWishlist(store);
+      sendJson(res, 200, { entries, count: entries.length, downloadClaim: false, wishlistOnly: true });
+      return;
+    }
+    if (pathname === '/api/search/wishlist' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = addSearchWishlist(store, body);
+      sendJson(res, result.alreadyAdded ? 200 : 201, { ...result, downloadClaim: false, wishlistOnly: true });
       return;
     }
     if (pathname === '/api/upgrade/wishlist.csv' && method === 'GET') {

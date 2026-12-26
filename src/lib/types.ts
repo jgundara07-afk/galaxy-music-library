@@ -882,3 +882,61 @@ export interface UndoReplaceResult {
   restoredArchivePath: string;
   audit: ReplacementAuditRow[];
 }
+
+export type SearchRightsState = 'confirmed_free' | 'unknown' | 'blocked';
+
+export interface SearchAddResult {
+  key: string;
+  recordingId: string | null;
+  title: string;
+  artist: string;
+  album: string;
+  year: number | null;
+  source: string;
+  sourceUrl: string;
+  rightsState: SearchRightsState;
+  rightsLabel: string;
+  rightsNote: string;
+  rightsEvidence: string | null;
+  canAdd: boolean;
+  blockedForAdd: boolean;
+  duplicate: boolean;
+  duplicateTrackId: number | null;
+  duplicateLabel: string | null;
+}
+
+export interface SearchAddResponse {
+  query: { title: string; artist: string };
+  source: string;
+  results: SearchAddResult[];
+  state: 'ok' | 'empty' | 'no_network';
+  cached: boolean;
+  network: boolean;
+  offline: boolean;
+  fixture: boolean;
+  message: string | null;
+}
+
+export interface SearchWishlistEntry {
+  id: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  year: number | null;
+  source: string;
+  sourceUrl: string;
+  rightsState: SearchRightsState;
+  rightsLabel: string;
+  rightsNote: string;
+  rightsEvidence: string | null;
+  downloadClaim: false;
+  wishlistOnly: true;
+  addedAt: string;
+}
+
+export interface SearchWishlistResponse {
+  entries: SearchWishlistEntry[];
+  count: number;
+  downloadClaim: false;
+  wishlistOnly: true;
+}

@@ -10,15 +10,18 @@ import {
   ListChecks,
   ListMusic,
   Menu,
+  Palette,
   Search,
   Settings,
   ShieldCheck,
   TrendingUp,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { api } from '../lib/api';
 import { LIBRARY_KEY, useLibrary, useStatsEvents } from '../lib/queries';
+import { useOnlineStatus, useStandaloneDisplay } from '../lib/pwa';
 import { executePlayerCommand, playerDebugSnapshot, usePlayerStore } from '../lib/playerStore';
 import { useUiStore } from '../lib/uiStore';
 import { MotionConfig } from 'motion/react';
@@ -62,7 +65,15 @@ const NAV_GROUPS: Array<{ label: string; items: NavEntry[] }> = [
   },
 ];
 
-function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+function NavLinks({
+  onNavigate,
+  designMode,
+  onToggleDesign,
+}: {
+  onNavigate?: () => void;
+  designMode: 'current' | 'prototype';
+  onToggleDesign: () => void;
+}) {
   return (
     <nav aria-label="Primary" className="flex flex-1 flex-col gap-6">
       {NAV_GROUPS.map((group) => (
@@ -90,6 +101,21 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           <Settings size={18} aria-hidden="true" />
           Settings
         </NavLink>
+        <button
+          type="button"
+          className="nav-item w-full text-left"
+          onClick={onToggleDesign}
+          aria-pressed={designMode === 'prototype'}
+          title="Prototype B visual direction. Prototype, not final."
+          data-testid="design-toggle"
+        >
+          <Palette size={18} aria-hidden="true" />
+          <span className="flex-1">Prototype B{designMode === 'prototype' ? ': on' : ''}</span>
+          <span className="badge badge-glow px-1.5 text-[10px]">not final</span>
+        </button>
+        <p className="px-3 text-[11px] leading-snug text-soft" data-testid="design-toggle-note">
+          Prototype, not final. The current design stays the default. Jatin picks later.
+        </p>
         <div className="rounded-[12px] border border-line bg-surface px-3 py-3">
           <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.08em] text-glow">
             <ShieldCheck size={15} aria-hidden="true" />
@@ -99,6 +125,9 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             Your files and listening history stay on this PC. No account and no cloud sync.
           </p>
         </div>
+        <p className="px-3 text-[11px] leading-snug text-soft" data-testid="pwa-preview-note">
+          Mobile preview: install on a phone is not tested here. Jatin can test install on his phone.
+        </p>
       </div>
     </nav>
   );
@@ -148,6 +177,26 @@ export function AppShell() {
   const location = useLocation();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [designMode, setDesignMode] = useState<'current' | 'prototype'>(() => {
+    try {
+      return window.localStorage.getItem('galaxy.design') === 'prototype' ? 'prototype' : 'current';
+    } catch {
+      return 'current';
+    }
+  });
+  const online = useOnlineStatus();
+  const standalone = useStandaloneDisplay();
+  const toggleDesign = () => {
+    setDesignMode((previous) => {
+      const next = previous === 'prototype' ? 'current' : 'prototype';
+      try {
+        window.localStorage.setItem('galaxy.design', next);
+      } catch {
+        // The toggle still works for this window.
+      }
+      return next;
+    });
+  };
 
   const queryClient = useQueryClient();
   const { data: library } = useLibrary();
@@ -405,12 +454,33 @@ export function AppShell() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen">
+      <div
+        className={clsx('min-h-screen', standalone && 'pwa-standalone', designMode === 'prototype' && 'design-prototype')}
+        data-design={designMode}
+        data-standalone={standalone ? 'true' : 'false'}
+      >
+        {standalone ? (
+          <div className="pwa-standalone-bar" data-testid="pwa-standalone-bar">
+            <div className="flex items-center justify-between gap-2">
+              <BrandLockup compact />
+              <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-glow">Installed-style preview</span>
+            </div>
+            <p className="mt-1 text-[11px] leading-snug text-soft">
+              Mobile preview. Install on a phone is not tested here. Jatin can test install on his phone.
+            </p>
+          </div>
+        ) : null}
+        {!online ? (
+          <div className="offline-banner" role="status" data-testid="offline-banner">
+            <WifiOff size={15} className="shrink-0" aria-hidden="true" />
+            Offline, showing cached library. Connect to load fresh data and make changes.
+          </div>
+        ) : null}
         <aside className="sidebar" aria-label="Sidebar">
           <NavLink to="/" className="mb-8 rounded-[8px] px-1 py-1" aria-label="Galaxy Music Library home">
             <BrandLockup />
           </NavLink>
-          <NavLinks />
+          <NavLinks designMode={designMode} onToggleDesign={toggleDesign} />
         </aside>
 
         <header className="mobile-header">
@@ -435,13 +505,18 @@ export function AppShell() {
                     </button>
                   </RadixDialog.Close>
                 </div>
-                <NavLinks onNavigate={() => setSheetOpen(false)} />
+                <NavLinks onNavigate={() => setSheetOpen(false)} designMode={designMode} onToggleDesign={toggleDesign} />
               </RadixDialog.Content>
             </RadixDialog.Portal>
           </RadixDialog.Root>
         </header>
 
-        <div className="app-shell">
+        <div className={clsx('app-shell', designMode === 'prototype' && 'design-prototype')}>
+          {designMode === 'prototype' ? (
+            <div className="prototype-banner" role="status" data-testid="prototype-banner">
+              Prototype B visual direction. Prototype, not final. Jatin picks the final design later. The current design stays the default.
+            </div>
+          ) : null}
           <main id="main-content" className="app-content" tabIndex={-1}>
             <div className="app-content-inner">
               <Outlet />

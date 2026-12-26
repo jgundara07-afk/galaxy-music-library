@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { api } from './api';
+import { readCachedLibrary, writeCachedLibrary } from './pwa';
 import { STATS_CHANGED_EVENT } from './playStats';
 import type { LibraryData, StatsData } from './types';
 
@@ -11,7 +12,17 @@ export const SETTINGS_KEY = ['settings'] as const;
 export function useLibrary() {
   return useQuery<LibraryData>({
     queryKey: LIBRARY_KEY,
-    queryFn: api.library,
+    queryFn: async () => {
+      try {
+        const data = await api.library();
+        writeCachedLibrary(data);
+        return data;
+      } catch (error) {
+        const cached = readCachedLibrary();
+        if (cached) return cached;
+        throw error;
+      }
+    },
     staleTime: 15_000,
   });
 }

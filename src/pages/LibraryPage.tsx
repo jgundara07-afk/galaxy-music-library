@@ -15,11 +15,13 @@ import {
   Search,
   Shuffle,
   TrendingUp,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { pluralize } from '../lib/format';
 import { useLibrary, useStats } from '../lib/queries';
+import { useOnlineStatus } from '../lib/pwa';
 import { normalizeSearchText } from '../lib/search';
 import { filterTracks, sortTracks, TRACK_FILTER_LABELS, TRACK_SORT_LABELS } from '../lib/sort';
 import { filterTracksByQuality, isLosslessOnlyLabel, isVerifiedOnlyLabel } from '../lib/quality';
@@ -28,6 +30,7 @@ import { usePlayerStore } from '../lib/playerStore';
 import { PageHeader, PageTransition } from '../components/Page';
 import { TrackList } from '../components/TrackList';
 import { BatchEditorDialog } from '../components/BatchEditorDialog';
+import { SearchAddPanel } from '../components/SearchAddPanel';
 import { EmptyState, ErrorState, LibrarySkeleton } from '../components/States';
 
 const FILTERS: TrackFilter[] = ['all', 'review', 'local', 'links'];
@@ -50,6 +53,7 @@ function matchesQuery(track: Track, tokens: string[]): boolean {
 export function LibraryPage() {
   const { data: library, isPending, isError, error, refetch } = useLibrary();
   const { data: stats } = useStats();
+  const online = useOnlineStatus();
   const [searchParams, setSearchParams] = useSearchParams();
   const playTrack = usePlayerStore((state) => state.playTrack);
   const [batchOpen, setBatchOpen] = useState(false);
@@ -175,7 +179,20 @@ export function LibraryPage() {
       {isPending ? (
         <LibrarySkeleton />
       ) : isError ? (
-        <ErrorState title="Your library could not be loaded" message={errorMessage} recovery={errorRecovery} onRetry={() => void refetch()} />
+        !online ? (
+          <EmptyState
+            icon={WifiOff}
+            title="Offline and no cached library yet"
+            description="No cached library is saved on this device. Connect to load your library. Galaxy will not show an empty library that looks real."
+            testId="library-offline-empty-state"
+          >
+            <button type="button" className="btn btn-secondary" onClick={() => void refetch()}>
+              Try again
+            </button>
+          </EmptyState>
+        ) : (
+          <ErrorState title="Your library could not be loaded" message={errorMessage} recovery={errorRecovery} onRetry={() => void refetch()} />
+        )
       ) : tracks.length === 0 ? (
         <EmptyState
           icon={Disc3}
@@ -369,6 +386,7 @@ export function LibraryPage() {
         </div>
       )}
       <BatchEditorDialog open={batchOpen} onOpenChange={setBatchOpen} initialTrackIds={visibleTracks.map((track) => track.id)} />
+      <SearchAddPanel />
     </PageTransition>
   );
 }

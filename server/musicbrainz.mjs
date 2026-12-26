@@ -56,6 +56,7 @@ export function mapRecording(recording, score) {
     coverUrl: release?.['release-group']?.id ? `${COVER_ROOT}/release-group/${release['release-group'].id}/front-500` : null,
     score: Math.max(0, Math.min(100, Number(score ?? recording.score) || 0)),
     source: 'MusicBrainz',
+    rights: recording.rights ?? release?.rights ?? recording.license ?? release?.license ?? null,
   };
 }
 

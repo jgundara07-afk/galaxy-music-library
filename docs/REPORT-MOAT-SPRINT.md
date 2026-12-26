@@ -132,3 +132,54 @@ Tests cover: rules, provenance, enrichment, metadata, import, library, links, pl
 | 4 (turn 3) | `7bcc13b` | Five MCP tools with strict schemas, dry-run safety, not-official marking, README MCP section, Slice 4 close. |
 | 5 (turn 1) | `5fda348` | Final eval50 and quality calibration numbers, `scripts/demo-moat.mjs`, six demo screenshots, Slice 5 turn 1. |
 | 5 (turn 2) | this commit on `main` (after `5fda348`) | Final morning report in requested order, README claims section, proof matrix final rows, secret and label audit, results-table screenshots. Slice 5 closed on Linux; Windows, real model, live sources, real speakers and real-DB migration remain with Jatin. Slice 6 not started. |
+
+## 7. Slice 6 — turn 1 of 3 (in progress)
+
+**Status:** turn 1 of 3 done. **3 of 7 items** are addressed in this turn (about 43% of Slice 6 items). Slice 6 is **not complete**. Turn 2 and turn 3 items are listed as not started below. Started after Slice 5 close (`422cf22` on `main`).
+
+### Item 1 — Search and add, rights safe
+
+- **Library search box:** the Library page now has a "Rights-safe search & add" panel with track title and artist fields. It searches the configured official source (MusicBrainz) through the existing `searchRecordings` function, so it uses the same request throttle. Results are cached in the existing `lyrics_cache` table under `search:add:mb:<title>|<artist>`.
+- **Rights before add:** every result has a rights badge and note before any add:
+  - **Confirmed free / public domain** only when the source has explicit free/public-domain evidence (`public_domain`, `cc0`, `cc-by`, `confirmed_free`, and similar allowlisted values).
+  - **Unknown rights** by default when evidence is missing, custom, or unclear. Unknown is shown in amber and says "This is not permission to download." It is never a green light.
+  - **Blocked for commercial download** when the source says blocked, not for commercial download, all rights reserved, or similar. The add button is disabled and the API returns HTTP 400 `rights_blocked` if called directly.
+  - A client cannot post `confirmed_free` without evidence and get a green entry; the server stores it as `unknown`.
+- **Add writes a wishlist entry only:** `POST /api/search/wishlist` stores title, artist, source, source link, rights state, rights note, `downloadClaim: false`, and `wishlistOnly: true` in the `searchWishlist` setting. `GET /api/search/wishlist` lists entries. It never downloads a file and never says a file was downloaded. The UI says "wishlist only, never a download" and each entry says "Wishlist entry only. Not downloaded."
+- **Local path source ceiling:** a lossy local file stays lossy. The new backend test imports the fixture MP3 set, runs real local quality analysis, and asserts `lossy_source_ceiling` and `sourceCeiling: lossy_source`.
+- **States:** empty results (`search-add-empty`), no network / unreachable source (`search-add-no-network`; offline mode returns `state: no_network` without touching the network), and duplicate result (`search-add-duplicate-*`, disabled add, "Already in your library as ...").
+- **Tests:** `tests/search-add.test.mjs` has 3 tests and all pass: classifier branches, API rights branches, cache hit without second fetch, duplicate, offline, empty, network failure, missing query, wishlist add for confirmed and unknown, blocked rejection, spoofed green rejection, duplicate add, fixture labels, and local lossy ceiling.
+- **Honest limit:** the tests and screenshots use a **fixture official-source response** labeled `Fixture official-source data (not live)` in the UI. Live MusicBrainz currently has no rights/license field, so live results from MusicBrainz default to `unknown`. Confirmed-free results need a source with explicit rights metadata. No live rights lookup or download was tested here.
+
+### Item 2 — Mobile PWA preview
+
+- **Manifest and icons:** `public/manifest.webmanifest` sets name, short name, `start_url: "/?source=pwa"` (opens the library), `display: standalone`, theme/background colors, and three PNG icons: 192, 512, and maskable 512 in `public/icons/`. `index.html` links the manifest, apple touch icon and mobile web app meta tags.
+- **Service worker:** `public/sw.js` caches the app shell (shell page, manifest, favicon, icons, and runtime static assets). It deliberately skips `/api/` and `/media/` so it never serves fake library data. It is registered in production builds from `src/main.tsx`.
+- **Offline state:** on a successful library load the app saves a library snapshot in `localStorage["galaxy.cachedLibrary.v1"]`. When the browser is offline, the app shell still loads from the service worker; the library loads from that snapshot and a banner says **"Offline, showing cached library. Connect to load fresh data and make changes."** If there is no snapshot, the library shows "Offline and no cached library yet" instead of an empty library that looks real.
+- **Proof:** `scripts/screenshots-slice6.mjs` loads the app online, waits for the service worker to control the page, saves the cached snapshot, sets the browser offline, reloads, and asserts the offline banner and the cached library count are present with no empty state. It also captures the installed-style layout by emulating `display-mode: standalone` at 375x812.
+- **Preview only:** UI copy in the standalone preview bar and navigation panel says: "Mobile preview: install on a phone is not tested here. Jatin can test install on his phone." Docs repeat this limit. Install on a real phone, the home-screen icon, and a real standalone launch were **not** tested here. Jatin can test install on his phone.
+
+### Item 3 — Redesign prototype A/B
+
+- **Real toggle:** the sidebar (desktop) and navigation sheet (mobile) have a `Prototype B` toggle with a `not final` badge and the note "Prototype, not final. The current design stays the default. Jatin picks later." It changes the same running app and components, uses the same data, and stores the choice in `localStorage["galaxy.design"]`. New sessions start on the current design.
+- **Named palette:** `docs/DESIGN.md` now has design notes for the default **Cosmic Plum** tokens and the alternate **Tidal Teal** tokens. Prototype B changes the CSS custom properties, panel/control radii, and starfield opacity. It is clearly different but not a mockup image.
+- **Label and default:** when Prototype B is on, a banner says "Prototype B visual direction. Prototype, not final. Jatin picks the final design later. The current design stays the default." The default load has no prototype banner and keeps Cosmic Plum.
+- **Screenshots:** individual 1440x900 screenshots exist for library and now-playing in both directions; side-by-side 1440x900 images show both directions with the same data. Jatin picks the final direction later.
+
+### Not done this turn / blocked
+
+- **Real phone install (blocked here; Jatin can test):** no phone or physical mobile browser is attached to the Linux VM. Headless Chrome emulates `display-mode: standalone` and offline mode only. Jatin can test install on his phone.
+- **Live official-source rights (blocked here; Jatin can prove):** tests and screenshots use a labeled fixture official-source response. Live MusicBrainz gives no rights field, so live results stay `unknown` unless a source returns explicit rights metadata. Jatin can repeat on his network.
+- **Windows UI repeat (blocked here; Jatin can prove on Windows 10/11):** search panel, PWA preview and prototype toggle were proven in headless Chrome on Linux only.
+- **Slice 6 items 4–7 not started:** lyrics UI, taste graph, mini-player widget and YouTube import wait for turn 2 and turn 3. Slice 6 remains in progress.
+
+### Counts and build receipt for turn 1
+
+All numbers came from runs in this turn on this working tree before the turn 1 commit:
+
+- **Build:** pass, wall 17.8 s (17774 ms); Vite build 5.83 s. `dist/` includes the manifest, service worker and icons.
+- **Unit tests:** 104/104 pass, 10 files, wall 2.5 s (2543 ms); Vitest duration 1.96 s.
+- **Backend tests:** 118/118 pass, wall 60.0 s (59951 ms); runner duration 59.67 s. This includes the 3 new `tests/search-add.test.mjs` tests. (Before this turn: 115 tests.)
+- **Screenshots:** 10 new screenshots, 123 PNG files total in `docs/screenshots/`. New: `1440/375-search-add-rights`, `375-pwa-installed-preview`, `375-pwa-offline`, `1440-redesign-library-current`, `1440-redesign-library-prototype`, `1440-redesign-now-playing-current`, `1440-redesign-now-playing-prototype`, `1440-redesign-library-side-by-side`, `1440-redesign-now-playing-side-by-side`.
+- **Service worker offline reload:** passed in `scripts/screenshots-slice6.mjs` (real `context.setOffline(true)` + reload; cached library count present; offline banner present; no empty state).
+- **E2E:** 38/38 checks pass, wall 129.2 s (129158 ms), script 128.3 s. The first invocation failed before any test because `CHROME_PATH` was not set; the rerun with headless Chrome passed. This is the existing E2E suite rerun after Slice 6 turn 1 changes. Headless measurements from this run: crossfade 28 samples over 1976 ms, equal-power error <= 0.0000; gapless gap 17.2 ms.
