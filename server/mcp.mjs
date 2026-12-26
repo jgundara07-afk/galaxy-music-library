@@ -8,6 +8,11 @@ import { scanInbox } from './inbox.mjs';
 import { validatePartialChanges } from './metadata.mjs';
 import { randomId } from './tools.mjs';
 import { isLosslessFormat } from './db.mjs';
+import { enrichTrack } from './enrichment.mjs';
+import { runResearch, researchInfo } from './research.mjs';
+import { explainTrack } from './provenance.mjs';
+import { LABEL_TEXT, SOURCE_CEILING_TEXT } from './quality.mjs';
+import { computeUpgradeQueue } from './upgrade.mjs';
 import { applyVaultMarkdown, buildVaultPlan, noteMarkdown, readVaultNote, sha256Text } from './vault.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -200,6 +205,127 @@ function trackSummary(track) {
     needs_review: track.needsReview,
     lossless: isLosslessFormat(track.format),
   };
+}
+
+function requireTrack(store, rawId) {
+  const trackId = Number(rawId);
+  if (!Number.isInteger(trackId) || trackId <= 0) {
+    throw new AppError('invalid_input', 'track_id must be a positive integer.', { status: 400, recovery: 'Use a valid track id from search_library.' });
+  }
+  const track = store.getTrack(trackId);
+  if (!track) {
+    throw new AppError('track_not_found', `Unknown track id: ${trackId}.`, { status: 404, recovery: 'Search the library for a valid track id.' });
+  }
+  return { trackId, track };
+}
+
+function userLockedFields(store, trackId) {
+  return store.db
+    .prepare("SELECT DISTINCT field FROM metadata_provenance WHERE track_id = ? AND source_type = 'user_edit' AND applied = 1 AND superseded_by IS NULL ORDER BY field")
+    .all(Number(trackId))
+    .map((row) => row.field);
+}
+
+function explainedField(entry) {
+  const research = entry.sourceType === 'open_model_research';
+  const official = !research && entry.tier === 'official';
+  return {
+    field: entry.field,
+    value: entry.value,
+    tier: entry.tier,
+    source_type: entry.sourceType,
+    source_title: entry.sourceName,
+    source_url: entry.sourceUrl,
+    quote: entry.quote,
+    retrieved_at: entry.retrievedAt,
+    confidence: entry.confidence,
+    model: entry.model ?? null,
+    fixture: Boolean(entry.fixture),
+    research_value: research,
+    official,
+    not_official: !official,
+    note: entry.note,
+  };
+}
+
+const QUALITY_STRENGTH = {
+  unknown: 0,
+  suspect_transcode: 1,
+  lossy_source_ceiling: 2,
+  lossy_high: 3,
+  lossless_container_unverified: 4,
+  verified_lossless: 5,
+};
+const QUALITY_LABEL_KEYS = ['verified_lossless', 'lossless_container_unverified', 'suspect_transcode', 'lossy_high', 'lossy_source_ceiling', 'unknown'];
+
+function normalizeQualityLabel(label) {
+  return QUALITY_LABEL_KEYS.includes(label) ? label : 'unknown';
+}
+
+function confidenceText(confidence) {
+  switch (confidence) {
+    case 'consistent':
+      return 'Consistent spectrum';
+    case 'likely_transcode':
+      return 'Evidence of a likely lossy ancestor';
+    case 'inconclusive':
+      return 'Inconclusive';
+    default:
+      return 'Not measured';
+  }
+}
+
+function albumQualitySummary(labels) {
+  const counts = Object.fromEntries(QUALITY_LABEL_KEYS.map((label) => [label, 0]));
+  for (const label of labels) counts[normalizeQualityLabel(label)] += 1;
+  if (labels.length === 0) {
+    return { weakestLabel: null, labelText: 'Unknown', mixed: false, pending: false, counts, text: 'No tracks to summarize' };
+  }
+  let weakestLabel = 'verified_lossless';
+  for (const label of labels) {
+    const clean = normalizeQualityLabel(label);
+    if (QUALITY_STRENGTH[clean] < QUALITY_STRENGTH[weakestLabel]) weakestLabel = clean;
+  }
+  const distinct = QUALITY_LABEL_KEYS.filter((label) => counts[label] > 0);
+  const mixed = distinct.length > 1;
+  const pending = counts.unknown > 0;
+  const weakestText = LABEL_TEXT[weakestLabel];
+  let text;
+  if (!mixed) text = weakestLabel === 'unknown' ? 'Unknown (analysis pending)' : weakestText;
+  else text = `Labels differ. Weakest: ${weakestText}${weakestLabel === 'unknown' ? ' (analysis pending)' : ''}`;
+  return { weakestLabel, labelText: weakestText, mixed, pending, counts, text };
+}
+
+function validateToolArgs(def, args) {
+  const schema = def.inputSchema || { type: 'object', properties: {} };
+  if (args == null) args = {};
+  if (typeof args !== 'object' || Array.isArray(args)) {
+    throw new AppError('invalid_input', 'Tool arguments must be a JSON object.', { status: 400 });
+  }
+  const props = schema.properties || {};
+  if (schema.additionalProperties === false) {
+    for (const key of Object.keys(args)) {
+      if (!Object.prototype.hasOwnProperty.call(props, key)) {
+        throw new AppError('invalid_input', `Unknown argument: ${key}.`, { status: 400, recovery: 'Use only the arguments listed in the tool input schema.' });
+      }
+    }
+  }
+  for (const key of schema.required || []) {
+    if (args[key] === undefined || args[key] === null || args[key] === '') {
+      throw new AppError('invalid_input', `Missing required argument: ${key}.`, { status: 400, recovery: 'Check the tool input schema.' });
+    }
+  }
+  for (const [key, spec] of Object.entries(props)) {
+    if (args[key] === undefined) continue;
+    const value = args[key];
+    if (spec.type === 'string' && typeof value !== 'string') throw new AppError('invalid_input', `Argument ${key} must be a string.`, { status: 400 });
+    if (spec.type === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) throw new AppError('invalid_input', `Argument ${key} must be a number.`, { status: 400 });
+    if (spec.type === 'boolean' && typeof value !== 'boolean') throw new AppError('invalid_input', `Argument ${key} must be a boolean.`, { status: 400 });
+    if (spec.type === 'object' && (typeof value !== 'object' || value === null || Array.isArray(value))) throw new AppError('invalid_input', `Argument ${key} must be an object.`, { status: 400 });
+    if (spec.type === 'array' && !Array.isArray(value)) throw new AppError('invalid_input', `Argument ${key} must be an array.`, { status: 400 });
+    if (Array.isArray(spec.enum) && !spec.enum.includes(value)) throw new AppError('invalid_input', `Argument ${key} must be one of: ${spec.enum.join(', ')}.`, { status: 400 });
+  }
+  return args;
 }
 
 const TOOL_DEFS = [
@@ -503,6 +629,284 @@ const TOOL_DEFS = [
       };
     },
   },
+  {
+    name: 'enrich_track',
+    description: 'Run deterministic official enrichment for one track id. Returns applied fields with provenance. Never overwrites user-edited fields. Use dry_run to preview without writes.',
+    permission: 'write',
+    inputSchema: {
+      type: 'object',
+      properties: { track_id: { type: 'number' }, dry_run: { type: 'boolean' } },
+      required: ['track_id'],
+      additionalProperties: false,
+    },
+    run: async ({ store }, args) => {
+      const { trackId } = requireTrack(store, args.track_id);
+      const dryRun = args.dry_run === true;
+      if (dryRun) {
+        return {
+          track_id: trackId,
+          dry_run: true,
+          job_id: null,
+          status: 'dry_run',
+          offline: true,
+          degraded: false,
+          applied: [],
+          queued: [],
+          rejected: 0,
+          completeness_score: store.getMetadataExtra(trackId)?.completeness?.score ?? null,
+          provenance: [],
+          user_locked_fields: userLockedFields(store, trackId),
+          track: trackSummary(store.getTrack(trackId)),
+          note: 'Dry run: deterministic enrichment was not run. No fields or provenance rows were written.',
+        };
+      }
+      const summary = await enrichTrack(store, trackId, { offline: true });
+      if (!summary) throw new AppError('track_not_found', `Unknown track id: ${trackId}.`, { status: 404 });
+      const explained = explainTrack(store, trackId).fields;
+      const appliedSet = new Set(summary.applied || []);
+      return {
+        track_id: trackId,
+        dry_run: false,
+        job_id: summary.jobId,
+        status: summary.status,
+        offline: Boolean(summary.offline),
+        degraded: Boolean(summary.degraded),
+        applied: summary.applied || [],
+        queued: summary.queued || [],
+        rejected: Number(summary.rejected) || 0,
+        completeness_score: summary.completeness?.score ?? null,
+        provenance: explained.filter((entry) => appliedSet.has(entry.field)).map(explainedField),
+        user_locked_fields: userLockedFields(store, trackId),
+        track: trackSummary(store.getTrack(trackId)),
+        note: 'Deterministic official enrichment only. User-edited fields are never touched.',
+      };
+    },
+  },
+  {
+    name: 'research_track',
+    description: 'Run the configured research lane for one track id. Queues candidates for review only and never writes the track row. Returns lane, job id, candidate count, cost in cents and fixture flag.',
+    permission: 'write',
+    inputSchema: {
+      type: 'object',
+      properties: { track_id: { type: 'number' }, dry_run: { type: 'boolean' } },
+      required: ['track_id'],
+      additionalProperties: false,
+    },
+    run: async ({ store, researchOptions }, args) => {
+      const { trackId } = requireTrack(store, args.track_id);
+      const dryRun = args.dry_run === true;
+      if (dryRun) {
+        const info = await researchInfo(store, { ...(researchOptions || {}), timeoutMs: researchOptions?.timeoutMs ?? 800 });
+        return {
+          track_id: trackId,
+          dry_run: true,
+          lane: info.status.lane,
+          model: info.status.model || null,
+          available: !info.status.degraded,
+          fixture: false,
+          job_id: null,
+          candidate_count: 0,
+          cost_cents: 0,
+          queued_review_id: null,
+          queued_review_ids: [],
+          written_track_fields: [],
+          applied: [],
+          rejected_count: 0,
+          missing_fields: [],
+          candidates: [],
+          label: 'Dry run: no model call, no candidates queued, no job written.',
+          error: info.status.error || null,
+        };
+      }
+      const summary = await runResearch(store, trackId, { ...(researchOptions || {}) });
+      if (!summary) throw new AppError('track_not_found', `Unknown track id: ${trackId}.`, { status: 404 });
+      const review = summary.reviewId ? store.getReview(summary.reviewId) : null;
+      const candidates = (review?.candidates || []).map((entry) => ({
+        field: entry.field,
+        value: entry.value,
+        source_title: entry.source || entry.sourceName || null,
+        source_type: entry.sourceType || null,
+        source_url: entry.url || null,
+        quote: entry.quote || null,
+        confidence: entry.confidence ?? null,
+        tier: entry.evidenceTier || entry.tier || null,
+        model: entry.model ?? null,
+        fixture: Boolean(entry.fixture),
+      }));
+      return {
+        track_id: trackId,
+        dry_run: false,
+        lane: summary.lane,
+        model: summary.model || null,
+        available: Boolean(summary.available),
+        fixture: Boolean(summary.fixture),
+        job_id: summary.jobId,
+        candidate_count: summary.accepted?.length ?? candidates.length,
+        cost_cents: Number(summary.job?.costCents ?? summary.actualCostCents ?? 0),
+        queued_review_id: summary.reviewId ?? null,
+        queued_review_ids: summary.queued || [],
+        written_track_fields: [],
+        applied: summary.applied || [],
+        rejected_count: summary.rejected?.length ?? 0,
+        missing_fields: summary.missingFields || [],
+        candidates,
+        label: summary.label || '',
+        error: summary.error || null,
+      };
+    },
+  },
+  {
+    name: 'explain_metadata',
+    description: 'Read provenance for one field or a whole track: value, source tier, source title and URL, retrieved date, model name and fixture flag. Research values are marked as not official.',
+    permission: 'read',
+    inputSchema: {
+      type: 'object',
+      properties: { track_id: { type: 'number' }, field: { type: 'string' }, dry_run: { type: 'boolean' } },
+      required: ['track_id'],
+      additionalProperties: false,
+    },
+    run: ({ store }, args) => {
+      const { trackId } = requireTrack(store, args.track_id);
+      const all = explainTrack(store, trackId).fields;
+      const wanted = args.field ? all.filter((entry) => entry.field === args.field) : all;
+      return {
+        track_id: trackId,
+        dry_run: Boolean(args.dry_run),
+        field_filter: args.field ?? null,
+        field_found: args.field ? wanted.length > 0 : true,
+        field_count: wanted.length,
+        fields: wanted.map(explainedField),
+        note: 'Research values are model inference accepted by the user, not official. Tier and confidence match the validator.',
+      };
+    },
+  },
+  {
+    name: 'quality_report',
+    description: 'Read the quality label per track, evidence summary, confidence class and inconclusive list for an album or the library. Labels describe evidence, not a verdict.',
+    permission: 'read',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scope: { type: 'string', enum: ['library', 'album'] },
+        album_id: { type: 'number' },
+        dry_run: { type: 'boolean' },
+      },
+      required: ['scope'],
+      additionalProperties: false,
+    },
+    run: ({ store }, args) => {
+      const scope = args.scope;
+      let album = null;
+      if (scope === 'album') {
+        if (args.album_id == null) throw new AppError('invalid_input', 'album_id is required when scope is "album".', { status: 400, recovery: 'Pass a valid album_id with scope "album" or use scope "library".' });
+        const albumId = Number(args.album_id);
+        if (!Number.isInteger(albumId) || albumId <= 0) throw new AppError('invalid_input', 'album_id must be a positive integer.', { status: 400 });
+        album = store.db.prepare('SELECT id, title FROM albums WHERE id = ?').get(albumId) || null;
+        if (!album) throw new AppError('album_not_found', `Unknown album id: ${albumId}.`, { status: 404 });
+      } else if (args.album_id != null) {
+        throw new AppError('invalid_input', 'album_id is only allowed when scope is "album".', { status: 400 });
+      }
+      const base = `SELECT t.id, t.title, COALESCE(ar.name, '') AS artist, al.title AS album,
+          COALESCE(tq.quality_label, 'unknown') AS quality_label,
+          COALESCE(tq.source_ceiling, 'unknown') AS source_ceiling,
+          tq.spectral_confidence, tq.quality_notes, tq.analyzed_at
+        FROM tracks t
+        JOIN artists ar ON ar.id = t.artist_id
+        LEFT JOIN albums al ON al.id = t.album_id
+        LEFT JOIN track_quality tq ON tq.track_id = t.id`;
+      const rows = scope === 'album' ? store.db.prepare(`${base} WHERE t.album_id = ? ORDER BY t.id`).all(Number(album.id)) : store.db.prepare(`${base} ORDER BY t.id`).all();
+      const tracks = rows.map((row) => {
+        const qualityLabel = normalizeQualityLabel(row.quality_label);
+        const confidenceClass = row.spectral_confidence || 'not_measured';
+        const evidenceSummary = row.quality_notes || (qualityLabel === 'unknown' ? 'Unknown (analysis pending)' : LABEL_TEXT[qualityLabel]);
+        const sourceCeiling = row.source_ceiling || 'unknown';
+        return {
+          track_id: Number(row.id),
+          title: row.title,
+          artist: row.artist,
+          album: row.album || null,
+          quality_label: qualityLabel,
+          label_text: LABEL_TEXT[qualityLabel],
+          source_ceiling: sourceCeiling,
+          source_ceiling_text: SOURCE_CEILING_TEXT[sourceCeiling] || SOURCE_CEILING_TEXT.unknown,
+          confidence_class: confidenceClass,
+          confidence_text: confidenceText(confidenceClass),
+          evidence_summary: evidenceSummary,
+          analyzed_at: row.analyzed_at || null,
+          inconclusive: confidenceClass === 'inconclusive' || qualityLabel === 'unknown',
+        };
+      });
+      const summary = albumQualitySummary(tracks.map((track) => track.quality_label));
+      const inconclusiveTracks = tracks
+        .filter((track) => track.inconclusive)
+        .map((track) => ({
+          track_id: track.track_id,
+          title: track.title,
+          confidence_class: track.confidence_class,
+          confidence_text: track.confidence_text,
+          evidence_summary: track.evidence_summary,
+          reason: track.evidence_summary,
+        }));
+      return {
+        scope,
+        dry_run: Boolean(args.dry_run),
+        album_id: album ? Number(album.id) : null,
+        album_title: album ? album.title : null,
+        library_total: Number(store.db.prepare('SELECT COUNT(*) AS n FROM tracks').get()?.n || 0),
+        track_count: tracks.length,
+        counts: summary.counts,
+        weakest_label: summary.weakestLabel,
+        weakest_label_text: summary.labelText,
+        mixed: summary.mixed,
+        pending: summary.pending,
+        summary_text: summary.text,
+        tracks,
+        inconclusive_tracks: inconclusiveTracks,
+        note: 'Labels describe evidence, not a verdict.',
+      };
+    },
+  },
+  {
+    name: 'upgrade_candidates',
+    description: 'Read the upgrade queue with the reason per track. Read-only; writes nothing to track rows.',
+    permission: 'read',
+    inputSchema: {
+      type: 'object',
+      properties: { limit: { type: 'number' }, dry_run: { type: 'boolean' } },
+      additionalProperties: false,
+    },
+    run: ({ store }, args) => {
+      const queue = computeUpgradeQueue(store);
+      const limit = args.limit == null ? queue.candidates.length : Math.max(1, Math.min(200, Number(args.limit) || 1));
+      const candidates = queue.candidates.slice(0, limit).map((candidate) => ({
+        rank: candidate.rank,
+        track_id: candidate.trackId,
+        title: candidate.title,
+        artist: candidate.artist,
+        album: candidate.album,
+        quality_label: candidate.qualityLabel,
+        label_text: candidate.labelText,
+        source_ceiling: candidate.sourceCeiling,
+        plays: candidate.plays,
+        liked: candidate.liked,
+        playlist_count: candidate.playlistCount,
+        score: candidate.score,
+        reasons: candidate.reasons,
+        reason_text: candidate.reasons.join('; '),
+        isrc: candidate.isrc,
+        musicbrainz_recording_id: candidate.musicbrainzRecordingId,
+      }));
+      return {
+        dry_run: Boolean(args.dry_run),
+        library_total: queue.summary.totalTracks,
+        candidate_count: queue.candidates.length,
+        returned_count: candidates.length,
+        verified_lossless: queue.summary.verifiedLossless,
+        candidates,
+        note: 'Read-only upgrade queue. Galaxy does not download, search or add tracks for you.',
+      };
+    },
+  },
 ];
 
 async function nowPlayingPayload(store, backend) {
@@ -587,7 +991,7 @@ function summarizeResultText(data) {
  * context: { store, metadata, backend, offline, transport }
  */
 export function createMcpHandler(context) {
-  const { store, metadata, backend, offline } = context;
+  const { store, metadata, backend, offline, researchOptions } = context;
 
   async function callTool(name, args, transport) {
     const started = performance.now();
@@ -597,7 +1001,7 @@ export function createMcpHandler(context) {
     }
     let permission = def.permission;
     // A dry run changes nothing, so previews stay available while write tools are off.
-    if (args?.dry_run === true && ['update_track_metadata', 'batch_update_metadata', 'import_inbox_scan'].includes(name)) permission = 'read';
+    if (args?.dry_run === true && ['update_track_metadata', 'batch_update_metadata', 'import_inbox_scan', 'enrich_track', 'research_track'].includes(name)) permission = 'read';
     if (name === 'import_inbox_scan' && args?.dry_run !== false) permission = 'read';
     const writeEnabled = store.getSetting('mcpWriteEnabled', '0') === '1';
     const playbackEnabled = store.getSetting('mcpPlaybackEnabled', '0') === '1';
@@ -613,6 +1017,7 @@ export function createMcpHandler(context) {
       });
     };
     try {
+      const safeArgs = validateToolArgs(def, args);
       if (permission === 'write' && !writeEnabled) {
         throw new AppError('permission_denied', 'Permission denied: write tools are off. Turn on "Allow write tools" in Galaxy Settings → AI and MCP.', {
           status: 403,
@@ -625,8 +1030,7 @@ export function createMcpHandler(context) {
           recovery: 'Open Galaxy Settings → AI and MCP and enable playback control, then try again.',
         });
       }
-      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
-      const data = await def.run({ store, metadata, backend, offline }, safeArgs);
+      const data = await def.run({ store, metadata, backend, offline, researchOptions }, safeArgs);
       audit('ok', summarizeResultText(data));
       return { content: [{ type: 'text', text: JSON.stringify(data) }] };
     } catch (error) {

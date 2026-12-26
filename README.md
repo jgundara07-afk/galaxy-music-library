@@ -16,13 +16,42 @@ A private, local-first Windows desktop music library for the music you own, plus
 - **Discovery** — full-text search with FTS5, including sidecar `.lrc` lyrics; liked tracks; smart views; artist pages; M3U8 export and import with a missing-file report; a lyrics panel with synced lines, click-to-seek, offset, and offline search message; Stats computed from counted plays.
 - **Smart metadata** — an Inbox folder with an optional watcher, a filename cleaner, a review queue for low-confidence metadata, and a batch editor with a preview diff, backup, rollback and undo journal. MusicBrainz lookups are off when `GALAXY_OFFLINE=1`.
 - **Markdown vault** — one-way generation from the database to `Vault/Artists/<artist>/<album>/<title>.md`, with guarded two-way sync for AI Notes and `ai_tags` (read-only `track_id` and `file_path`, rejected tampering, backup before overwrite, SHA-256 loop guard, optional folder watcher, orphan report without deletes).
-- **AI and MCP** — a local MCP server over stdio (`server/mcp-stdio.mjs`) and Streamable HTTP on `127.0.0.1` with a bearer token. 11 tools and 5 resources; read-only by default; separate write and playback toggles; an audit log for every call with JSON export; config snippets for Claude Desktop, Cursor, Codex and ChatGPT, plus a safe config merge that backs up the file first. Playback tools run through the open Galaxy window and fail with a clear message when the app is closed.
+- **AI and MCP** — a local MCP server over stdio (`server/mcp-stdio.mjs`) and Streamable HTTP on `127.0.0.1` with a bearer token. 16 tools and 5 resources; read-only by default; separate write and playback toggles; an audit log for every call with JSON export; config snippets for Claude Desktop, Cursor, Codex and ChatGPT, plus a safe config merge that backs up the file first. Playback tools run through the open Galaxy window and fail with a clear message when the app is closed.
 - **Settings** — shows data and library locations, the MP3-conversion toggle, the AI and MCP panel, a JSON catalog backup export (catalog, playlists, history — no audio), and a safe move of the managed library folder to another drive.
 - **Galaxy backdrop** — a Canvas starfield with 120 twinkling stars (3–6 s), constellation lines at 0.18 opacity, mouse parallax, an orbital pulse, and album glow. It turns off for `prefers-reduced-motion` and pauses when the window is hidden.
 
 ## Moat claims and proof status
 
 The moat sprint adds three claims: complete metadata with provenance, open-model research with citations, and a lossless quality system with honest labels. Each claim has a proof status in [`docs/PROOF-MATRIX.md`](docs/PROOF-MATRIX.md) with claimed, proven where, proven target, date, tester, and evidence. A claim that needs Windows, real speakers, or live services stays pending until Jatin records target proof. No claim of bit-perfect audio is made.
+
+## MCP tools
+
+The local MCP server runs over stdio (`server/mcp-stdio.mjs`) and Streamable HTTP on `http://127.0.0.1:4789/mcp`. A bearer token is required for HTTP. The token is masked by default in Settings → AI and MCP, and rotating it revokes the old token. Read tools work by default. Write tools (`enrich_track`, `research_track`, `update_track_metadata`, `batch_update_metadata`, `update_track_markdown`, `manage_playlist`, `import_inbox_scan`) need **Allow write tools**. Playback tools need **Allow playback control**.
+
+**Tools**
+
+- `search_library`, `get_listening_history`, `get_track_markdown`, `get_now_playing` — read library, history, vault note and player state.
+- `enrich_track` — run deterministic official enrichment for one track id. Returns applied fields with provenance. Never overwrites user-edited fields. `dry_run: true` writes nothing.
+- `research_track` — run the configured research lane for one track id. Queues candidates only and never writes the track row. Returns lane, job id, candidate count, cost in cents and fixture flag.
+- `explain_metadata` — read provenance for a field or a whole track: value, tier, source title and URL, retrieved date, model name and fixture flag. Research values are marked `not_official: true`.
+- `quality_report` — read quality label per track, evidence summary, confidence class and inconclusive list for `scope: "library"` or `scope: "album"` with `album_id`. Wording matches the UI.
+- `upgrade_candidates` — read the upgrade queue with the reason per track. Read-only.
+- `update_track_metadata`, `batch_update_metadata`, `update_track_markdown`, `manage_playlist`, `import_inbox_scan`, `control_playback`, `set_equalizer` — writes, vault edits, inbox scan and playback control with permission toggles.
+
+All five metadata and research tools use a strict input schema (`additionalProperties: false`) and return a JSON object with named fields. Errors are plain text with no stack trace and no secret.
+
+**Usage example** (HTTP transport, local token from Settings → AI and MCP):
+
+```bash
+curl -s http://127.0.0.1:4789/mcp \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"explain_metadata","arguments":{"track_id":1,"field":"year"}}}'
+```
+
+Use `"method":"tools/list"` to list every tool and its schema. Add `"dry_run": true` to `enrich_track` or `research_track` to check without writes.
+
+**Proof:** `tests/mcp-research-tools.test.mjs` covers the five tools, strict schemas, dry-run safety, research provenance marked not official, quality wording, read-only upgrade queue, and plain errors for unknown track id, missing scope, malformed input and revoked token. See `docs/PROOF-MATRIX.md` row 4.10 and `docs/REPORT-MOAT-SPRINT.md` Slice 4 close.
 
 ## Running the app
 

@@ -2666,9 +2666,13 @@ async function main() {
     assert.equal(init.body.result.serverInfo.name, 'galaxy-music-library');
     const listed = await mcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const toolNames = listed.body.result.tools.map((tool) => tool.name).sort();
-    assert.equal(toolNames.length, 11);
-    for (const name of ['search_library', 'get_listening_history', 'get_track_markdown', 'update_track_markdown', 'update_track_metadata', 'batch_update_metadata', 'manage_playlist', 'control_playback', 'set_equalizer', 'get_now_playing', 'import_inbox_scan']) {
+    assert.equal(toolNames.length, 16);
+    for (const name of ['search_library', 'get_listening_history', 'get_track_markdown', 'update_track_markdown', 'update_track_metadata', 'batch_update_metadata', 'manage_playlist', 'control_playback', 'set_equalizer', 'get_now_playing', 'import_inbox_scan', 'enrich_track', 'research_track', 'explain_metadata', 'quality_report', 'upgrade_candidates']) {
       assert.ok(toolNames.includes(name), `tools/list has ${name}`);
+    }
+    for (const name of ['enrich_track', 'research_track', 'explain_metadata', 'quality_report', 'upgrade_candidates']) {
+      const def = listed.body.result.tools.find((tool) => tool.name === name);
+      assert.equal(def.inputSchema.additionalProperties, false, `${name} has a strict input schema`);
     }
     const resources = await mcpRequest({ jsonrpc: '2.0', id: 3, method: 'resources/list' });
     assert.deepEqual(
@@ -2680,6 +2684,22 @@ async function main() {
     const firstLight = library.tracks.find((track) => track.title === 'First Light');
     const afterglow = library.tracks.find((track) => track.title === 'Afterglow');
     const originalGenre = firstLight.genre;
+
+    // Slice 4 turn 3 MCP tools: read-only explain and quality report work with the local token.
+    const explainTool = toolResult(await mcpRequest({ jsonrpc: '2.0', id: 100, method: 'tools/call', params: { name: 'explain_metadata', arguments: { track_id: firstLight.id } } }));
+    assert.equal(explainTool.isError, false);
+    assert.equal(explainTool.json.track_id, firstLight.id);
+    assert.notEqual(explainTool.json.field_found, undefined);
+    const qualityTool = toolResult(await mcpRequest({ jsonrpc: '2.0', id: 101, method: 'tools/call', params: { name: 'quality_report', arguments: { scope: 'library' } } }));
+    assert.equal(qualityTool.isError, false);
+    assert.equal(qualityTool.json.scope, 'library');
+    assert.match(qualityTool.json.note, /evidence, not a verdict/);
+    const upgradeTool = toolResult(await mcpRequest({ jsonrpc: '2.0', id: 102, method: 'tools/call', params: { name: 'upgrade_candidates', arguments: {} } }));
+    assert.equal(upgradeTool.isError, false);
+    assert.ok(upgradeTool.json.candidate_count >= 0);
+    const missingScopeTool = toolResult(await mcpRequest({ jsonrpc: '2.0', id: 103, method: 'tools/call', params: { name: 'quality_report', arguments: {} } }));
+    assert.equal(missingScopeTool.isError, true);
+    assert.match(missingScopeTool.text, /Missing required argument: scope/);
 
     // Write tools are denied while the Settings toggle is off.
     const deniedWrite = toolResult(
@@ -2831,7 +2851,7 @@ async function main() {
     assert.equal(stdioLines.length, 5, 'one stdio response per request; the notification gets no response');
     const byId = Object.fromEntries(stdioLines.map((message) => [message.id, message]));
     assert.equal(byId[1].result.serverInfo.name, 'galaxy-music-library');
-    assert.equal(byId[2].result.tools.length, 11);
+    assert.equal(byId[2].result.tools.length, 16);
     assert.equal(byId[3].result.resources.length, 5);
     const stdioSearch = JSON.parse(byId[4].result.content[0].text);
     assert.ok(stdioSearch.tracks.some((track) => track.id === firstLight.id), 'stdio search finds First Light');

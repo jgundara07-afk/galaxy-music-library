@@ -282,3 +282,45 @@ Turn 2 builds on the turn 1 lanes and validator. Cost caps, privacy allowlist an
 - Windows repeat of the research lanes, review accept/revert UI, explain drawer and Research button states stays pending.
 - Cost caps, privacy allowlist and injection defense stay unchanged and still need the Windows repeat listed in the proof matrix.
 
+
+## Slice 4 turn 3: MCP tool surface and Slice 4 close
+
+All five Slice 4 MCP tools are exposed on the existing local MCP server (stdio and HTTP loopback) with the existing bearer token auth. The token stays masked by default in Settings → AI and MCP, and rotating it revokes the old token. Write tools stay off by default; `enrich_track` and `research_track` require Allow write tools. Each new tool has a strict input schema (`additionalProperties: false`) and returns a JSON object that names every returned field.
+
+- `enrich_track` runs deterministic official enrichment (`offline: true`) for one track id and returns applied fields with provenance plus the current track, completeness and `user_locked_fields`. It never overwrites user-edited fields. `dry_run: true` returns a preview with no writes (`applied: []`, `provenance: []`).
+- `research_track` runs the configured research lane for one track id and queues candidates only. It returns lane, model, availability, fixture flag, job id, candidate count, cost in cents, queued review id(s), candidates, label/error and an explicit `written_track_fields: []`. It never writes the track row or provenance. `dry_run: true` checks status only and starts no job.
+- `explain_metadata` returns provenance for one field or the whole track: value, tier, source type, source title and URL, quote, retrieved date, confidence, model name, fixture flag, and explicit `research_value`, `official`, `not_official` and note fields so research values are marked as not official.
+- `quality_report` returns for `scope: "library"` or `scope: "album"` (with `album_id`) the quality label per track, evidence summary, confidence class and text, inconclusive list, counts, weakest label/text, mixed/pending flags and summary text, using the same label, confidence and summary wording as the UI (`server/quality.mjs` constants and matching summary rules).
+- `upgrade_candidates` returns the upgrade queue with reason per track (structured `reasons` and `reason_text`), read-only, with an optional `limit`.
+
+Rejections return plain readable errors with no stack trace and no secret: unknown track id, missing scope, malformed input (wrong type, unknown argument, non-object arguments) and a revoked token (HTTP 401 after rotate; the new token still works).
+
+### What Slice 4 proves
+
+- Open-model research is separated from official sources: candidates queue for review, only a human accept writes a track value, and accepted research provenance is labeled `open_model_research` / `model_inference` with a confidence below 100, citation URL/title/quote/retrieved date, model name, fixture flag and a not-official notice.
+- The MCP surface lets an outside agent use Galaxy safely: strict schemas, explicit named JSON fields, token auth with masked default and rotate-revokes-old, write permission gate, dry-run support, read-only `explain_metadata` / `quality_report` / `upgrade_candidates`, and tests that assert `tracks` and `metadata_provenance` rows stay unchanged for every tool except the allowed `enrich_track` deterministic write. User-edited fields stay locked through `enrich_track`.
+- Cost caps, privacy allowlist and injection defense from turn 1 are unchanged. Slice 5 and Slice 6 were not started.
+
+### Honest note on fixtures and the model run
+
+- All Linux tests and screenshots use fixture sources, a labeled fixture transcript, and mock HTTP loopback/cloud endpoints (`researchOptions.fetchImpl`) in place of a live model or live web. No live model run and no live web research are claimed here.
+- Fixture output stays labeled fixture (not live), and mock/fixture results are not shown as official. `research_track` E2E/backend tests use mock HTTP responses only.
+- A real local model run with Ollama or llama.cpp and a Qwen-class 7 to 14B model still needs Jatin's machine. That run is the remaining check before claiming live local-model behavior.
+
+### Proof counts for Slice 4 turn 3 and close
+
+- Build: pass (`tsc -b` and vite build).
+- Unit: 104/104 pass (unchanged from turn 2).
+- Backend: 115/115 pass (1 new test in `tests/mcp-research-tools.test.mjs`; existing `tests/vault-mcp.test.mjs` list expectation updated to 16 tools).
+- E2E: 38/38 checks pass in 115.9 s. The MCP check now asserts 16 tools, strict schemas for the five new tools, and working read-only `explain_metadata`, `quality_report` and `upgrade_candidates` calls plus a plain missing-scope rejection.
+- Screenshots: 105 total at 1440x900 and 375x812, including fresh `1440/375-mcp-audit` showing `explain_metadata`, `quality_report` and `upgrade_candidates` in Recent MCP activity alongside the masked token settings. Viewed at both sizes: no token visible, no stack trace, no horizontal overflow, no console errors.
+- Test files: `tests/mcp-research-tools.test.mjs` covers strict schemas, dry-run safety, research provenance marked not official, quality wording, read-only upgrade queue, user-edit lock and the four rejection classes. Research tests from turns 1 and 2 stay green (27 research tests; 104 unit tests including 8 research helper tests).
+
+### What still needs Jatin's machine (Slice 4 close)
+
+- Real local model run on Jatin's PC with Ollama or llama.cpp and a Qwen-class 7 to 14B model (for example `qwen2.5:7b-instruct`), through the Research button and through MCP `research_track`, with a real citation page fetch and no fixture label on the live run.
+- Windows repeat of the research lanes (local, cloud off by default with caps, no-model unavailable), the review accept/reject/revert UI, explain drawer provenance and the Research button running/empty/degraded states.
+- Windows repeat of the MCP tools over stdio and HTTP loopback with the Windows token flow: `enrich_track`, `research_track`, `explain_metadata`, `quality_report`, `upgrade_candidates`, plus the rejections (unknown track id, missing scope, revoked token, malformed input).
+- Windows checklist entries in `docs/WINDOWS-PROOF-CHECKLIST.md` for Slice 4 remain pending on that machine; cost caps, privacy allowlist and injection defense stay unchanged and need the same Windows repeat.
+
+Slice 4 is complete on Linux at 100% of the Linux-turn scope, with real local-model behavior and Windows proof pending on Jatin's machine.

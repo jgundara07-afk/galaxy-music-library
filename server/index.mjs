@@ -305,6 +305,7 @@ export function createGalaxyServer(options = {}) {
     metadata: metadataService,
     backend: createLocalBackend(commandBus),
     offline: Boolean(options.offline),
+    researchOptions: options.researchOptions || {},
   });
   const mcpHttpPort = options.mcpHttpPort !== undefined ? Number(options.mcpHttpPort) : Number(store.getSetting('mcpHttpPort', '4789')) || 4789;
   const mcpHttp = createMcpHttpServer({ mcp: mcpHandler, store, port: mcpHttpPort });

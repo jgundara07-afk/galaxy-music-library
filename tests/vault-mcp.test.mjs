@@ -257,15 +257,20 @@ test('MCP stdio: JSON-RPC transcript, tools, resources, dry run, permission deni
     assert.deepEqual(toolNames, [
       'batch_update_metadata',
       'control_playback',
+      'enrich_track',
+      'explain_metadata',
       'get_listening_history',
       'get_now_playing',
       'get_track_markdown',
       'import_inbox_scan',
       'manage_playlist',
+      'quality_report',
+      'research_track',
       'search_library',
       'set_equalizer',
       'update_track_markdown',
       'update_track_metadata',
+      'upgrade_candidates',
     ]);
     for (const tool of byId[2].result.tools) assert.equal(tool.inputSchema.type, 'object');
     assert.deepEqual(
@@ -378,7 +383,7 @@ test('MCP HTTP loopback: auth denied without token, write permission, metadata w
     assert.equal(init.status, 200);
     assert.equal(init.body.result.serverInfo.name, 'galaxy-music-library');
     const listed = await mcpHttpPost(url, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, token);
-    assert.equal(listed.body.result.tools.length, 11);
+    assert.equal(listed.body.result.tools.length, 16);
 
     // Write tools denied while write permission is off.
     const denied = await mcpHttpPost(

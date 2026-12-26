@@ -308,6 +308,9 @@ async function capturePopulated(context, baseUrl, label) {
   await page.evaluate((offset) => window.scrollBy(0, -offset), isMobile ? 156 : 10);
   await page.waitForTimeout(500);
   await shot(page, `${label}-mcp-clients`);
+  await page.locator('[data-testid="mcp-audit"]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(500);
+  await shot(page, `${label}-mcp-audit`);
 
   // Metadata editor open on the low-confidence fixture
   await open(page, baseUrl, '/?filter=review', '[data-testid="library-count"]');
@@ -1175,12 +1178,22 @@ async function main() {
   assert.equal(vaultReport.status, 200);
   assert.equal(vaultReport.body.written, expectedLibraryCount);
   const mcpStatus = (await api.get('/api/mcp/status')).body;
-  const mcpProbe = await fetch(mcpStatus.http.url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mcpStatus.token}` },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_library', arguments: { query: 'light' } } }),
-  });
-  assert.equal(mcpProbe.status, 200);
+  const mcpCalls = [
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_library', arguments: { query: 'light' } } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'explain_metadata', arguments: { track_id: trackByTitle('First Light').id } } },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'quality_report', arguments: { scope: 'library' } } },
+    { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'upgrade_candidates', arguments: {} } },
+  ];
+  for (const call of mcpCalls) {
+    const mcpProbe = await fetch(mcpStatus.http.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mcpStatus.token}` },
+      body: JSON.stringify(call),
+    });
+    assert.equal(mcpProbe.status, 200, `screenshot MCP call ${call.params.name} -> ${mcpProbe.status}`);
+    const payload = await mcpProbe.json();
+    assert.equal(Boolean(payload.result?.isError), false, `screenshot MCP call ${call.params.name} succeeded`);
+  }
 
   const budgetSeed = await api.patch('/api/settings', { storageBudgetGb: 0.001 });
   assert.equal(budgetSeed.status, 200, 'set warning budget for storage budget screenshots');
