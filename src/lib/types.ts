@@ -29,6 +29,7 @@ export interface Track {
   replayGainTrackDb?: number | null;
   replayGainAlbumDb?: number | null;
   replayGainSource?: string | null;
+  qualityLabel?: string;
 }
 
 export interface EqPreset {

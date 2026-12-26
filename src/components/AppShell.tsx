@@ -24,6 +24,7 @@ import { MotionConfig } from 'motion/react';
 import { BrandLockup } from './Logo';
 import { PlayerBar } from './PlayerBar';
 import { MetadataEditorDialog } from './MetadataEditorDialog';
+import { QualityEvidenceDialog } from './QualityEvidenceDialog';
 import { RemoveTrackDialog } from './RemoveTrackDialog';
 import { PlaylistDialog } from './PlaylistDialog';
 import { Toaster } from './Toaster';
@@ -448,6 +449,7 @@ export function AppShell() {
 
         <PlayerBar />
         <MetadataEditorDialog />
+        <QualityEvidenceDialog />
         <RemoveTrackDialog />
         <PlaylistDialog />
         <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />

@@ -1055,6 +1055,7 @@ export class GalaxyStore {
       replayGainTrackDb: row.replaygain_track_gain == null ? null : Number(row.replaygain_track_gain),
       replayGainAlbumDb: row.replaygain_album_gain == null ? null : Number(row.replaygain_album_gain),
       replayGainSource: row.replaygain_source || null,
+      qualityLabel: row.quality_label || 'unknown',
       metadataConfidence: Number(row.metadata_confidence),
       needsReview: Boolean(row.needs_review),
       sourceType: row.source_type,
@@ -1071,10 +1072,12 @@ export class GalaxyStore {
       SELECT t.*, ar.name AS artist_name,
              al.title AS album_title, al.cover_file AS album_cover_file,
              al.updated_at AS album_cover_updated_at,
-             (SELECT ar2.name FROM artists ar2 WHERE ar2.id = al.artist_id) AS album_artist_name
+             (SELECT ar2.name FROM artists ar2 WHERE ar2.id = al.artist_id) AS album_artist_name,
+             tq.quality_label AS quality_label
       FROM tracks t
       JOIN artists ar ON ar.id = t.artist_id
       LEFT JOIN albums al ON al.id = t.album_id
+      LEFT JOIN track_quality tq ON tq.track_id = t.id
       ${where}
     `;
   }
@@ -1135,12 +1138,14 @@ export class GalaxyStore {
         `SELECT t.*, ar.name AS artist_name, al.title AS album_title, al.cover_file AS album_cover_file,
                 al.updated_at AS album_cover_updated_at,
                 (SELECT ar2.name FROM artists ar2 WHERE ar2.id = al.artist_id) AS album_artist_name,
+                tq.quality_label AS quality_label,
                 bm25(tracks_fts, 10.0, 6.0, 4.0, 4.0, 2.0, 1.0, 1.0) AS fts_rank,
                 snippet(tracks_fts, 6, '[', ']', '…', 14) AS lyrics_snippet
          FROM tracks_fts
          JOIN tracks t ON t.id = tracks_fts.rowid
          JOIN artists ar ON ar.id = t.artist_id
          LEFT JOIN albums al ON al.id = t.album_id
+         LEFT JOIN track_quality tq ON tq.track_id = t.id
          WHERE tracks_fts MATCH ?
          ORDER BY fts_rank, t.title COLLATE NOCASE, t.id
          LIMIT ?`,

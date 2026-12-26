@@ -323,6 +323,58 @@ async function capturePopulated(context, baseUrl, label) {
     await page.waitForFunction((expected) => document.querySelector('[data-testid="library-count"]')?.textContent === expected, `${expectedLibraryCount} tracks`, { timeout: 15000 });
   }
 
+  // Quality surfaces (Slice 3, turn 2): row badges, album summary, quality filters and evidence view.
+  await open(page, baseUrl, '/?q=Signal%20and%20Noise', '[data-testid="library-filter-input"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid^="track-row-"]').length === 3, null, { timeout: 15000 });
+  if (isMobile) {
+    await page.locator('[data-testid^="track-row-"]').first().evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(300);
+  }
+  await shot(page, `${label}-quality-row-badges`);
+
+  await open(page, baseUrl, '/albums', '[data-testid="album-grid"]');
+  const signalAlbum = page.locator('[data-testid^="album-card-"]').filter({ hasText: 'Signal and Noise' }).first();
+  await signalAlbum.scrollIntoViewIfNeeded();
+  await signalAlbum.click();
+  await page.waitForSelector('[data-testid="album-quality-summary"]', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="album-tracklist"]');
+  await page.waitForTimeout(400);
+  await shot(page, `${label}-quality-album-summary`);
+
+  await open(page, baseUrl, '/?lossless=1&verified=1', '[data-testid="library-count"]');
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="quality-filter-lossless"]')?.getAttribute('aria-pressed') === 'true' &&
+      document.querySelector('[data-testid="quality-filter-verified"]')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10000 },
+  );
+  if (isMobile) {
+    await page.locator('[data-testid="quality-filter-lossless"]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(300);
+  }
+  await page.waitForTimeout(400);
+  await shot(page, `${label}-quality-filters`);
+
+  if (qualitySuspectTitle) {
+    await open(page, baseUrl, `/?q=${encodeURIComponent(qualitySuspectTitle)}`, '[data-testid="library-filter-input"]');
+    const suspectRow = page.locator('[data-testid^="track-row-"]').filter({ hasText: qualitySuspectTitle }).first();
+    await suspectRow.waitFor({ timeout: 10000 });
+    const suspectId = await suspectRow.getAttribute('data-track-id');
+    await suspectRow.locator(`[data-testid="track-menu-${suspectId}"]`).click();
+    await page.getByRole('menuitem', { name: 'Quality evidence' }).click();
+    await page.waitForSelector('[data-testid="quality-evidence-dialog"]');
+    await page.waitForSelector('[data-testid="quality-evidence-content"]', { timeout: 10000 });
+    await page.waitForFunction(() => {
+      const img = document.querySelector('[data-testid="evidence-spectrogram"]');
+      return img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0;
+    }, null, { timeout: 10000 });
+    await page.waitForTimeout(500);
+    await shot(page, `${label}-quality-evidence`);
+    await page.locator('[data-testid="quality-evidence-close"]').click();
+    await page.waitForSelector('[data-testid="quality-evidence-dialog"]', { state: 'hidden' });
+  }
+
   // Batch editor with a preview diff (dialog is cancelled, nothing is written)
   await open(page, baseUrl, '/', '[data-testid="library-count"]');
   await page.waitForSelector('[data-testid="open-batch-edit"]');
@@ -484,12 +536,16 @@ async function main() {
     const qualityFilesDir = path.join(root, 'quality-files');
     const generated = generateQualityFixtureSet(qualityFilesDir);
     const qualityArtist = app.store.getOrCreateArtist('Calibration Fixture');
+    const qualityAlbum = app.store.getOrCreateAlbum('Signal and Noise', qualityArtist, 2026);
+    let qualityTrackNumber = 0;
     const addQualityTrack = async (title, file, format, opts, extraTrack = {}) => {
+      qualityTrackNumber += 1;
       const trackId = app.store.insertTrack({
         title,
         artistId: qualityArtist,
-        albumId: null,
-        year: null,
+        albumId: qualityAlbum,
+        trackNumber: qualityTrackNumber,
+        year: 2026,
         durationMs: 12000,
         filePath: file,
         fileHash: `shot-quality-${title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`,
@@ -509,7 +565,9 @@ async function main() {
     const verifiedDemo = await addQualityTrack('Still Water (Verified Demo)', verifiedFile, 'flac', { acquisitionOrigin: 'bandcamp', acquisitionSource: 'Bandcamp purchase' });
     const suspectDemo = await addQualityTrack('Signal Lost (Transcode Demo)', suspectFile, 'flac', { acquisitionOrigin: 'unknown', acquisitionSource: 'unknown' });
     if (fs.existsSync(youtubeFile)) {
-      await addQualityTrack('Window Light (YouTube Demo)', youtubeFile, 'mp3', {}, { sourceType: 'youtube', sourceUrl: 'https://www.youtube.com/watch?v=qualityDemo' });
+      const youtubeFriendly = path.join(qualityFilesDir, 'Window Light.mp3');
+      fs.copyFileSync(youtubeFile, youtubeFriendly);
+      await addQualityTrack('Window Light (YouTube Demo)', youtubeFriendly, 'mp3', {}, { sourceType: 'youtube', sourceUrl: 'https://www.youtube.com/watch?v=qualityDemo' });
     }
     if (verifiedDemo.quality?.qualityLabel === 'verified_lossless') {
       qualityVerifiedTitle = 'Still Water (Verified Demo)';

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Disc3, ListPlus, Play } from 'lucide-react';
 import { ApiError } from '../lib/api';
 import { formatTotalDuration, pluralize } from '../lib/format';
+import { albumQualitySummaryForTracks } from '../lib/quality';
 import { useLibrary } from '../lib/queries';
 import { usePlayerStore } from '../lib/playerStore';
 import { useUiStore } from '../lib/uiStore';
@@ -34,6 +35,7 @@ export function AlbumDetailPage() {
   }, [library, numericId]);
 
   const contextIds = useMemo(() => tracks.map((track) => track.id), [tracks]);
+  const qualitySummary = useMemo(() => albumQualitySummaryForTracks(tracks), [tracks]);
 
   if (isPending) {
     return (
@@ -111,6 +113,13 @@ export function AlbumDetailPage() {
             <span aria-hidden="true">/</span>
             <span>{formatTotalDuration(album.totalDurationMs)}</span>
           </div>
+          <p
+            className="mt-2 text-[12px] leading-relaxed text-glow"
+            data-testid="album-quality-summary"
+            data-weakest={qualitySummary.weakestLabel || 'unknown'}
+          >
+            Quality: {qualitySummary.text}
+          </p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <button type="button" className="btn btn-primary" onClick={playAll} disabled={tracks.length === 0} data-testid="play-album">
               <Play size={16} aria-hidden="true" />

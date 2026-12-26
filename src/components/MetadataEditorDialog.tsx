@@ -1,6 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Activity,
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
@@ -103,6 +104,7 @@ function describeError(error: unknown, fallback: string): string {
 export function MetadataEditorDialog() {
   const editorTrackId = useUiStore((state) => state.editorTrackId);
   const closeEditor = useUiStore((state) => state.closeEditor);
+  const openQualityEvidence = useUiStore((state) => state.openQualityEvidence);
   const showToast = useUiStore((state) => state.showToast);
   const { data: library } = useLibrary();
   const queryClient = useQueryClient();
@@ -234,6 +236,7 @@ export function MetadataEditorDialog() {
     onSuccess: (result, trackId) => {
       queryClient.setQueryData(['track-metadata-extra', trackId], result.extra);
       refreshKnowledge(trackId);
+      void queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
       const label = qualityLabelText(result.quality?.qualityLabel);
       showToast(`Quality label: ${label}. The audio file was not changed.`, result.quality?.qualityLabel === 'unknown' ? 'info' : 'success');
     },
@@ -958,16 +961,29 @@ export function MetadataEditorDialog() {
                 <div data-testid="extra-quality" className="sm:col-span-2 rounded-[12px] border border-line bg-ground p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="label !mb-0">Signal and quality</h4>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => track && qualityMutation.mutate(track.id)}
-                      disabled={qualityMutation.isPending}
-                      data-testid="quality-analyze"
-                    >
-                      {qualityMutation.isPending ? <LoaderCircle size={13} className="spin" aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}
-                      {qualityMutation.isPending ? 'Analyzing...' : extra.data.quality?.analyzedAt ? 'Analyze again' : 'Analyze audio'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {extra.data.quality ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => track && openQualityEvidence(track.id)}
+                          data-testid="open-quality-evidence"
+                        >
+                          <Activity size={13} aria-hidden="true" />
+                          Quality evidence
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => track && qualityMutation.mutate(track.id)}
+                        disabled={qualityMutation.isPending}
+                        data-testid="quality-analyze"
+                      >
+                        {qualityMutation.isPending ? <LoaderCircle size={13} className="spin" aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}
+                        {qualityMutation.isPending ? 'Analyzing...' : extra.data.quality?.analyzedAt ? 'Analyze again' : 'Analyze audio'}
+                      </button>
+                    </div>
                   </div>
                   {(() => {
                     const quality = extra.data.quality;

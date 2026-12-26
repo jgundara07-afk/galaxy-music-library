@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 import { clsx } from 'clsx';
 import { Link } from 'react-router-dom';
 import { formatTotalDuration, pluralize } from '../lib/format';
+import { albumQualitySummaryForTracks } from '../lib/quality';
+import { useLibrary } from '../lib/queries';
 import type { Album } from '../lib/types';
 import { Artwork } from './Artwork';
 
@@ -61,6 +63,9 @@ export function MetaParts({ parts }: { parts: Array<string | null | undefined | 
 }
 
 export function AlbumCard({ album }: { album: Album }) {
+  const { data: library } = useLibrary();
+  const albumTracks = (library?.tracks ?? []).filter((track) => track.albumId === album.id);
+  const qualitySummary = albumQualitySummaryForTracks(albumTracks);
   return (
     <Link
       to={`/albums/${album.id}`}
@@ -76,6 +81,15 @@ export function AlbumCard({ album }: { album: Album }) {
           {album.year ? `${album.year} / ` : ''}
           {pluralize(album.trackCount, 'track')}
         </div>
+        {albumTracks.length > 0 ? (
+          <div
+            className="mt-1.5 text-[11px] leading-snug text-glow"
+            data-testid={`album-quality-summary-${album.id}`}
+            data-weakest={qualitySummary.weakestLabel || 'unknown'}
+          >
+            {qualitySummary.text}
+          </div>
+        ) : null}
       </div>
     </Link>
   );

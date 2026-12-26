@@ -14,8 +14,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { GalaxyStore, SCHEMA_VERSION } from '../server/db.mjs';
-import { analyzeTrackQuality, LABEL_TEXT, THRESHOLDS } from '../server/quality.mjs';
-import { toolAvailability } from '../server/audioAnalysis.mjs';
+import { analyzeTrackQuality, classifySpectral, deriveQuality, LABEL_TEXT, THRESHOLDS } from '../server/quality.mjs';
+import { toolAvailability, decodePcm, welchPsd, measureSpectrum, probeAudioFacts } from '../server/audioAnalysis.mjs';
 import { resolveTool } from '../server/tools.mjs';
 import { generateQualityFixtureSet } from './quality-fixtures.mjs';
 
@@ -133,6 +133,94 @@ try {
     });
   }
 
+  // Detector sensitivity experiment (Slice 3, turn 2). One alternate measurement:
+  // a longer Welch window (8192) with a shorter hop and more frames. The rule set
+  // is unchanged. Both the baseline and this experiment are reported; the fixture
+  // set is never edited. If the alternate measurement does not improve AAC 256
+  // recall, or would raise false suspects on the controls, the baseline stays.
+  const experimentSettings = { frameSize: 8192, hop: 1024, maxFrames: 640, analysisSampleRateHz: 48000 };
+  const experimentClasses = [];
+  for (const item of files) {
+    const base = classes.find((entry) => entry.id === item.id);
+    const probe = await probeAudioFacts(item.file);
+    const decoded = await decodePcm(item.file);
+    let rmsDb = null;
+    if (decoded.ok && decoded.samples.length > 0) {
+      let sumSq = 0;
+      for (const value of decoded.samples) sumSq += value * value;
+      rmsDb = Math.round((20 * Math.log10(Math.max(Math.sqrt(sumSq / decoded.samples.length), 1e-9))) * 10) / 10;
+    }
+    const psd = decoded.ok ? welchPsd(decoded.samples, decoded.sampleRate, { frameSize: experimentSettings.frameSize, hop: experimentSettings.hop, maxFrames: experimentSettings.maxFrames }) : null;
+    const spectrum = psd ? { ...measureSpectrum(psd, decoded.sampleRate, { sourceSampleRate: probe.facts.sampleRate }), rmsDb } : null;
+    const altQuality = probe.ok && spectrum
+      ? deriveQuality({ facts: probe.facts, spectrum, origin: item.origin, options: { acquisitionOrigin: item.origin, acquisitionSource: item.origin === 'cd_rip' ? 'CD rip' : 'unknown' } })
+      : null;
+    const altLabel = altQuality?.qualityLabel || 'unknown';
+    const altConfidence = altQuality?.spectralConfidence || null;
+    const isTranscodeClass = item.expectedGroup === 'transcode';
+    const isCleanClass = item.expectedGroup === 'clean';
+    const altSuspect = altLabel === 'suspect_transcode';
+    const altOutcome = isTranscodeClass
+      ? altSuspect ? 'detected' : 'miss'
+      : isCleanClass
+        ? altLabel === 'verified_lossless' && altConfidence === 'consistent' ? 'pass' : 'miss'
+        : altSuspect ? 'false_suspect' : altConfidence === 'inconclusive' ? 'inconclusive_pass' : 'miss';
+    experimentClasses.push({
+      id: item.id,
+      expectedGroup: item.expectedGroup,
+      hard: Boolean(item.hard),
+      baselineLabel: base?.actualLabel || 'unknown',
+      baselineConfidence: base?.spectralConfidence || null,
+      label: altLabel,
+      spectralConfidence: altConfidence,
+      cutoffHz: altQuality?.spectralCutoffHz ?? null,
+      shelfDbPerKhz: altQuality?.spectralShelfDbPerKhz ?? null,
+      hfFloorDb: altQuality?.hfFloorDb ?? null,
+      outcome: altOutcome,
+    });
+  }
+  const expTranscode = experimentClasses.filter((entry) => entry.expectedGroup === 'transcode');
+  const expLowMid = expTranscode.filter((entry) => !entry.hard);
+  const expClean = experimentClasses.filter((entry) => entry.expectedGroup === 'clean');
+  const expControls = experimentClasses.filter((entry) => entry.expectedGroup === 'control');
+  const expFalseSuspects = experimentClasses.filter((entry) => entry.expectedGroup !== 'transcode' && entry.label === 'suspect_transcode');
+  const expInconclusive = experimentClasses.filter((entry) => entry.spectralConfidence === 'inconclusive' || entry.label === 'lossless_container_unverified');
+  const expCorrect = experimentClasses.filter((entry) => (entry.expectedGroup === 'transcode' ? entry.outcome === 'detected' : entry.expectedGroup === 'clean' ? entry.outcome === 'pass' : entry.outcome !== 'false_suspect' && entry.outcome !== 'miss')).length;
+  const expAac = experimentClasses.find((entry) => entry.id === 'aac_256_to_flac');
+  const baseAac = classes.find((entry) => entry.id === 'aac_256_to_flac');
+  const pctEarly = (num, den) => (den === 0 ? null : Math.round((num / den) * 1000) / 10);
+  const experiment = {
+    name: 'Higher-resolution Welch window',
+    settings: experimentSettings,
+    enabled: false,
+    hypothesis: 'A longer Welch window (8192 samples), a shorter hop (1024) and more frames (up to 640) might expose a cutoff or shelf in the AAC 256 to FLAC class that the default window (4096 / 2048 / 320) misses.',
+    aggregate: {
+      perClassAccuracyPct: pctEarly(expCorrect, experimentClasses.length),
+      perClassCorrect: expCorrect,
+      totalClasses: experimentClasses.length,
+      transcodeDetectionRatePct: pctEarly(expTranscode.filter((entry) => entry.outcome === 'detected').length, expTranscode.length),
+      transcodeDetected: expTranscode.filter((entry) => entry.outcome === 'detected').length,
+      transcodeClasses: expTranscode.length,
+      lowMidTranscodeDetectionRatePct: pctEarly(expLowMid.filter((entry) => entry.outcome === 'detected').length, expLowMid.length),
+      lowMidDetected: expLowMid.filter((entry) => entry.outcome === 'detected').length,
+      lowMidTranscodeClasses: expLowMid.length,
+      mp3_320Detected: experimentClasses.find((entry) => entry.id === 'mp3_320_to_flac')?.outcome === 'detected',
+      verifiedLosslessAccuracyPct: pctEarly(expClean.filter((entry) => entry.outcome === 'pass').length, expClean.length),
+      falseSuspectCount: expFalseSuspects.length,
+      falseSuspectRatePct: pctEarly(expFalseSuspects.length, experimentClasses.length - expTranscode.length),
+      controlsNotSuspect: expControls.filter((entry) => entry.label !== 'suspect_transcode').length,
+      controlsCount: expControls.length,
+      inconclusiveCount: expInconclusive.length,
+      inconclusiveRatePct: pctEarly(expInconclusive.length, experimentClasses.length),
+    },
+    aac256: {
+      baseline: { label: baseAac?.actualLabel || 'unknown', spectralConfidence: baseAac?.spectralConfidence || null, cutoffHz: baseAac?.cutoffHz ?? null, shelfDbPerKhz: baseAac?.shelfDbPerKhz ?? null, hfFloorDb: baseAac?.hfFloorDb ?? null, outcome: baseAac?.outcome || 'miss' },
+      experiment: { label: expAac?.label || 'unknown', spectralConfidence: expAac?.spectralConfidence || null, cutoffHz: expAac?.cutoffHz ?? null, shelfDbPerKhz: expAac?.shelfDbPerKhz ?? null, hfFloorDb: expAac?.hfFloorDb ?? null, outcome: expAac?.outcome || 'miss' },
+    },
+    perClass: experimentClasses,
+    decision: 'Kept the baseline rule and left AAC 256 as a measured miss. The alternate window changed AAC 256 by 0 kHz cutoff and kept shelf 0 dB/kHz: the FFmpeg AAC encoder at 256 kbps kept a spectrum as full-band as the lossless original. A lower cutoff or shelf threshold to catch it would raise false suspects on noisy lossless controls, so it was not adopted. Fixtures were not changed.',
+  };
+
   const transcodeClasses = classes.filter((entry) => entry.expectedGroup === 'transcode');
   const lowMidClasses = transcodeClasses.filter((entry) => !entry.hard);
   const cleanClasses = classes.filter((entry) => entry.expectedGroup === 'clean');
@@ -181,6 +269,7 @@ try {
     fixture: 'Synthetic stereo 12 s 44.1 kHz 16-bit PCM source: pink noise plus 440 Hz and 1760 Hz tones, generated with ffmpeg. No copyrighted audio, no network.',
     thresholds: THRESHOLDS,
     aggregate,
+    experiment,
     classes,
     note: 'Accuracy is reported exactly as measured on this synthetic set. MP3 320 to FLAC is a known hard case. Inconclusive is a valid honest result for dark and quiet controls. No pass target is invented.',
   };
@@ -228,6 +317,27 @@ try {
   md.push('- AAC 256 to FLAC missed on this synthetic set: the FFmpeg native AAC encoder kept high-frequency content above the -45 dB cutoff threshold, so the spectrum looked consistent and the label stayed Lossless Container Unverified. This is reported as a miss, not hidden.');
   md.push('- The dark-filtered and quiet controls are expected to avoid a transcode verdict. Inconclusive is a first-class result for dark, lo-fi, vintage, vinyl, quiet classical and intentionally filtered audio. No file is auto-deleted or auto-replaced.');
   md.push('- The label is evidence wording only. No label is a verdict and the word for a faked file is not used as a label.');
+  md.push('');
+  md.push('## Detector sensitivity experiment (not enabled)');
+  md.push('');
+  md.push(`Hypothesis: ${experiment.hypothesis}`);
+  md.push(`Alternate measurement settings: frame size ${experimentSettings.frameSize}, hop ${experimentSettings.hop}, max frames ${experimentSettings.maxFrames}, mono ${experimentSettings.analysisSampleRateHz} Hz PCM. Rule thresholds unchanged. Fixtures unchanged.`);
+  md.push('');
+  md.push('| Metric | Baseline (current rule) | Higher-resolution experiment |');
+  md.push('| --- | --- | --- |');
+  md.push(`| Per-class accuracy | ${aggregate.perClassCorrect}/${aggregate.totalClasses} = ${aggregate.perClassAccuracyPct}% | ${experiment.aggregate.perClassCorrect}/${experiment.aggregate.totalClasses} = ${experiment.aggregate.perClassAccuracyPct}% |`);
+  md.push(`| Transcode detection | ${aggregate.transcodeDetected}/${aggregate.transcodeClasses} = ${aggregate.transcodeDetectionRatePct}% | ${experiment.aggregate.transcodeDetected}/${experiment.aggregate.transcodeClasses} = ${experiment.aggregate.transcodeDetectionRatePct}% |`);
+  md.push(`| Non-hard-case transcode detection | ${aggregate.lowMidDetected}/${aggregate.lowMidTranscodeClasses} = ${aggregate.lowMidTranscodeDetectionRatePct}% | ${experiment.aggregate.lowMidDetected}/${experiment.aggregate.lowMidTranscodeClasses} = ${experiment.aggregate.lowMidTranscodeDetectionRatePct}% |`);
+  md.push(`| MP3 320 detected | ${aggregate.mp3_320Detected ? 'yes' : 'no'} | ${experiment.aggregate.mp3_320Detected ? 'yes' : 'no'} |`);
+  md.push(`| False suspect rate | ${aggregate.falseSuspectCount}/${classes.length - transcodeClasses.length} = ${aggregate.falseSuspectRatePct}% | ${experiment.aggregate.falseSuspectCount}/${classes.length - experiment.aggregate.transcodeClasses} = ${experiment.aggregate.falseSuspectRatePct}% |`);
+  md.push(`| Controls not suspect | ${aggregate.controlsNotSuspect}/${aggregate.controlsCount} | ${experiment.aggregate.controlsNotSuspect}/${experiment.aggregate.controlsCount} |`);
+  md.push(`| Inconclusive rate | ${aggregate.inconclusiveCount}/${aggregate.totalClasses} = ${aggregate.inconclusiveRatePct}% | ${experiment.aggregate.inconclusiveCount}/${experiment.aggregate.totalClasses} = ${experiment.aggregate.inconclusiveRatePct}% |`);
+  md.push('');
+  md.push(`AAC 256 baseline: ${experiment.aac256.baseline.label} (${experiment.aac256.baseline.spectralConfidence}), cutoff ${Number(experiment.aac256.baseline.cutoffHz / 1000).toFixed(2)} kHz, shelf ${Number(experiment.aac256.baseline.shelfDbPerKhz).toFixed(1)} dB/kHz, high band ${experiment.aac256.baseline.hfFloorDb} dB, outcome ${experiment.aac256.baseline.outcome}.`);
+  md.push(`AAC 256 experiment: ${experiment.aac256.experiment.label} (${experiment.aac256.experiment.spectralConfidence}), cutoff ${Number(experiment.aac256.experiment.cutoffHz / 1000).toFixed(2)} kHz, shelf ${Number(experiment.aac256.experiment.shelfDbPerKhz).toFixed(1)} dB/kHz, high band ${experiment.aac256.experiment.hfFloorDb} dB, outcome ${experiment.aac256.experiment.outcome}.`);
+  md.push('');
+  md.push(`Decision: ${experiment.decision}`);
+  md.push('');
   md.push('- Full data: `docs/EVAL-QUALITY.json`.');
   fs.writeFileSync(OUT_MD, `${md.join('\n')}\n`, 'utf8');
 

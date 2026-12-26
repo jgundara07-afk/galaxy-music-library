@@ -22,6 +22,7 @@ import { pluralize } from '../lib/format';
 import { useLibrary, useStats } from '../lib/queries';
 import { normalizeSearchText } from '../lib/search';
 import { filterTracks, sortTracks, TRACK_FILTER_LABELS, TRACK_SORT_LABELS } from '../lib/sort';
+import { filterTracksByQuality, isLosslessOnlyLabel, isVerifiedOnlyLabel } from '../lib/quality';
 import type { Track, TrackFilter, TrackSort } from '../lib/types';
 import { usePlayerStore } from '../lib/playerStore';
 import { PageHeader, PageTransition } from '../components/Page';
@@ -60,6 +61,8 @@ export function LibraryPage() {
   const rawSort = searchParams.get('sort');
   const filter: TrackFilter = FILTERS.includes(rawFilter as TrackFilter) ? (rawFilter as TrackFilter) : 'all';
   const sort: TrackSort = SORTS.includes(rawSort as TrackSort) ? (rawSort as TrackSort) : 'recent';
+  const losslessOnly = searchParams.get('lossless') === '1';
+  const verifiedOnly = searchParams.get('verified') === '1';
 
   const updateParam = (key: string, value: string, fallback?: string) => {
     const next = new URLSearchParams(searchParams);
@@ -88,22 +91,35 @@ export function LibraryPage() {
     [tracks],
   );
 
+  const qualityCounts = useMemo(
+    () => ({
+      lossless: tracks.filter((track) => isLosslessOnlyLabel(track.qualityLabel)).length,
+      verified: tracks.filter((track) => isVerifiedOnlyLabel(track.qualityLabel)).length,
+    }),
+    [tracks],
+  );
+
   const queryTokens = useMemo(() => normalizeSearchText(rawQ).split(' ').filter(Boolean), [rawQ]);
 
   const visibleTracks = useMemo(() => {
     const byFilter = filterTracks(tracks, filter);
-    const byQuery = byFilter.filter((track) => matchesQuery(track, queryTokens));
+    const byQuality = filterTracksByQuality(byFilter, { losslessOnly, verifiedOnly });
+    const byQuery = byQuality.filter((track) => matchesQuery(track, queryTokens));
     return sortTracks(byQuery, sort, playCounts);
-  }, [tracks, filter, queryTokens, sort, playCounts]);
+  }, [tracks, filter, losslessOnly, verifiedOnly, queryTokens, sort, playCounts]);
 
   const contextIds = useMemo(() => visibleTracks.map((track) => track.id), [visibleTracks]);
-  const isNarrowed = queryTokens.length > 0 || filter !== 'all';
-  const contextLabel = queryTokens.length > 0 ? 'Search results' : filter === 'all' ? 'Library' : TRACK_FILTER_LABELS[filter];
+  const qualityNarrowed = losslessOnly || verifiedOnly;
+  const isNarrowed = queryTokens.length > 0 || filter !== 'all' || qualityNarrowed;
+  const qualityLabel = losslessOnly && verifiedOnly ? 'Lossless and verified only' : losslessOnly ? 'Lossless only' : verifiedOnly ? 'Verified only' : null;
+  const contextLabel = queryTokens.length > 0 ? 'Search results' : qualityLabel || (filter === 'all' ? 'Library' : TRACK_FILTER_LABELS[filter]);
 
   const clearFilters = () => {
     const next = new URLSearchParams(searchParams);
     next.delete('q');
     next.delete('filter');
+    next.delete('lossless');
+    next.delete('verified');
     setSearchParams(next, { replace: true });
   };
 
@@ -259,6 +275,27 @@ export function LibraryPage() {
                     <span className="chip-count">{counts[item]}</span>
                   </button>
                 ))}
+                <span className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={losslessOnly}
+                  onClick={() => updateParam('lossless', losslessOnly ? '' : '1')}
+                  data-testid="quality-filter-lossless"
+                >
+                  Lossless only
+                  <span className="chip-count">{qualityCounts.lossless}</span>
+                </button>
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={verifiedOnly}
+                  onClick={() => updateParam('verified', verifiedOnly ? '' : '1')}
+                  data-testid="quality-filter-verified"
+                >
+                  Verified only
+                  <span className="chip-count">{qualityCounts.verified}</span>
+                </button>
               </div>
               <div className="flex items-center gap-2">
                 <label htmlFor="library-sort" className="font-mono text-[12px] uppercase tracking-[0.08em] text-soft">
@@ -317,7 +354,9 @@ export function LibraryPage() {
                 description={
                   rawQ.trim()
                     ? `Nothing in this view matches “${rawQ.trim()}”. Try a different title, artist, or album, or clear the filters.`
-                    : 'No tracks are in this view yet. Clear the filters to see your whole library.'
+                    : qualityNarrowed
+                      ? 'No tracks match these quality filters. Unknown tracks stay out of Lossless only until analysis runs. Clear the filters to see your whole library.'
+                      : 'No tracks are in this view yet. Clear the filters to see your whole library.'
                 }
                 compact
               >

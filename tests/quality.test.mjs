@@ -273,6 +273,10 @@ test('API quality analyze returns label facts and serves the spectrogram thumbna
     const labels = await api.get('/api/quality/labels');
     assert.equal(labels.status, 200);
     assert.equal(labels.body.labels.verified_lossless, 'Verified Lossless');
+    const libAfter = (await api.get('/api/library')).body;
+    assert.equal(libAfter.tracks.find((entry) => entry.id === track.id).qualityLabel, 'lossy_source_ceiling', 'library rows carry the stored quality label for badges and filters');
+    const searchAfter = (await api.get('/api/search?q=First')).body;
+    assert.equal(searchAfter.tracks.find((entry) => entry.id === track.id).qualityLabel, 'lossy_source_ceiling', 'search result rows carry the stored quality label too');
     // Spectrogram route is only present when a thumbnail exists; fixture MP3 analysis produces one with ffmpeg.
     if (response.body.extra.quality.spectrogramFile) {
       const png = await fetch(`${app.url}/api/tracks/${track.id}/spectrogram`);

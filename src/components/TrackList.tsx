@@ -7,6 +7,7 @@ import { api, ApiError } from '../lib/api';
 import { LIBRARY_KEY, STATS_KEY } from '../lib/queries';
 import type { LibraryData, SearchSnippet, Track } from '../lib/types';
 import { formatClock } from '../lib/format';
+import { qualityLabelText } from '../lib/quality';
 import { usePlayerStore } from '../lib/playerStore';
 import { useUiStore } from '../lib/uiStore';
 import { Artwork } from './Artwork';
@@ -195,6 +196,14 @@ function TrackRow({
                 Link
               </span>
             ) : null}
+            <span
+              className="badge shrink-0 max-sm:!px-1.5 max-sm:!text-[10px]"
+              title={`Quality label: ${qualityLabelText(track.qualityLabel)}. Evidence only, not a verdict.`}
+              data-testid={`track-quality-badge-${track.id}`}
+              data-label={track.qualityLabel || 'unknown'}
+            >
+              {qualityLabelText(track.qualityLabel)}
+            </span>
             {lyricsMatch ? (
               <span className="badge badge-glow" title={lyricsHitText ? `Lyrics match: ${lyricsHitText}` : 'Matched in lyrics'} data-testid={`track-lyrics-badge-${track.id}`}>
                 <Music2 size={11} aria-hidden="true" />

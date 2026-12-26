@@ -1,6 +1,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
+  Activity,
   ArrowDown,
   ArrowUp,
   ListEnd,
@@ -40,6 +41,7 @@ export function TrackActionsMenu({
   const playNext = usePlayerStore((state) => state.playNext);
   const addToQueue = usePlayerStore((state) => state.addToQueue);
   const openEditor = useUiStore((state) => state.openEditor);
+  const openQualityEvidence = useUiStore((state) => state.openQualityEvidence);
   const openRemoveTrack = useUiStore((state) => state.openRemoveTrack);
   const openCreatePlaylist = useUiStore((state) => state.openCreatePlaylist);
   const showToast = useUiStore((state) => state.showToast);
@@ -118,6 +120,14 @@ export function TrackActionsMenu({
           ) : null}
 
           <DropdownMenu.Separator className="menu-sep" />
+          <DropdownMenu.Item
+            className="menu-item"
+            onSelect={() => openQualityEvidence(track.id)}
+            data-testid={`track-quality-evidence-${track.id}`}
+          >
+            <Activity size={15} aria-hidden="true" />
+            Quality evidence
+          </DropdownMenu.Item>
           <DropdownMenu.Item className="menu-item" onSelect={() => openEditor(track.id)}>
             <Pencil size={15} aria-hidden="true" />
             Edit metadata

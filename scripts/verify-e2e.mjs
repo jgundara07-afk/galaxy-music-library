@@ -26,6 +26,8 @@ import { chromium } from 'playwright-core';
 import { createGalaxyServer } from '../server/index.mjs';
 import { GalaxyStore } from '../server/db.mjs';
 import { applyFieldWithProvenance } from '../server/provenance.mjs';
+import { analyzeTrackQuality } from '../server/quality.mjs';
+import { generateQualityFixtureSet } from './quality-fixtures.mjs';
 import { FIXTURES, ROOT, createFakeYtDlp, fixturePath, tempDir } from '../tests/helpers.mjs';
 
 process.env.GALAXY_OFFLINE = '1';
@@ -1298,6 +1300,149 @@ async function main() {
     assert.ok(Array.isArray(explain.fields), 'explain still loads after quality analysis');
     await page.getByRole('button', { name: 'Cancel' }).click();
     await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
+  });
+
+  await step('slice 3 turn 2: quality badges, album summary, quality filters, and spectrogram evidence view', async () => {
+    // Row badge after analysis in the previous step (Unknown before, text label now).
+    await gotoPage(page, baseUrl, '/?q=First%20Light', '[data-testid="library-filter-input"]');
+    await page.waitForSelector('[data-testid^="track-row-"]');
+    const firstLightRow = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'First Light' }).first();
+    const firstLightId = await firstLightRow.getAttribute('data-track-id');
+    const firstLightBadge = firstLightRow.locator(`[data-testid="track-quality-badge-${firstLightId}"]`);
+    await firstLightBadge.waitFor();
+    assert.equal(await firstLightBadge.innerText(), 'Lossy Source Ceiling', 'row badge shows the analyzed label as text');
+    assert.equal(await firstLightBadge.getAttribute('data-label'), 'lossy_source_ceiling');
+
+    // Unanalysed track keeps Unknown on its row, never a guessed quality.
+    await gotoPage(page, baseUrl, '/?q=Salt%20Air', '[data-testid="library-filter-input"]');
+    const saltRow = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'Salt Air' }).first();
+    await saltRow.waitFor();
+    const saltId = await saltRow.getAttribute('data-track-id');
+    assert.equal(await saltRow.locator(`[data-testid="track-quality-badge-${saltId}"]`).innerText(), 'Unknown', 'pending row badge is Unknown');
+
+    // Seed a mixed-label album with two real local quality analyses (verified FLAC and MP3-to-FLAC).
+    const qualityDir = path.join(root, 'e2e-quality-files');
+    const generated = generateQualityFixtureSet(qualityDir);
+    const qualityArtist = app.store.getOrCreateArtist('Calibration Fixture');
+    const qualityAlbum = app.store.getOrCreateAlbum('Signal and Noise E2E', qualityArtist, 2026);
+    const insertQuality = (title, file, trackNumber, fileHash) =>
+      app.store.insertTrack({
+        title,
+        artistId: qualityArtist,
+        albumId: qualityAlbum,
+        trackNumber,
+        year: 2026,
+        durationMs: 12000,
+        filePath: file,
+        fileHash,
+        sourceHash: `${fileHash}-src`,
+        format: file.endsWith('.flac') ? 'flac' : 'mp3',
+        originalName: path.basename(file),
+        sourceType: 'local',
+        albumArtist: 'Calibration Fixture',
+      });
+    const verifiedId = insertQuality('Still Water E2E', generated.files.find((entry) => entry.id === 'flac_original').file, 1, 'e2e-quality-verified');
+    const suspectId = insertQuality('Signal Lost E2E', generated.files.find((entry) => entry.id === 'mp3_128_to_flac').file, 2, 'e2e-quality-suspect');
+    const verifiedQuality = await analyzeTrackQuality(app.store, verifiedId, { dataDir, acquisitionOrigin: 'bandcamp', acquisitionSource: 'Bandcamp purchase' });
+    const suspectQuality = await analyzeTrackQuality(app.store, suspectId, { dataDir, acquisitionOrigin: 'unknown', acquisitionSource: 'unknown' });
+    assert.equal(verifiedQuality.qualityLabel, 'verified_lossless');
+    assert.equal(suspectQuality.qualityLabel, 'suspect_transcode');
+
+    const library = await getJson(baseUrl, '/api/library');
+    const byQualityId = (id) => library.tracks.find((track) => track.id === id);
+    assert.equal(byQualityId(verifiedId).qualityLabel, 'verified_lossless', 'library API carries quality label for badges');
+    assert.equal(byQualityId(suspectId).qualityLabel, 'suspect_transcode');
+    assert.equal(byQualityId(Number(firstLightId)).qualityLabel, 'lossy_source_ceiling');
+    assert.equal(byQualityId(Number(saltId)).qualityLabel, 'unknown');
+    const losslessCount = library.tracks.filter((track) => ['verified_lossless', 'lossless_container_unverified', 'suspect_transcode'].includes(track.qualityLabel)).length;
+    const verifiedCount = library.tracks.filter((track) => track.qualityLabel === 'verified_lossless').length;
+    assert.ok(losslessCount >= 2, `lossless count: ${losslessCount}`);
+    assert.ok(verifiedCount >= 1, `verified count: ${verifiedCount}`);
+
+    // Row badges and album summary in the UI.
+    await gotoPage(page, baseUrl, '/?q=Signal%20and%20Noise%20E2E', '[data-testid="library-filter-input"]');
+    await waitFor(async () => (await page.locator('[data-testid^="track-row-"]').count()) === 2, 'two seeded quality rows', 15000);
+    assert.equal(await page.locator(`[data-testid="track-quality-badge-${verifiedId}"]`).innerText(), 'Verified Lossless');
+    assert.equal(await page.locator(`[data-testid="track-quality-badge-${suspectId}"]`).innerText(), 'Suspect Transcode');
+
+    await gotoPage(page, baseUrl, '/albums', '[data-testid="album-grid"]');
+    const qualityAlbumCard = page.locator(`[data-testid="album-card-${qualityAlbum}"]`);
+    await qualityAlbumCard.waitFor();
+    const cardSummary = await qualityAlbumCard.locator(`[data-testid="album-quality-summary-${qualityAlbum}"]`).innerText();
+    assert.equal(cardSummary, 'Labels differ. Weakest: Suspect Transcode', `album card summary: ${cardSummary}`);
+    await qualityAlbumCard.click();
+    await page.waitForSelector('[data-testid="album-quality-summary"]');
+    assert.equal(await page.locator('[data-testid="album-quality-summary"]').innerText(), 'Quality: Labels differ. Weakest: Suspect Transcode');
+    assert.equal(await page.locator('[data-testid="album-quality-summary"]').getAttribute('data-weakest'), 'suspect_transcode');
+
+    // Lossless only filter with the existing sort and search.
+    await gotoPage(page, baseUrl, '/?lossless=1&sort=title', '[data-testid="library-count"]');
+    await waitFor(async () => (await page.locator('[data-testid^="track-row-"]').count()) === losslessCount, 'lossless rows match API count', 15000);
+    assert.equal(await page.locator('[data-testid="quality-filter-lossless"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('[data-testid="quality-filter-verified"]').getAttribute('aria-pressed'), 'false');
+    const losslessTitles = await page.locator('[data-testid^="track-row-"] .track-title-btn').allInnerTexts();
+    assert.deepEqual(losslessTitles, [...losslessTitles].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })), `lossless list keeps title sort: ${losslessTitles.join(' | ')}`);
+    assert.ok(losslessTitles.includes('Still Water E2E') && losslessTitles.includes('Signal Lost E2E'), 'lossless filter shows verified and suspect lossless containers');
+    assert.ok(!losslessTitles.includes('Salt Air'), 'unknown tracks stay out of Lossless only');
+    await page.locator('[data-testid="library-filter-input"]').fill('Lost');
+    await waitFor(async () => (await page.locator('[data-testid^="track-row-"]').count()) === 1, 'search combines with lossless filter', 10000);
+    assert.equal(await page.locator('[data-testid^="track-row-"] .track-title-btn').innerText(), 'Signal Lost E2E');
+
+    // Both filters active: Lossless only and Verified only.
+    await gotoPage(page, baseUrl, '/?lossless=1&verified=1', '[data-testid="library-count"]');
+    await waitFor(async () => (await page.locator('[data-testid^="track-row-"]').count()) === verifiedCount, 'verified rows match API count', 15000);
+    assert.equal(await page.locator('[data-testid="quality-filter-lossless"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('[data-testid="quality-filter-verified"]').getAttribute('aria-pressed'), 'true');
+    const bothTitles = await page.locator('[data-testid^="track-row-"] .track-title-btn').allInnerTexts();
+    assert.ok(bothTitles.includes('Still Water E2E') && !bothTitles.includes('Signal Lost E2E'), 'both filters leave only verified tracks');
+
+    // Honest empty state when combined filters and search match nothing.
+    await page.locator('[data-testid="library-filter-input"]').fill('zzzz-no-match');
+    await waitFor(async () => (await page.locator('[data-testid^="track-row-"]').count()) === 0, 'empty combined filter state', 10000);
+    await waitFor(async () => (await page.locator('main').innerText()).includes('No tracks match'), 'empty filter state is honest', 10000);
+    await page.getByRole('button', { name: 'Clear filters' }).last().click();
+    await waitFor(async () => (await page.locator('[data-testid^="track-row-"]').count()) === library.tracks.length, 'clear filters restores the full list', 15000);
+
+    // Spectrogram evidence view from the row menu.
+    await gotoPage(page, baseUrl, '/?q=Signal%20Lost%20E2E', '[data-testid="library-filter-input"]');
+    const suspectRow = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'Signal Lost E2E' }).first();
+    await suspectRow.waitFor();
+    await suspectRow.locator(`[data-testid="track-menu-${suspectId}"]`).click();
+    await page.getByRole('menuitem', { name: 'Quality evidence' }).click();
+    await page.waitForSelector('[data-testid="quality-evidence-dialog"]');
+    await page.waitForSelector('[data-testid="quality-evidence-content"]', { timeout: 10000 });
+    assert.equal(await page.locator('[data-testid="evidence-label"]').innerText(), 'Suspect Transcode');
+    assert.match(await page.locator('[data-testid="evidence-cutoff"]').innerText(), /^16\.\d\d kHz$/, 'evidence cutoff value');
+    assert.match(await page.locator('[data-testid="evidence-shelf"]').innerText(), /^9\d\.\d dB per kHz$/, 'evidence shelf value');
+    assert.equal(await page.locator('[data-testid="evidence-confidence"]').innerText(), 'Evidence of a likely lossy ancestor');
+    assert.doesNotMatch(await page.locator('[data-testid="evidence-analyzed"]').innerText(), /Not analyzed yet/, 'evidence shows analyzed date');
+    assert.match(await page.locator('[data-testid="evidence-analyzed"]').innerText(), /\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
+    const sentence = await page.locator('[data-testid="evidence-sentence"]').innerText();
+    assert.match(sentence, /not a verdict/i, 'evidence sentence says evidence, not a verdict');
+    assert.doesNotMatch(sentence, /fake/i, 'evidence view never uses a verdict word');
+    const spectrogramImg = page.locator('[data-testid="evidence-spectrogram"]');
+    await spectrogramImg.waitFor();
+    await waitFor(() => spectrogramImg.evaluate((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0), 'evidence spectrogram loaded', 10000);
+    await page.locator('[data-testid="quality-evidence-close"]').click();
+    await page.waitForSelector('[data-testid="quality-evidence-dialog"]', { state: 'hidden' });
+
+    // Evidence view for a pending track is honest: Unknown, no invented values.
+    await gotoPage(page, baseUrl, '/?q=Salt%20Air', '[data-testid="library-filter-input"]');
+    const pendingRow = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'Salt Air' }).first();
+    await pendingRow.waitFor();
+    await pendingRow.locator(`[data-testid="track-menu-${saltId}"]`).click();
+    await page.getByRole('menuitem', { name: 'Quality evidence' }).click();
+    await page.waitForSelector('[data-testid="quality-evidence-empty"]', { timeout: 10000 });
+    assert.equal(await page.locator('[data-testid="evidence-label"]').innerText(), 'Unknown');
+    assert.match(await page.locator('[data-testid="evidence-sentence"]').innerText(), /pending/i, 'pending evidence says analysis is pending');
+    assert.equal(await page.locator('[data-testid="evidence-spectrogram"]').count(), 0, 'no fake spectrogram for a pending track');
+    await page.locator('[data-testid="quality-evidence-close"]').click();
+    await page.waitForSelector('[data-testid="quality-evidence-dialog"]', { state: 'hidden' });
+
+    // Remove the two seeded E2E quality tracks so later count assertions see the original fixture library.
+    app.store.deleteTrack(verifiedId);
+    app.store.deleteTrack(suspectId);
+    app.store.cleanupOrphans();
   });
 
   console.log('\nPhase 2c — full-text search with lyrics, likes, smart views, artist view, M3U8, lyrics panel');

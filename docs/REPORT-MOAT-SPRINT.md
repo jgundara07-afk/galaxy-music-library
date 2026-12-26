@@ -134,3 +134,45 @@ Status: turn 1 delivered on Linux and headless. Later-turn UI items (badges on r
 - Windows repeat of `npm run eval:quality` with bundled or installed ffmpeg/ffprobe, and the Windows UI check for the signal card, using `docs/WINDOWS-PROOF-CHECKLIST.md` §7.7.
 - Windows check that missing ffmpeg or ffprobe keeps the label Unknown with the exact reason.
 - Later-turn items list above; Windows install, migration with real data and real speakers remain pending from earlier slices.
+
+
+## Slice 3: Lossless quality truth (turn 2 of 3)
+
+Turn 2 adds the quality surfaces and one measured detector experiment. Upgrade queue, replace flow with archive and undo, track 47 acceptance test and storage budget panel stay for turn 3. No file is converted, deleted or replaced.
+
+### Quality surfaces (spec section 8)
+
+- Row quality badge: every track row now shows its stored quality label as text, using the existing badge tokens (frame, raised fill, mono type, border). It is never colour alone. The label is the exact section 6.2 text: Verified Lossless, Lossless Container Unverified, Suspect Transcode, Lossy High, Lossy Source Ceiling, Unknown. An unanalysed track shows Unknown. After analysis the row updates without a page reload. Library and search APIs now include `qualityLabel` on each track (left join on `track_quality` in `server/db.mjs`).
+- Album quality summary: shown on every album card in the Albums grid and in the album detail header. When all files share a label it states that label (an album of unanalysed files says Unknown (analysis pending)). When files differ it states the weakest label plainly, for example "Labels differ. Weakest: Lossy Source Ceiling" or "Labels differ. Weakest: Suspect Transcode". The summary never hides a weak file or shows only a colour mark.
+- Weakest-label order (lowest to highest): Unknown (pending analysis), Suspect Transcode, Lossy Source Ceiling, Lossy High, Lossless Container Unverified, Verified Lossless. Unknown counts as weakest because leaving a file unanalysed is an omission, not a pass.
+- Lossless only filter and Verified only toggle: both sit in the track list filter bar with text labels and counts. They combine with the existing All tracks / Needs review / From this PC / From links chips, the search box and the sort selector.
+  - Lossless only shows tracks whose container is lossless and whose source is not a known lossy ceiling: Verified Lossless, Lossless Container Unverified and Suspect Transcode. Unknown stays out until analysis runs, and lossy labels stay out. Suspect Transcode stays visible with its label because hiding it would omit evidence.
+  - Verified only shows only Verified Lossless tracks.
+  - Both toggles can be active at the same time; the result is the intersection (Verified Lossless tracks). URL parameters are `lossless=1` and `verified=1`, and Clear filters resets them along with search and the source chip.
+- Spectrogram evidence view: opened from the track row menu item Quality evidence or from the Quality evidence button in the Signal and quality card. It shows the stored spectrogram thumbnail, cutoff (kHz), shelf (dB per kHz), confidence (Consistent spectrum, Evidence of a likely lossy ancestor, or Inconclusive), analyzed date and time in UTC, the evidence sentence, codec facts and the permanent source ceiling. The evidence wording has no verdict word. When a track is not analysed it shows the Unknown label and says analysis is pending, with no invented values and no spectrogram. Loading and fetch-error states are separate and honest ("Loading stored quality evidence..." and an error with Try again). If ffmpeg is missing and no thumbnail was made, the view says so.
+- Empty state in the track list explains that no tracks match the quality filters and that Unknown tracks stay out of Lossless only until analysis runs. Clear filters is offered.
+
+### Detector quality experiment (AAC 256)
+
+- Tried one better measurement only: a longer Welch window (8192 samples instead of 4096), a shorter hop (1024 instead of 2048) and more frames (up to 640 instead of 320). Rule thresholds and fixtures were not changed.
+- Both numbers are published in `docs/EVAL-QUALITY.md` and `docs/EVAL-QUALITY.json` (`experiment` block):
+  - Baseline (current rule): per-class 10/11 = 90.9%; transcode 7/8 = 87.5%; non-hard-case 6/7 = 85.7%; false suspect 0/3 = 0%; inconclusive 3/11 = 27.3%; controls not suspect 2/2; MP3 320 detected.
+  - Higher-resolution experiment: per-class 10/11 = 90.9%; transcode 7/8 = 87.5%; non-hard-case 6/7 = 85.7%; false suspect 0/3 = 0%; inconclusive 3/11 = 27.3%; controls not suspect 2/2; MP3 320 detected.
+  - AAC 256 baseline: Lossless Container Unverified, consistent, cutoff 21.90 kHz, shelf 0.0 dB/kHz, high band -13.3 dB, outcome miss.
+  - AAC 256 experiment: Lossless Container Unverified, consistent, cutoff 21.90 kHz, shelf 0.0 dB/kHz, high band -13.2 dB, outcome miss.
+- Decision: keep the current rule and leave AAC 256 as a measured miss. The alternate window changed AAC 256 by 0 kHz cutoff and kept shelf 0 dB/kHz. The FFmpeg native AAC encoder at 256 kbps kept a spectrum as full-band as the lossless original on this synthetic source. Lowering cutoff or shelf thresholds to catch it would risk false suspects on noisy lossless content, including the controls. No fixture was adjusted.
+
+### Proof counts for Slice 3 turn 2
+
+- Build: pass (`tsc -b` and vite build).
+- Unit: 89/89 pass (14 new tests in `src/lib/quality.test.ts` for badge text rules, Lossless only and Verified only filters, filter + search + sort combination, album weakest-label summary and pending handling).
+- Backend: 81/81 pass. The existing quality API test now also asserts that library and search rows carry `qualityLabel` for badges and filters.
+- E2E: 35/35 checks pass in 97.0 s. The new slice 3 turn 2 check covers row badge Unknown before analysis and the stored label after, library API labels, seeded mixed-label album summary on the card and album header, Lossless only with title sort and search, both filters active, honest empty state, spectrogram evidence view values and wording, pending evidence view with no fake spectrogram, and cleanup of seeded test tracks.
+- Quality calibration: baseline and experiment numbers above; AAC 256 remains the one measured miss.
+- Screenshots: 77 at 1440x900 and 375x812, including fresh `quality-row-badges`, `quality-album-summary`, `quality-filters` and `quality-evidence` at both sizes. Viewed at both sizes: text labels visible without colour, weakest album label stated plainly, both filters pressed, spectrogram thumbnail and cutoff/shelf/confidence/analyzed date present, evidence sentence says "not a verdict", no token visible, no horizontal overflow, no console errors.
+
+### What stays pending on Jatin's Windows machine (Slice 3 turn 2)
+
+- Windows checks in `docs/WINDOWS-PROOF-CHECKLIST.md` §7.7 and §7.8: repeat calibration, check badges, album summary, both filters, evidence view and pending state at 1440x900 and 375x812.
+- Turn 3 items stay pending: upgrade queue with export wishlist, replace flow with staged checksum, transaction pointer swap, preserved plays/likes/playlists/notes/edits, archive folder, undo and audit, track 47 acceptance test, storage budget panel.
+- Never claim bit-perfect playback. Never convert a file without the user's action.

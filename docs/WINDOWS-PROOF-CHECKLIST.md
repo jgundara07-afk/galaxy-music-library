@@ -197,6 +197,19 @@ Goal: repeat the local quality calibration and UI check on Windows. Everything i
 
 Record: PASS/FAIL for calibration, PASS/FAIL for UI label and permanent ceiling, PASS/FAIL for missing tool Unknown, date, tester, Windows version, exact aggregate numbers, misses listed, and the attached files.
 
+## 7.8 Quality surfaces capture (Slice 3, turn 2)
+
+Goal: repeat the quality surface checks on Windows at 1440x900 and 375x812. Everything is local and uses synthetic calibration files.
+
+1. Run `node scripts\eval-quality.mjs` again and open `docs\EVAL-QUALITY.md`. Confirm the new "Detector sensitivity experiment (not enabled)" section lists both the baseline and higher-resolution numbers, and that AAC 256 remains a measured miss. Confirm no fixture file was edited.
+2. Start the app. On the Library screen confirm each track row shows a text quality badge. Unanalysed tracks must say Unknown. Analyze a track in track detail and confirm its row badge changes to the stored label without a page reload.
+3. Open Albums. Confirm each album card shows a quality summary line. Open an album with mixed labels (for example one FLAC from a trustworthy purchase or CD rip and one FLAC made from an MP3) and confirm the card and album header say "Labels differ. Weakest: ..." with the weakest label stated plainly.
+4. On the Library screen turn on Lossless only. Confirm Unknown and lossy rows leave the list, and search and sort still work. Turn on Verified only too. Confirm only Verified Lossless rows remain and both toggle buttons show pressed. Try a search with no match and confirm the empty state is honest and Clear filters restores the full list.
+5. Open the row menu for an analysed track and choose Quality evidence. Confirm the stored spectrogram, cutoff, shelf, confidence, analyzed date and UTC time, and the evidence sentence with no verdict word. Open Quality evidence for an unanalysed track and confirm it says Unknown and analysis is pending with no spectrogram or invented values.
+6. Capture 1440x900 and 375x812 screenshots of: row list with badges, album summary, both filters active, and the evidence view. Confirm no token is visible, no horizontal overflow happens, and no console errors appear.
+
+Record: PASS/FAIL for badges, album summary, both filters, evidence view, pending state and experiment table; date; tester; Windows version; exact card and album summary values seen; and the attached files.
+
 ## 8. Bit-perfect (not claimed)
 
 No item here is required for this sprint. Do not claim bit-perfect audio in any demo. A future Windows WASAPI exclusive spike needs its own report.
