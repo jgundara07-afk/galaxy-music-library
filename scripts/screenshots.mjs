@@ -92,8 +92,13 @@ async function capturePopulated(context, baseUrl, label) {
 
   // Library (primary screen)
   await open(page, baseUrl, '/', '[data-testid="library-count"]');
-  await page.waitForFunction(() => document.querySelector('[data-testid="library-count"]')?.textContent === '11 tracks', null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('[data-testid="library-count"]')?.textContent === '13 tracks', null, { timeout: 15000 });
   await shot(page, `${label}-library`);
+
+  // Review queue (two pending inbox suggestions)
+  await open(page, baseUrl, '/review', '[data-testid="review-list"]');
+  await page.waitForSelector('[data-testid^="review-card-"]');
+  await shot(page, `${label}-review-queue`);
 
   // Albums
   await open(page, baseUrl, '/albums', '[data-testid="album-grid"]');
@@ -168,9 +173,14 @@ async function capturePopulated(context, baseUrl, label) {
   await open(page, baseUrl, '/settings', '[data-testid="library-dir"]');
   await shot(page, `${label}-settings`);
 
+  // Inbox settings (folder, watcher switch, scan summary)
+  await page.locator('[data-testid="inbox-settings"]').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(450);
+  await shot(page, `${label}-inbox-settings`);
+
   // Metadata editor open on the low-confidence fixture
   await open(page, baseUrl, '/?filter=review', '[data-testid="library-count"]');
-  await page.waitForFunction(() => /Showing 2 of 11 tracks/.test(document.querySelector('[data-testid="library-count"]')?.textContent || ''), null, { timeout: 15000 });
+  await page.waitForFunction(() => /Showing 4 of 13 tracks/.test(document.querySelector('[data-testid="library-count"]')?.textContent || ''), null, { timeout: 15000 });
   const flagged = page.locator('[data-testid^="track-row-"]').filter({ hasText: 'Track 09' }).first();
   const flaggedId = await flagged.getAttribute('data-track-id');
   await flagged.scrollIntoViewIfNeeded();
@@ -181,6 +191,19 @@ async function capturePopulated(context, baseUrl, label) {
   await shot(page, `${label}-metadata-editor`);
   await page.getByRole('button', { name: 'Cancel' }).click();
   await page.waitForSelector('[data-testid="metadata-dialog"]', { state: 'hidden' });
+
+  // Batch editor with a preview diff (dialog is cancelled, nothing is written)
+  await open(page, baseUrl, '/', '[data-testid="library-count"]');
+  await page.waitForSelector('[data-testid="open-batch-edit"]');
+  await page.locator('[data-testid="open-batch-edit"]').click();
+  await page.waitForSelector('[data-testid="batch-dialog"]');
+  await page.locator('[data-testid="batch-field-genre"]').fill('Electronic');
+  await page.locator('[data-testid="batch-preview"]').click();
+  await page.waitForSelector('[data-testid="batch-preview-result"]', { timeout: 15000 });
+  await page.waitForTimeout(450);
+  await shot(page, `${label}-batch-editor`);
+  await page.locator('[data-testid="batch-dialog"]').getByRole('button', { name: 'Close', exact: true }).click();
+  await page.waitForSelector('[data-testid="batch-dialog"]', { state: 'hidden' });
 
   if (isMobile) {
     await open(page, baseUrl, '/', '[data-testid="library-count"]');
@@ -207,6 +230,7 @@ async function captureEmpty(context, baseUrl, label) {
     ['empty-search', '/search', '[data-testid="search-empty-state"]'],
     ['empty-now-playing', '/now-playing', '[data-testid="now-playing-empty-state"]'],
     ['empty-stats', '/stats', '[data-testid="stats-empty-state"]'],
+    ['empty-review', '/review', '[data-testid="review-empty-state"]'],
   ];
   for (const [name, route, selector] of cases) {
     if (label === '375' && name !== 'empty-library') continue;
@@ -266,6 +290,27 @@ async function main() {
   for (const title of ['Night Ferry', 'Low Gravity']) {
     await api.post(`/api/playlists/${ferryPlaylist.body.id}/tracks`, { trackId: trackByTitle(title).id });
   }
+
+  // Inbox scan: two messy files go through the real scanner so the review queue has content.
+  const inbox = path.join(dataDir, 'Inbox');
+  fs.mkdirSync(inbox, { recursive: true });
+  const midnightFile = path.join(inbox, 'Nova Vale - Midnight Run (Official Video) [HD].mp3');
+  const midnightMade = spawnSync(
+    'ffmpeg',
+    ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=8', '-c:a', 'libmp3lame', '-q:a', '5', midnightFile],
+    { encoding: 'utf8' },
+  );
+  assert.equal(midnightMade.status, 0, `could not generate inbox audio: ${midnightMade.stderr}`);
+  const paperMade = spawnSync(
+    'ffmpeg',
+    ['-hide_banner', '-loglevel', 'error', '-y', '-i', fixturePath(9), '-map', '0:a:0', '-map_metadata', '-1', '-c', 'copy', path.join(inbox, 'The Lantern Set - Paper Planes (Lyrics).mp3')],
+    { encoding: 'utf8' },
+  );
+  assert.equal(paperMade.status, 0, `could not generate inbox audio: ${paperMade.stderr}`);
+  const inboxReport = await api.post('/api/inbox/scan', { dryRun: false });
+  assert.equal(inboxReport.status, 200);
+  assert.equal(inboxReport.body.copied, 2);
+  assert.equal(inboxReport.body.needsReview, 2);
 
   // A small, honest listening history so Stats has real content to render.
   const seededPlays = [

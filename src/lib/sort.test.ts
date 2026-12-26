@@ -19,6 +19,8 @@ function makeTrack(overrides: Partial<Track> & { id: number; title: string }): T
     sampleRate: 44_100,
     sizeBytes: 1000,
     coverUrl: null,
+    thumbUrl: null,
+    liked: false,
     metadataConfidence: 100,
     needsReview: false,
     sourceType: 'local',

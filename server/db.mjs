@@ -138,23 +138,183 @@ CREATE TABLE IF NOT EXISTS imports (
 
 const nowIso = () => new Date().toISOString();
 
+function hasColumn(db, table, column) {
+  return db.prepare(`PRAGMA table_info(${table})`).all().some((row) => row.name === column);
+}
+
+/**
+ * Versioned schema migrations. Each migration is idempotent and runs inside a
+ * transaction. Before any migration the database is copied to Backups/.
+ */
+const MIGRATIONS = [
+  {
+    version: 2,
+    name: 'v2-metadata-inbox',
+    up(db) {
+      const addColumn = (table, column, definition) => {
+        if (!hasColumn(db, table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      };
+      addColumn('tracks', 'album_artist', 'TEXT');
+      addColumn('tracks', 'liked', 'INTEGER NOT NULL DEFAULT 0');
+      addColumn('tracks', 'lyrics_plain', 'TEXT');
+      addColumn('tracks', 'lyrics_synced', 'TEXT');
+      addColumn('tracks', 'lyrics_source', 'TEXT');
+      addColumn('tracks', 'ai_tags', 'TEXT');
+      addColumn('tracks', 'replaygain_track_gain', 'REAL');
+      addColumn('tracks', 'replaygain_album_gain', 'REAL');
+      addColumn('tracks', 'original_path', 'TEXT');
+      addColumn('tracks', 'inbox_source', 'TEXT');
+      addColumn('tracks', 'thumb_file', 'TEXT');
+      addColumn('albums', 'album_artist_key', 'TEXT');
+      addColumn('albums', 'disc_total', 'INTEGER');
+
+      // Backfill album artist so existing libraries keep their grouping.
+      db.exec(`
+        UPDATE albums SET album_artist_key = (
+          SELECT lower(trim(name)) FROM artists WHERE artists.id = albums.artist_id
+        ) WHERE album_artist_key IS NULL;
+      `);
+      db.exec(`
+        UPDATE tracks SET album_artist = COALESCE(
+          (SELECT ar.name FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = tracks.album_id),
+          (SELECT name FROM artists WHERE id = tracks.artist_id)
+        ) WHERE album_artist IS NULL;
+      `);
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS metadata_reviews (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+          import_id TEXT,
+          kind TEXT NOT NULL DEFAULT 'import',
+          confidence INTEGER NOT NULL DEFAULT 0,
+          current_json TEXT NOT NULL DEFAULT '{}',
+          candidate_json TEXT NOT NULL DEFAULT '{}',
+          candidates_json TEXT NOT NULL DEFAULT '[]',
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT NOT NULL,
+          resolved_at TEXT,
+          applied_json TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_metadata_reviews_status ON metadata_reviews(status, track_id);
+
+        CREATE TABLE IF NOT EXISTS metadata_undo (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          batch_id TEXT NOT NULL,
+          track_id INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          backup_path TEXT,
+          prior_json TEXT NOT NULL,
+          after_json TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'edit',
+          status TEXT NOT NULL DEFAULT 'applied',
+          reverted_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_metadata_undo_batch ON metadata_undo(batch_id);
+
+        CREATE TABLE IF NOT EXISTS watched_folders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          path TEXT NOT NULL UNIQUE,
+          kind TEXT NOT NULL DEFAULT 'inbox',
+          enabled INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          last_scan_at TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tracks_liked ON tracks(liked);
+        CREATE INDEX IF NOT EXISTS idx_plays_started_at ON plays(started_at);
+      `);
+    },
+  },
+];
+
+export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
+
 export class GalaxyStore {
   constructor(dataDir = platformDataDir()) {
+    this.txDepth = 0;
     this.dataDir = path.resolve(dataDir);
     this.libraryDir = this.dataDir; // replaced after settings load
     this.coversDir = path.join(this.dataDir, 'Covers');
+    this.thumbsDir = path.join(this.coversDir, 'thumbs');
     this.tmpDir = path.join(this.dataDir, 'Temporary');
+    this.backupsDir = path.join(this.dataDir, 'Backups');
+    this.tagsBackupDir = path.join(this.backupsDir, 'tags');
     this.dbPath = path.join(this.dataDir, 'galaxy.db');
     fs.mkdirSync(this.dataDir, { recursive: true });
     fs.mkdirSync(this.coversDir, { recursive: true });
+    fs.mkdirSync(this.thumbsDir, { recursive: true });
     fs.mkdirSync(this.tmpDir, { recursive: true });
+    fs.mkdirSync(this.tagsBackupDir, { recursive: true });
     this.db = new DatabaseSync(this.dbPath);
     this.db.exec('PRAGMA journal_mode = WAL');
     this.db.exec('PRAGMA foreign_keys = ON');
     this.db.exec('PRAGMA busy_timeout = 5000');
     this.db.exec(SCHEMA);
+    this.lastMigrationBackup = null;
+    this.#migrate();
     this.#initSettings();
     this.markStaleImports();
+  }
+
+  #migrate() {
+    const current = Number(this.db.prepare('PRAGMA user_version').get()?.user_version || 0);
+    const target = SCHEMA_VERSION;
+    if (current >= target) return;
+    fs.mkdirSync(this.backupsDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backupPath = path.join(this.backupsDir, `galaxy-pre-v${target}-${stamp}.db`);
+    // VACUUM INTO gives a consistent snapshot that includes WAL content.
+    this.db.exec(`VACUUM INTO '${backupPath.replace(/'/g, "''")}'`);
+    this.lastMigrationBackup = backupPath;
+    try {
+      for (const migration of MIGRATIONS) {
+        if (migration.version <= current) continue;
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+          migration.up(this.db);
+          this.db.exec(`PRAGMA user_version = ${Number(migration.version)}`);
+          this.db.exec('COMMIT');
+        } catch (error) {
+          try {
+            this.db.exec('ROLLBACK');
+          } catch {
+            // ignore rollback failure
+          }
+          throw error;
+        }
+      }
+    } catch (error) {
+      // Restore the pre-migration snapshot so a failed migration never leaves a half-schema.
+      try {
+        this.db.close();
+      } catch {
+        // ignore
+      }
+      try {
+        fs.copyFileSync(backupPath, this.dbPath);
+        for (const suffix of ['-wal', '-shm']) {
+          try {
+            fs.unlinkSync(this.dbPath + suffix);
+          } catch {
+            // ignore missing sidecar
+          }
+        }
+      } finally {
+        this.db = new DatabaseSync(this.dbPath);
+        this.db.exec('PRAGMA journal_mode = WAL');
+        this.db.exec('PRAGMA foreign_keys = ON');
+        this.db.exec('PRAGMA busy_timeout = 5000');
+      }
+      throw new AppError('migration_failed', 'The library database could not be upgraded.', {
+        status: 500,
+        recovery: `Galaxy restored the database from ${backupPath}. Close the app and try again.`,
+      });
+    }
+  }
+
+  schemaVersion() {
+    return Number(this.db.prepare('PRAGMA user_version').get()?.user_version || 0);
   }
 
   #initSettings() {
@@ -162,12 +322,18 @@ export class GalaxyStore {
       libraryDir: path.join(this.dataDir, 'Library'),
       convertToMp3: '0',
       autoFixThreshold: '90',
+      inboxDir: path.join(this.dataDir, 'Inbox'),
+      inboxWatcher: '0',
     };
     for (const [key, value] of Object.entries(defaults)) {
       this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(key, value);
     }
     this.libraryDir = path.resolve(this.getSetting('libraryDir'));
     fs.mkdirSync(this.libraryDir, { recursive: true });
+  }
+
+  get inboxDir() {
+    return path.resolve(this.getSetting('inboxDir', path.join(this.dataDir, 'Inbox')));
   }
 
   close() {
@@ -179,7 +345,17 @@ export class GalaxyStore {
   }
 
   transaction(fn) {
+    // Nested calls join the outer transaction so helpers can be composed safely.
+    if (this.txDepth > 0) {
+      this.txDepth += 1;
+      try {
+        return fn();
+      } finally {
+        this.txDepth -= 1;
+      }
+    }
     this.db.exec('BEGIN IMMEDIATE');
+    this.txDepth = 1;
     try {
       const result = fn();
       this.db.exec('COMMIT');
@@ -191,6 +367,8 @@ export class GalaxyStore {
         // ignore rollback failure
       }
       throw error;
+    } finally {
+      this.txDepth = 0;
     }
   }
 
@@ -219,6 +397,9 @@ export class GalaxyStore {
       coversDir: this.coversDir,
       convertToMp3: this.getSetting('convertToMp3', '0') === '1',
       autoFixThreshold: Number(this.getSetting('autoFixThreshold', '90')),
+      inboxDir: this.inboxDir,
+      inboxWatcher: this.getSetting('inboxWatcher', '0') === '1',
+      schemaVersion: this.schemaVersion(),
     };
   }
 
@@ -298,7 +479,9 @@ export class GalaxyStore {
       artist: row.artist_name,
       albumId: row.album_id == null ? null : Number(row.album_id),
       album: row.album_title || null,
-      albumArtist: row.album_artist_name || row.artist_name,
+      albumArtist: row.album_artist || row.album_artist_name || row.artist_name,
+      liked: Boolean(row.liked),
+      thumbUrl: row.thumb_file ? `/media/thumbs/${encodeURIComponent(row.thumb_file)}` : null,
       trackNumber: row.track_number == null ? null : Number(row.track_number),
       discNumber: row.disc_number == null ? null : Number(row.disc_number),
       year: row.year == null ? null : Number(row.year),
@@ -331,6 +514,14 @@ export class GalaxyStore {
       LEFT JOIN albums al ON al.id = t.album_id
       ${where}
     `;
+  }
+
+  /** Album tracks in disc order: disc number, then track number, then title. */
+  listAlbumTracks(albumId) {
+    const rows = this.db
+      .prepare(`${this.#trackSelect('WHERE t.album_id = ?')} ORDER BY COALESCE(t.disc_number, 1), COALESCE(t.track_number, 999), t.title COLLATE NOCASE`)
+      .all(Number(albumId));
+    return rows.map((row) => this.#mapTrack(row));
   }
 
   listTracks() {
@@ -426,21 +617,27 @@ export class GalaxyStore {
     return Number(info.lastInsertRowid);
   }
 
-  getOrCreateAlbum(title, artistId, year = null) {
+  getOrCreateAlbum(title, artistId, year = null, discTotal = null) {
     const clean = (title || '').trim();
     if (!clean) return null;
     const key = clean.toLocaleLowerCase();
+    const artist = this.db.prepare('SELECT name FROM artists WHERE id = ?').get(Number(artistId));
+    const artistKey = artist ? artist.name.trim().toLocaleLowerCase() : '';
     const existing = this.db.prepare('SELECT id FROM albums WHERE title_key = ? AND artist_id = ?').get(key, artistId);
     if (existing) {
       if (year) {
         this.db.prepare('UPDATE albums SET year = COALESCE(year, ?) WHERE id = ?').run(year, existing.id);
       }
+      if (discTotal) {
+        this.db.prepare('UPDATE albums SET disc_total = COALESCE(disc_total, ?) WHERE id = ?').run(discTotal, existing.id);
+      }
+      this.db.prepare('UPDATE albums SET album_artist_key = COALESCE(album_artist_key, ?) WHERE id = ?').run(artistKey || null, existing.id);
       return Number(existing.id);
     }
     const ts = nowIso();
     const info = this.db
-      .prepare('INSERT INTO albums (title, title_key, artist_id, year, cover_file, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?)')
-      .run(clean, key, artistId, year || null, ts, ts);
+      .prepare('INSERT INTO albums (title, title_key, artist_id, year, cover_file, created_at, updated_at, album_artist_key, disc_total) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)')
+      .run(clean, key, artistId, year || null, ts, ts, artistKey || null, discTotal || null);
     return Number(info.lastInsertRowid);
   }
 
@@ -451,6 +648,20 @@ export class GalaxyStore {
     return row ? this.#mapTrack(row) : null;
   }
 
+  /** Same title and artist with a similar duration but a different file hash. */
+  findPossibleDuplicate({ title, artist, durationMs, excludeFileHash = null }) {
+    if (!title || !artist) return null;
+    const rows = this.db
+      .prepare(`${this.#trackSelect('WHERE lower(t.title) = lower(?) AND lower(ar.name) = lower(?)')}`)
+      .all(String(title), String(artist));
+    for (const row of rows) {
+      if (excludeFileHash && row.file_hash === excludeFileHash) continue;
+      const diff = Math.abs(Number(row.duration_ms) - Number(durationMs || 0));
+      if (diff <= 2000) return this.#mapTrack(row);
+    }
+    return null;
+  }
+
   insertTrack(record) {
     const info = this.db
       .prepare(
@@ -458,8 +669,9 @@ export class GalaxyStore {
           title, artist_id, album_id, track_number, disc_number, year, genre,
           duration_ms, file_path, file_hash, source_hash, format, bitrate, sample_rate,
           size_bytes, cover_file, metadata_confidence, needs_review, source_type,
-          source_url, original_name, added_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          source_url, original_name, added_at, updated_at,
+          album_artist, original_path, inbox_source, thumb_file
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         record.title,
@@ -485,6 +697,10 @@ export class GalaxyStore {
         record.originalName ?? null,
         record.addedAt || nowIso(),
         record.updatedAt || nowIso(),
+        record.albumArtist ?? null,
+        record.originalPath ?? null,
+        record.inboxSource ?? null,
+        record.thumbFile ?? null,
       );
     const id = Number(info.lastInsertRowid);
     if (record.coverFile && record.albumId) {
@@ -509,27 +725,54 @@ export class GalaxyStore {
         throw err;
       }
       const artistId = fields.artist !== undefined ? this.getOrCreateArtist(fields.artist) : existing.artist_id;
+      const artistName = this.db.prepare('SELECT name FROM artists WHERE id = ?').get(Number(artistId))?.name || existing.album_artist || 'Unknown artist';
+      // Album artist defaults to the track artist, but stays independent so compilations
+      // and featured artists do not split an album.
+      const albumArtistName = fields.albumArtist !== undefined ? String(fields.albumArtist || '').trim() || artistName : existing.album_artist || artistName;
+      const albumArtistId = this.getOrCreateArtist(albumArtistName);
       let albumId = existing.album_id;
-      if (fields.album !== undefined) {
-        const albumTitle = (fields.album || '').trim();
-        albumId = albumTitle ? this.getOrCreateAlbum(albumTitle, artistId, fields.year ?? existing.year ?? null) : null;
+      if (fields.album !== undefined || fields.albumArtist !== undefined) {
+        let albumTitle = '';
+        if (fields.album !== undefined) albumTitle = (fields.album || '').trim();
+        else if (existing.album_id) {
+          albumTitle = this.db.prepare('SELECT title FROM albums WHERE id = ?').get(existing.album_id)?.title || '';
+        }
+        albumId = albumTitle ? this.getOrCreateAlbum(albumTitle, albumArtistId, fields.year ?? existing.year ?? null) : null;
       } else if (fields.albumId !== undefined) {
         albumId = fields.albumId;
       }
       const coverFile = fields.coverFile === undefined ? existing.cover_file : fields.coverFile;
+      const thumbFile = fields.thumbFile === undefined ? existing.thumb_file : fields.thumbFile;
       const title = fields.title !== undefined ? String(fields.title).trim() || existing.title : existing.title;
       const year = fields.year === undefined ? existing.year : fields.year;
       const genre = fields.genre === undefined ? existing.genre : fields.genre;
       const trackNumber = fields.trackNumber === undefined ? existing.track_number : fields.trackNumber;
+      const discNumber = fields.discNumber === undefined ? existing.disc_number : fields.discNumber;
       const confidence = fields.confidence === undefined ? 100 : fields.confidence;
       const needsReview = fields.needsReview === undefined ? confidence < 90 : fields.needsReview;
       const ts = nowIso();
       this.db
         .prepare(
-          `UPDATE tracks SET title = ?, artist_id = ?, album_id = ?, track_number = ?, year = ?, genre = ?,
-             cover_file = ?, metadata_confidence = ?, needs_review = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE tracks SET title = ?, artist_id = ?, album_id = ?, track_number = ?, disc_number = ?, year = ?, genre = ?,
+             cover_file = ?, thumb_file = ?, metadata_confidence = ?, needs_review = ?, updated_at = ?,
+             album_artist = ? WHERE id = ?`,
         )
-        .run(title, artistId, albumId, trackNumber ?? null, year ?? null, genre ?? null, coverFile ?? null, confidence, needsReview ? 1 : 0, ts, Number(trackId));
+        .run(
+          title,
+          artistId,
+          albumId,
+          trackNumber ?? null,
+          discNumber ?? null,
+          year ?? null,
+          genre ?? null,
+          coverFile ?? null,
+          thumbFile ?? null,
+          confidence,
+          needsReview ? 1 : 0,
+          ts,
+          albumArtistName,
+          Number(trackId),
+        );
       if (albumId) {
         if (fields.coverFile) {
           this.db.prepare('UPDATE albums SET cover_file = ?, updated_at = ? WHERE id = ?').run(fields.coverFile, ts, albumId);
@@ -856,6 +1099,160 @@ export class GalaxyStore {
     this.db.prepare("UPDATE imports SET status = 'interrupted', finished_at = ?, error = 'The app closed before this import finished.' WHERE status = 'running'").run(nowIso());
   }
 
+  // ---------- likes, metadata reviews, undo journal, inbox folders ----------
+
+  setLiked(trackId, liked) {
+    const ts = nowIso();
+    const info = this.db.prepare('UPDATE tracks SET liked = ?, updated_at = ? WHERE id = ?').run(liked ? 1 : 0, ts, Number(trackId));
+    if (!info.changes) {
+      throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Go back to the library and choose another track.' });
+    }
+    return this.getTrack(trackId);
+  }
+
+  #mapReview(row) {
+    return {
+      id: Number(row.id),
+      trackId: Number(row.track_id),
+      importId: row.import_id || null,
+      kind: row.kind,
+      confidence: Number(row.confidence),
+      current: JSON.parse(row.current_json || '{}'),
+      candidate: JSON.parse(row.candidate_json || '{}'),
+      candidates: JSON.parse(row.candidates_json || '[]'),
+      status: row.status,
+      createdAt: row.created_at,
+      resolvedAt: row.resolved_at || null,
+      applied: row.applied_json ? JSON.parse(row.applied_json) : null,
+    };
+  }
+
+  createReview(entry) {
+    const ts = nowIso();
+    const info = this.db
+      .prepare(
+        `INSERT INTO metadata_reviews (track_id, import_id, kind, confidence, current_json, candidate_json, candidates_json, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      )
+      .run(
+        Number(entry.trackId),
+        entry.importId ?? null,
+        entry.kind || 'import',
+        Number(entry.confidence ?? 0),
+        JSON.stringify(entry.current || {}),
+        JSON.stringify(entry.candidate || {}),
+        JSON.stringify(entry.candidates || []),
+        ts,
+      );
+    return this.getReview(Number(info.lastInsertRowid));
+  }
+
+  getReview(id) {
+    const row = this.db.prepare('SELECT * FROM metadata_reviews WHERE id = ?').get(Number(id));
+    return row ? this.#mapReview(row) : null;
+  }
+
+  listReviews(status = 'pending') {
+    const rows =
+      status === 'all'
+        ? this.db.prepare('SELECT * FROM metadata_reviews ORDER BY id DESC').all()
+        : this.db.prepare('SELECT * FROM metadata_reviews WHERE status = ? ORDER BY confidence DESC, id DESC').all(status);
+    return rows.map((row) => this.#mapReview(row));
+  }
+
+  resolveReview(id, status, applied = null) {
+    this.db
+      .prepare('UPDATE metadata_reviews SET status = ?, resolved_at = ?, applied_json = ? WHERE id = ?')
+      .run(status, nowIso(), applied ? JSON.stringify(applied) : null, Number(id));
+    return this.getReview(id);
+  }
+
+  resolvePendingReviewsForTrack(trackId, status = 'accepted', applied = null) {
+    this.db
+      .prepare("UPDATE metadata_reviews SET status = ?, resolved_at = ?, applied_json = ? WHERE track_id = ? AND status = 'pending'")
+      .run(status, nowIso(), applied ? JSON.stringify(applied) : null, Number(trackId));
+  }
+
+  addUndoEntry(entry) {
+    const info = this.db
+      .prepare(
+        `INSERT INTO metadata_undo (batch_id, track_id, created_at, backup_path, prior_json, after_json, source, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'applied')`,
+      )
+      .run(entry.batchId, Number(entry.trackId), nowIso(), entry.backupPath || null, JSON.stringify(entry.prior), JSON.stringify(entry.after), entry.source || 'edit');
+    return Number(info.lastInsertRowid);
+  }
+
+  listUndoBatch(batchId) {
+    return this.db
+      .prepare('SELECT * FROM metadata_undo WHERE batch_id = ? ORDER BY id')
+      .all(batchId)
+      .map((row) => ({
+        id: Number(row.id),
+        batchId: row.batch_id,
+        trackId: Number(row.track_id),
+        createdAt: row.created_at,
+        backupPath: row.backup_path || null,
+        prior: JSON.parse(row.prior_json || '{}'),
+        after: JSON.parse(row.after_json || '{}'),
+        source: row.source,
+        status: row.status,
+        revertedAt: row.reverted_at || null,
+      }));
+  }
+
+  markUndoReverted(entryId) {
+    this.db.prepare("UPDATE metadata_undo SET status = 'reverted', reverted_at = ? WHERE id = ?").run(nowIso(), Number(entryId));
+  }
+
+  listUndoBatches(limit = 10, batchId = null) {
+    const rows = batchId
+      ? this.db.prepare('SELECT * FROM metadata_undo WHERE batch_id = ? ORDER BY id DESC').all(batchId)
+      : this.db.prepare('SELECT * FROM metadata_undo ORDER BY id DESC LIMIT 300').all();
+    const batches = new Map();
+    for (const row of rows) {
+      let batch = batches.get(row.batch_id);
+      if (!batch) {
+        batch = { batchId: row.batch_id, createdAt: row.created_at, source: row.source, total: 0, applied: 0, reverted: 0, trackIds: [] };
+        batches.set(row.batch_id, batch);
+      }
+      batch.total += 1;
+      if (row.status === 'applied') batch.applied += 1;
+      else batch.reverted += 1;
+      batch.trackIds.push(Number(row.track_id));
+      if (row.created_at > batch.createdAt) batch.createdAt = row.created_at;
+    }
+    return [...batches.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, limit);
+  }
+
+  listWatchedFolders() {
+    return this.db
+      .prepare('SELECT * FROM watched_folders ORDER BY id')
+      .all()
+      .map((row) => ({ id: Number(row.id), path: row.path, kind: row.kind, enabled: Boolean(row.enabled), createdAt: row.created_at, lastScanAt: row.last_scan_at || null }));
+  }
+
+  upsertWatchedFolder(dirPath, kind = 'inbox', enabled = true) {
+    const clean = path.resolve(dirPath);
+    const ts = nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO watched_folders (path, kind, enabled, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(path) DO UPDATE SET kind = excluded.kind, enabled = excluded.enabled`,
+      )
+      .run(clean, kind, enabled ? 1 : 0, ts);
+    return this.listWatchedFolders();
+  }
+
+  removeWatchedFolder(id) {
+    const info = this.db.prepare('DELETE FROM watched_folders WHERE id = ?').run(Number(id));
+    return info.changes > 0;
+  }
+
+  touchWatchedFolder(dirPath) {
+    this.db.prepare('UPDATE watched_folders SET last_scan_at = ? WHERE path = ?').run(nowIso(), path.resolve(dirPath));
+  }
+
   // ---------- backup ----------
 
   exportBackup() {
@@ -866,7 +1263,9 @@ export class GalaxyStore {
         id: Number(row.id),
         title: row.title,
         artistId: Number(row.artist_id),
+        albumArtist: row.album_artist || null,
         albumId: row.album_id == null ? null : Number(row.album_id),
+        liked: Boolean(row.liked),
         trackNumber: row.track_number,
         discNumber: row.disc_number,
         year: row.year,

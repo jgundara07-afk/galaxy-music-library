@@ -6,6 +6,8 @@ export interface Track {
   albumId: number | null;
   album: string | null;
   albumArtist: string;
+  liked: boolean;
+  thumbUrl: string | null;
   trackNumber: number | null;
   discNumber: number | null;
   year: number | null;
@@ -67,7 +69,123 @@ export interface SettingsData {
   coversDir: string;
   convertToMp3: boolean;
   autoFixThreshold: number;
+  inboxDir: string;
+  inboxWatcher: boolean;
+  schemaVersion: number;
   version: string;
+}
+
+export interface TrackEditFields {
+  title?: string;
+  artist?: string;
+  album?: string | null;
+  albumArtist?: string | null;
+  trackNumber?: number | null;
+  discNumber?: number | null;
+  year?: number | null;
+  genre?: string | null;
+}
+
+export interface ReviewCandidateSummary {
+  note?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  year?: number | null;
+  score?: number;
+  source?: string;
+}
+
+export interface MetadataReview {
+  id: number;
+  trackId: number;
+  importId: string | null;
+  kind: 'import' | 'duplicate' | 'edit';
+  confidence: number;
+  current: TrackEditFields;
+  candidate: TrackEditFields;
+  candidates: ReviewCandidateSummary[];
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAt: string;
+  resolvedAt: string | null;
+  applied: TrackEditFields | null;
+}
+
+export interface BatchDiff {
+  field: string;
+  from: string | number | null;
+  to: string | number | null;
+}
+
+export interface BatchPreview {
+  changes: TrackEditFields;
+  requested: number;
+  affected: number;
+  unchanged: number;
+  missing: number[];
+  tracks: Array<{ trackId: number; title: string; artist: string; current: TrackEditFields; diff: BatchDiff[]; changed: boolean }>;
+}
+
+export interface BatchApplyResult {
+  batchId: string;
+  changes: TrackEditFields;
+  applied: number;
+  failed: Array<{ trackId: number; title: string; error: { code: string; message: string } }>;
+  results: Array<{ trackId: number; ok: boolean; changed?: boolean; title: string }>;
+  unaffected: number;
+  missing: number[];
+}
+
+export interface UndoBatch {
+  batchId: string;
+  createdAt: string;
+  source: string;
+  total: number;
+  applied: number;
+  reverted: number;
+  trackIds: number[];
+}
+
+export interface InboxScanItem {
+  file: string;
+  originalPath: string;
+  status: 'imported' | 'duplicate' | 'failed' | 'skipped' | 'would_import' | 'would_import_review';
+  title?: string;
+  artist?: string;
+  album?: string | null;
+  albumArtist?: string;
+  confidence?: number;
+  needsReview?: boolean;
+  autoApplied?: boolean;
+  reasons?: string[];
+  trackId?: number;
+  reason?: string;
+  message?: string;
+  recovery?: string;
+}
+
+export interface InboxScanReport {
+  folder: string;
+  dryRun: boolean;
+  scannedAt: string;
+  total: number;
+  copied: number;
+  duplicates: number;
+  needsReview: number;
+  failed: number;
+  skipped: number;
+  items: InboxScanItem[];
+}
+
+export interface InboxStatus {
+  enabled: boolean;
+  active: boolean;
+  folder: string;
+  lastScanAt: string | null;
+  lastError: string | null;
+  lastSummary: { total: number; copied: number; duplicates: number; needsReview: number; failed: number; skipped: number } | null;
+  watchedFolders: Array<{ id: number; path: string; kind: string; enabled: boolean; createdAt: string; lastScanAt: string | null }>;
+  ignoredFolders: string[];
 }
 
 export interface DoctorTool {

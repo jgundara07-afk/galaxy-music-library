@@ -10,9 +10,11 @@ import {
   Copy,
   FileAudio,
   FolderOpen,
+  Inbox,
   Link2,
   Link2Off,
   LoaderCircle,
+  RefreshCw,
   ShieldCheck,
   Upload,
   UploadCloud,
@@ -23,7 +25,7 @@ import { api, ApiError } from '../lib/api';
 import { formatBytes, pluralize } from '../lib/format';
 import { useInvalidateLibrary } from '../lib/queries';
 import { useUiStore } from '../lib/uiStore';
-import type { ImportErrorInfo, ImportRecord, ImportResult } from '../lib/types';
+import type { ImportErrorInfo, ImportRecord, ImportResult, InboxScanReport, InboxStatus } from '../lib/types';
 import { PageTransition } from '../components/Page';
 
 const AUDIO_FILE_PATTERN = /\.(mp3|m4a|aac|flac|wav|ogg|oga|opus|wma|aiff?)$/i;
@@ -71,6 +73,52 @@ export function AddMusicPage() {
   const [summary, setSummary] = useState<ImportRecord | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+
+  // ----- Inbox -----
+  const [inboxStatus, setInboxStatus] = useState<InboxStatus | null>(null);
+  const [inboxReport, setInboxReport] = useState<InboxScanReport | null>(null);
+  const [inboxBusy, setInboxBusy] = useState(false);
+  const [inboxError, setInboxError] = useState<string | null>(null);
+
+  const loadInboxStatus = async () => {
+    try {
+      setInboxStatus(await api.inboxStatus());
+    } catch {
+      // The inbox status is informational; keep the rest of the page usable.
+    }
+  };
+
+  useEffect(() => {
+    void loadInboxStatus();
+  }, []);
+
+  const scanInboxNow = async () => {
+    if (inboxBusy) return;
+    setInboxBusy(true);
+    setInboxError(null);
+    try {
+      const report = await api.inboxScan(false);
+      setInboxReport(report);
+      await loadInboxStatus();
+      invalidateLibrary();
+      if (report.copied > 0) {
+        showToast(
+          `Copied ${pluralize(report.copied, 'track')} from your inbox${report.needsReview > 0 ? `; ${report.needsReview} need review` : ''}.`,
+          report.needsReview > 0 ? 'info' : 'success',
+        );
+      } else if (report.duplicates > 0) {
+        showToast('Those inbox files are already in your library. Nothing was added.', 'info');
+      } else if (report.failed > 0 || report.skipped > 0) {
+        showToast('No new audio was copied. Read the messages in the inbox list.', 'error');
+      } else {
+        showToast('Your inbox is empty.', 'info');
+      }
+    } catch (err) {
+      setInboxError(describeApiError(err, 'The inbox could not be scanned. Try again.'));
+    } finally {
+      setInboxBusy(false);
+    }
+  };
 
   // ----- YouTube link -----
   const [url, setUrl] = useState('');
@@ -703,6 +751,121 @@ export function AddMusicPage() {
               message tells you why.
             </span>
           </div>
+        </section>
+
+        {/* ---------- Inbox ---------- */}
+        <section className="panel flex flex-col gap-4 p-5 sm:p-6 lg:col-span-2" aria-labelledby="inbox-heading" data-testid="inbox-panel">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 text-glow">
+                <Inbox size={18} aria-hidden="true" />
+                <span className="eyebrow text-glow">Automatic</span>
+              </div>
+              <h2 className="section-title mt-2" id="inbox-heading">
+                From your inbox
+              </h2>
+              <p className="mt-1.5 max-w-3xl text-[14px] leading-relaxed text-glow">
+                Drop audio files into your inbox folder. Galaxy copies each one into your library, cleans messy file names, flags uncertain tags for
+                review, and leaves your originals untouched.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn btn-secondary" onClick={() => void scanInboxNow()} disabled={inboxBusy} data-testid="inbox-scan-now">
+                {inboxBusy ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : <RefreshCw size={16} aria-hidden="true" />}
+                {inboxBusy ? 'Scanning…' : 'Scan inbox now'}
+              </button>
+              <Link to="/review" className="btn btn-ghost">
+                Review queue
+                <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+
+          {inboxStatus ? (
+            <dl className="grid gap-2 text-[12px] sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-x-4">
+              <dt className="font-mono text-glow">Inbox folder</dt>
+              <dd className="break-all font-mono text-ink" data-testid="inbox-folder">
+                {inboxStatus.folder}
+              </dd>
+              <dt className="font-mono text-glow">Watcher</dt>
+              <dd className="font-mono text-ink" data-testid="inbox-watcher-state">
+                {inboxStatus.enabled ? (inboxStatus.active ? 'On: new files are copied after a short pause' : 'On (starting)') : 'Off: scan by hand, or turn the watcher on in Settings'}
+              </dd>
+            </dl>
+          ) : null}
+
+          {inboxError ? (
+            <div className="flex items-start gap-2 rounded-[8px] border border-line bg-raised px-3 py-2.5 text-[14px] text-rose" role="alert" data-testid="inbox-error">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span>{inboxError}</span>
+            </div>
+          ) : null}
+
+          {inboxReport ? (
+            <div className="flex flex-col gap-3" data-testid="inbox-report">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {[
+                  { label: 'Copied', value: inboxReport.copied },
+                  { label: 'Duplicates', value: inboxReport.duplicates },
+                  { label: 'Needs review', value: inboxReport.needsReview },
+                  { label: 'Failed', value: inboxReport.failed },
+                  { label: 'Skipped', value: inboxReport.skipped },
+                ].map((cell) => (
+                  <div key={cell.label} className="rounded-[8px] border border-line bg-ground px-3 py-2">
+                    <div className="font-mono text-[20px] leading-tight text-ink">{cell.value}</div>
+                    <div className="mt-0.5 font-mono text-[12px] text-glow">{cell.label}</div>
+                  </div>
+                ))}
+              </div>
+              {inboxReport.items.length === 0 ? (
+                <p className="text-[14px] text-glow">No audio files were found in {inboxReport.folder}.</p>
+              ) : (
+                <ul className="flex max-h-64 flex-col gap-1.5 overflow-y-auto" data-testid="inbox-report-items">
+                  {inboxReport.items.map((item) => (
+                    <li
+                      key={item.file}
+                      className="rounded-[8px] border border-line bg-ground px-3 py-2.5"
+                      data-testid="inbox-report-item"
+                      data-status={item.status}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                        <span className="min-w-0 break-words text-[14px] font-medium text-ink">
+                          {item.status === 'imported' && item.title ? item.title : item.file}
+                        </span>
+                        <span className="shrink-0 font-mono text-[12px] text-glow">
+                          {item.status === 'imported'
+                            ? `Copied${item.needsReview ? ' / needs review' : item.autoApplied ? ' / tags auto-filled' : ''}`
+                            : item.status === 'duplicate'
+                              ? 'Already in library'
+                              : item.status === 'skipped'
+                                ? 'Skipped'
+                                : item.status === 'would_import' || item.status === 'would_import_review'
+                                  ? 'Would copy'
+                                  : 'Not copied'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-glow">
+                        {item.status === 'imported' || item.status.startsWith('would_import') ? (
+                          <span className="truncate">
+                            {item.artist}
+                            {item.album ? ` / ${item.album}` : ''}
+                          </span>
+                        ) : (
+                          <span className="truncate">{item.file}</span>
+                        )}
+                        {item.confidence != null ? <span className="badge badge-glow">Confidence {item.confidence}</span> : null}
+                      </div>
+                      {item.message ? (
+                        <div className={clsx('mt-1.5 text-[12px] leading-relaxed', item.status === 'failed' ? 'text-rose' : 'text-glow')} role="note">
+                          {item.message} {item.recovery || ''}
+                        </div>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
         </section>
       </div>
     </PageTransition>

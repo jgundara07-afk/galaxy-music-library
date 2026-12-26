@@ -1,14 +1,21 @@
 import type {
+  BatchApplyResult,
+  BatchPreview,
   DoctorReport,
   ImportRecord,
   ImportResult,
+  InboxScanReport,
+  InboxStatus,
   LibraryData,
   MetadataCandidate,
+  MetadataReview,
   MetadataSavePayload,
   Playlist,
   SettingsData,
   StatsData,
   Track,
+  TrackEditFields,
+  UndoBatch,
 } from './types';
 
 export class ApiError extends Error {
@@ -92,7 +99,8 @@ export const api = {
   clearStats: () => request<{ cleared: number }>('/api/stats', { method: 'DELETE' }),
   settings: () => request<SettingsData>('/api/settings'),
   doctor: () => request<DoctorReport>('/api/doctor'),
-  updateSettings: (patch: { convertToMp3?: boolean }) => request<SettingsData>('/api/settings', { method: 'PATCH', body: patch }),
+  updateSettings: (patch: { convertToMp3?: boolean; inboxDir?: string; inboxWatcher?: boolean; autoFixThreshold?: number }) =>
+    request<SettingsData>('/api/settings', { method: 'PATCH', body: patch }),
   moveLibraryFolder: (path: string) =>
     request<SettingsData & { moved: number }>('/api/settings/library-folder', { method: 'POST', body: { path } }),
   openFolder: (target: 'library' | 'data') =>
@@ -127,6 +135,29 @@ export const api = {
 
   updateTrackMetadata: (trackId: number, payload: MetadataSavePayload) =>
     request<{ track: Track }>(`/api/tracks/${trackId}/metadata`, { method: 'PATCH', body: payload }),
+  setLiked: (trackId: number, liked: boolean) => request<{ track: Track }>(`/api/tracks/${trackId}/like`, { method: 'PATCH', body: { liked } }),
+
+  reviews: (status: 'pending' | 'accepted' | 'rejected' | 'all' = 'pending') => request<{ reviews: MetadataReview[] }>(`/api/reviews?status=${status}`),
+  acceptReview: (reviewId: number, fields?: TrackEditFields) =>
+    request<{ review: MetadataReview; changed: boolean; track?: Track }>(`/api/reviews/${reviewId}/accept`, { method: 'POST', body: fields ? { fields } : {} }),
+  rejectReview: (reviewId: number) => request<{ review: MetadataReview }>(`/api/reviews/${reviewId}/reject`, { method: 'POST', body: {} }),
+  acceptReviewsAbove: (threshold: number) =>
+    request<{ threshold: number; accepted: number; failed: Array<{ reviewId: number; trackId: number; error: string }> }>('/api/reviews/accept-above', {
+      method: 'POST',
+      body: { threshold },
+    }),
+
+  batchPreview: (trackIds: number[], changes: TrackEditFields) => request<BatchPreview>('/api/metadata/batch/preview', { method: 'POST', body: { trackIds, changes } }),
+  batchApply: (trackIds: number[], changes: TrackEditFields) => request<BatchApplyResult>('/api/metadata/batch/apply', { method: 'POST', body: { trackIds, changes } }),
+  rollbackBatch: (batchId: string, trackId?: number) =>
+    request<{ batchId: string; rolledBack: number; failed: Array<{ trackId: number; error: string }> }>(`/api/metadata/batches/${encodeURIComponent(batchId)}/rollback`, {
+      method: 'POST',
+      body: trackId === undefined ? {} : { trackId },
+    }),
+  batches: () => request<{ batches: UndoBatch[] }>('/api/metadata/batches'),
+
+  inboxStatus: () => request<InboxStatus>('/api/inbox/status'),
+  inboxScan: (dryRun = false) => request<InboxScanReport>('/api/inbox/scan', { method: 'POST', body: { dryRun } }),
   metadataSuggestions: (trackId: number, fields: { title: string; artist: string; album: string }) => {
     const params = new URLSearchParams({ title: fields.title, artist: fields.artist, album: fields.album });
     return request<{ candidates: MetadataCandidate[] }>(`/api/tracks/${trackId}/metadata/suggestions?${params.toString()}`);

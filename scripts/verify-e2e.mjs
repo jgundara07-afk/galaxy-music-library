@@ -258,7 +258,8 @@ async function main() {
     await page.keyboard.press('/');
     await page.waitForURL('**/search');
     await page.waitForSelector('[data-testid="search-input"]');
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-testid')), 'search-input');
+    // Focus is set in a passive effect after the route commits, so poll briefly.
+    await waitFor(async () => (await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))) === 'search-input', 'slash shortcut focuses search input');
   });
 
   await step('import 10 fixture MP3s through the Add Music screen', async () => {
@@ -820,11 +821,163 @@ async function main() {
     assert.equal(library.tracks.length, 11);
   });
 
+  console.log('\nPhase 2b — smart metadata: inbox, review queue, batch edit');
+
+  await step('smart metadata: inbox scan, review queue, and batch edit with backup and rollback', async () => {
+    // Two messy files land in the default inbox folder. The server is offline, so both
+    // wait in the review queue with filename suggestions.
+    const inbox = path.join(dataDir, 'Inbox');
+    fs.mkdirSync(inbox, { recursive: true });
+    const midnightOriginal = path.join(inbox, 'Nova Vale - Midnight Run (Official Video) [HD].mp3');
+    const made = spawnSync(
+      'ffmpeg',
+      ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=8', '-c:a', 'libmp3lame', '-q:a', '5', midnightOriginal],
+      { windowsHide: true },
+    );
+    assert.equal(made.status, 0, made.stderr?.toString());
+    const paperOriginal = path.join(inbox, 'The Lantern Set - Paper Planes (Lyrics).mp3');
+    const stripped = spawnSync(
+      'ffmpeg',
+      ['-hide_banner', '-loglevel', 'error', '-y', '-i', fixturePath(9), '-map', '0:a:0', '-map_metadata', '-1', '-c', 'copy', paperOriginal],
+      { windowsHide: true },
+    );
+    assert.equal(stripped.status, 0, stripped.stderr?.toString());
+    fs.writeFileSync(path.join(inbox, 'half-written.mp3.crdownload'), Buffer.from('partial'));
+    const originalsBefore = new Map([
+      [midnightOriginal, fs.readFileSync(midnightOriginal)],
+      [paperOriginal, fs.readFileSync(paperOriginal)],
+    ]);
+
+    // Scan from Settings: folder, watcher state, and scan summary are visible.
+    await gotoPage(page, baseUrl, '/settings', '[data-testid="inbox-settings"]');
+    assert.ok((await page.locator('[data-testid="inbox-dir-input"]').inputValue()).endsWith('Inbox'));
+    assert.equal(await page.locator('[data-testid="inbox-watcher-toggle"]').getAttribute('data-state'), 'unchecked');
+    await page.locator('[data-testid="inbox-scan-now"]').click();
+    await page.waitForSelector('[data-testid="inbox-scan-summary"]', { timeout: 20000 });
+    const summary = await page.locator('[data-testid="inbox-scan-summary"]').innerText();
+    assert.match(summary, /2 scanned \/ 2 copied \/ 0 duplicates \/ 2 need review \/ 0 failed \/ 0 skipped/, `inbox summary: ${summary}`);
+
+    // Originals stay byte-for-byte in the inbox; library grew by two clean managed copies.
+    for (const [file, bytes] of originalsBefore) {
+      assert.equal(fs.existsSync(file), true, `inbox original still exists: ${file}`);
+      assert.equal(Buffer.compare(fs.readFileSync(file), bytes), 0, `inbox original unchanged: ${file}`);
+    }
+    let library = await getJson(baseUrl, '/api/library');
+    assert.equal(library.tracks.length, 13);
+    const midnight = library.tracks.find((track) => track.title === 'Midnight Run');
+    const paper = library.tracks.find((track) => track.title === 'Paper Planes');
+    assert.ok(midnight && paper, 'inbox tracks are in the library');
+    assert.equal(midnight.artist, 'Nova Vale');
+    assert.equal(midnight.needsReview, true);
+    assert.equal(paper.artist, 'The Lantern Set');
+    const inboxAfter = await getJson(baseUrl, '/api/inbox/status');
+    assert.ok(inboxAfter.folder.endsWith('Inbox'));
+    assert.equal(inboxAfter.enabled, false);
+    assert.equal(inboxAfter.lastSummary.copied, 2);
+    assert.equal(inboxAfter.lastSummary.needsReview, 2);
+
+    // Review queue: two pending cards with diffs and confidence.
+    await gotoPage(page, baseUrl, '/review');
+    await page.waitForSelector('[data-testid="review-list"]');
+    assert.equal(await page.locator('[data-testid^="review-card-"]').count(), 2);
+    const pending = (await getJson(baseUrl, '/api/reviews?status=pending')).reviews;
+    assert.equal(pending.length, 2);
+    const midnightReview = pending.find((review) => review.candidate.title === 'Midnight Run');
+    const paperReview = pending.find((review) => review.candidate.title === 'Paper Planes');
+    assert.ok(midnightReview && paperReview, 'pending reviews for both inbox files');
+    const midnightCard = await page.locator(`[data-testid="review-card-${midnightReview.id}"]`).innerText();
+    assert.match(midnightCard, /Confidence 70/);
+    assert.match(midnightCard, /Nova Vale - Midnight Run \(Official Video\) \[HD\]\.mp3/);
+    assert.match(midnightCard, /Nova Vale/);
+    assert.match(midnightCard, /Midnight Run/);
+
+    // Accept the filename suggestion: tags are written with a backup, the track is no longer flagged.
+    await page.locator(`[data-testid="review-accept-${midnightReview.id}"]`).click();
+    await waitFor(async () => (await page.locator('[data-testid^="review-card-"]').count()) === 1, 'accepted review left the queue', 15000);
+    await waitFor(async () => {
+      const current = await getJson(baseUrl, '/api/library');
+      const track = current.tracks.find((entry) => entry.id === midnight.id);
+      return track && track.needsReview === false && track.metadataConfidence === 100 && track.title === 'Midnight Run';
+    }, 'accepted track updated in the library');
+    const tagFiles = fs.existsSync(path.join(dataDir, 'Backups', 'tags')) ? fs.readdirSync(path.join(dataDir, 'Backups', 'tags'), { recursive: true }) : [];
+    assert.ok(tagFiles.length >= 1, 'a tag backup snapshot was written before the review accept');
+
+    // Reject the second suggestion: current tags are kept and the item leaves the queue.
+    await page.locator(`[data-testid="review-reject-${paperReview.id}"]`).click();
+    await page.waitForSelector('[data-testid="review-empty-state"]', { timeout: 15000 });
+    assert.match(await page.locator('[data-testid="review-empty-state"]').innerText(), /Nothing to review/);
+    assert.equal((await getJson(baseUrl, '/api/reviews?status=pending')).reviews.length, 0);
+    library = await getJson(baseUrl, '/api/library');
+    const paperAfterReject = library.tracks.find((entry) => entry.id === paper.id);
+    assert.equal(paperAfterReject.needsReview, true, 'rejected suggestion keeps the track flagged');
+
+    // Library: 13 tracks, one still flagged, batch edit opens from the header.
+    await gotoPage(page, baseUrl, '/');
+    await page.waitForSelector('[data-testid="library-count"]');
+    await waitFor(async () => (await page.locator('[data-testid="library-count"]').innerText()) === '13 tracks', 'library shows 13 tracks after inbox scan');
+    await trackRow(page, 'Midnight Run').first().waitFor({ state: 'visible' });
+    assert.equal(await page.locator('[data-testid="filter-review"] .chip-count').innerText(), '1');
+    await page.locator('[data-testid="open-batch-edit"]').click();
+    await page.waitForSelector('[data-testid="batch-dialog"]');
+    await page.waitForSelector('[data-testid="batch-preview"]');
+    assert.match(await page.locator('[data-testid="batch-dialog"]').innerText(), /13 selected/);
+
+    const beforeGenres = new Map(library.tracks.map((track) => [track.id, track.genre]));
+    const affected = library.tracks.filter((track) => track.genre !== 'Electronic').length;
+    assert.ok(affected > 0, 'some tracks need the genre change');
+    await page.locator('[data-testid="batch-field-genre"]').fill('Electronic');
+    await page.locator('[data-testid="batch-preview"]').click();
+    await page.waitForSelector('[data-testid="batch-preview-result"]', { timeout: 15000 });
+    const previewText = await page.locator('[data-testid="batch-preview-result"]').innerText();
+    assert.match(previewText, new RegExp(`${affected} tracks will change`), `preview heading: ${previewText}`);
+    const firstChanged = library.tracks.find((track) => track.genre !== 'Electronic');
+    assert.match(await page.locator(`[data-testid="batch-preview-${firstChanged.id}"]`).innerText(), /Genre:.*→.*Electronic/);
+
+    // Apply needs an explicit confirmation, then writes and reports a batch id.
+    await page.locator('[data-testid="batch-apply"]').click();
+    await page.waitForSelector('[data-testid="batch-confirm-apply"]');
+    assert.match(await page.locator('[data-testid="batch-preview-result"]').innerText(), /Backups are saved first/);
+    await page.locator('[data-testid="batch-confirm-apply"]').click();
+    await page.waitForSelector('[data-testid="batch-result"]', { timeout: 30000 });
+    const resultText = await page.locator('[data-testid="batch-result"]').innerText();
+    assert.match(resultText, new RegExp(`${affected} tracks updated`), `batch result: ${resultText}`);
+    assert.match(resultText, /Batch mb-[0-9a-f]+/);
+    await waitFor(async () => {
+      const current = await getJson(baseUrl, '/api/library');
+      return current.tracks.every((track) => track.genre === 'Electronic');
+    }, 'batch genre applied to every track', 15000);
+    const backupsAfterApply = fs.readdirSync(path.join(dataDir, 'Backups', 'tags'), { recursive: true }).filter((file) => String(file).endsWith('.mp3'));
+    assert.ok(backupsAfterApply.length >= affected, `expected at least ${affected} backup snapshots, found ${backupsAfterApply.length}`);
+    const batchIdMatch = /Batch (mb-[0-9a-f]+)/.exec(resultText);
+    assert.ok(batchIdMatch, `batch id in result: ${resultText}`);
+    const batchId = batchIdMatch[1];
+    const batches = (await getJson(baseUrl, '/api/metadata/batches')).batches;
+    const thisBatch = batches.find((batch) => batch.batchId === batchId);
+    assert.ok(thisBatch, 'batch is listed in recent batches');
+    assert.equal(thisBatch.applied, affected);
+    assert.equal(thisBatch.reverted, 0);
+
+    // Roll back the batch: files and database return to the exact previous genre values.
+    await page.locator('[data-testid="batch-rollback"]').click();
+    await page.locator('[data-testid="batch-rollback"]').waitFor({ state: 'detached', timeout: 30000 });
+    await waitFor(async () => {
+      const current = await getJson(baseUrl, '/api/library');
+      return current.tracks.every((track) => beforeGenres.get(track.id) === track.genre);
+    }, 'rollback restored every genre', 15000);
+    const afterRollback = (await getJson(baseUrl, '/api/metadata/batches')).batches.find((batch) => batch.batchId === batchId);
+    assert.equal(afterRollback.reverted, affected);
+    assert.equal(afterRollback.applied, 0);
+    assert.ok(fs.existsSync(path.join(dataDir, 'Backups', 'tags')), 'backup snapshots remain after rollback');
+
+    await page.locator('[data-testid="batch-dialog"]').getByRole('button', { name: 'Close', exact: true }).click();
+    await page.waitForSelector('[data-testid="batch-dialog"]', { state: 'hidden' });
+  });
+
   console.log('\nPhase 3 — responsive checks at 375 px');
 
   await step('mobile layout: no horizontal overflow, drawer navigation, and player stickiness', async () => {
     await page.setViewportSize({ width: 375, height: 812 });
-    const routes = ['/', '/albums', '/playlists', '/search', '/add', '/now-playing', '/stats', '/settings'];
+    const routes = ['/', '/albums', '/playlists', '/review', '/search', '/add', '/now-playing', '/stats', '/settings'];
     for (const route of routes) {
       await gotoPage(page, baseUrl, route);
       await page.waitForTimeout(450);

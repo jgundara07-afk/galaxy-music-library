@@ -12,6 +12,7 @@ import { PlaylistsPage } from './pages/PlaylistsPage';
 import { PlaylistDetailPage } from './pages/PlaylistPage';
 import { SearchPage } from './pages/SearchPage';
 import { AddMusicPage } from './pages/AddMusicPage';
+import { ReviewPage } from './pages/ReviewPage';
 import { NowPlayingPage } from './pages/NowPlayingPage';
 import { StatsPage } from './pages/StatsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -105,6 +106,7 @@ export function App() {
               <Route path="/playlists/:playlistId" element={<PlaylistDetailPage />} />
               <Route path="/search" element={<SearchPage />} />
               <Route path="/add" element={<AddMusicPage />} />
+              <Route path="/review" element={<ReviewPage />} />
               <Route path="/now-playing" element={<NowPlayingPage />} />
               <Route path="/stats" element={<StatsPage />} />
               <Route path="/settings" element={<SettingsPage />} />

@@ -9,6 +9,7 @@ import {
   FolderInput,
   FolderOpen,
   HardDrive,
+  Inbox,
   LoaderCircle,
   RefreshCw,
   ShieldCheck,
@@ -17,7 +18,7 @@ import {
 import { api, ApiError } from '../lib/api';
 import { LIBRARY_KEY, SETTINGS_KEY } from '../lib/queries';
 import { useUiStore } from '../lib/uiStore';
-import type { DoctorReport, SettingsData } from '../lib/types';
+import type { DoctorReport, InboxScanReport, SettingsData } from '../lib/types';
 import { AppDialog } from '../components/Dialog';
 import { PageTransition } from '../components/Page';
 import { ErrorState, LoadingState } from '../components/States';
@@ -46,6 +47,51 @@ export function SettingsPage() {
   const [nextPath, setNextPath] = useState('');
   const [moveError, setMoveError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [inboxPath, setInboxPath] = useState('');
+  const [inboxError, setInboxError] = useState<string | null>(null);
+  const [inboxReport, setInboxReport] = useState<InboxScanReport | null>(null);
+
+  useEffect(() => {
+    if (settings) setInboxPath(settings.inboxDir);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings?.inboxDir]);
+
+  const inboxDirMutation = useMutation({
+    mutationFn: (dir: string) => api.updateSettings({ inboxDir: dir }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(SETTINGS_KEY, updated);
+      setInboxError(null);
+      showToast(`Inbox folder saved: ${updated.inboxDir}`, 'success');
+    },
+    onError: (err: unknown) => setInboxError(apiMessage(err, 'The inbox folder could not be saved. Enter a full folder path.')),
+  });
+
+  const inboxWatcherMutation = useMutation({
+    mutationFn: (enabled: boolean) => api.updateSettings({ inboxWatcher: enabled }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(SETTINGS_KEY, updated);
+      showToast(updated.inboxWatcher ? 'Inbox watcher on. New files are copied after they finish writing.' : 'Inbox watcher off.', 'success');
+    },
+    onError: (err: unknown) => setInboxError(apiMessage(err, 'The inbox watcher setting could not be saved. Try again.')),
+  });
+
+  const inboxScanMutation = useMutation({
+    mutationFn: () => api.inboxScan(false),
+    onSuccess: (report) => {
+      setInboxReport(report);
+      setInboxError(null);
+      void queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
+      showToast(
+        report.copied > 0
+          ? `Inbox scan copied ${report.copied} ${report.copied === 1 ? 'track' : 'tracks'}${report.needsReview > 0 ? `; ${report.needsReview} need review` : ''}.`
+          : report.failed > 0 || report.skipped > 0
+            ? 'Inbox scan finished with items to check.'
+            : 'Inbox scan found nothing new to copy.',
+        report.failed > 0 ? 'error' : 'success',
+      );
+    },
+    onError: (err: unknown) => setInboxError(apiMessage(err, 'The inbox could not be scanned. Try again.')),
+  });
 
   useEffect(() => {
     if (moveOpen && settings) {
@@ -279,6 +325,91 @@ export function SettingsPage() {
               Embedded tags are scored out of 100. When a track scores below 90, Galaxy asks MusicBrainz for a match. A match scoring above{' '}
               {settings.autoFixThreshold} is applied automatically; anything weaker is left flagged as Needs review for you to confirm.
             </p>
+          </div>
+
+          <div className="mt-5 h-px bg-line" />
+
+          <div className="mt-4" data-testid="inbox-settings">
+            <div className="flex items-center gap-2 text-glow">
+              <Inbox size={16} aria-hidden="true" />
+              <h3 className="text-[14px] font-semibold text-ink">Inbox</h3>
+            </div>
+            <p className="mt-1 text-[14px] leading-relaxed text-glow">
+              Choose a folder to watch. Audio dropped there is copied into your library with clean names; your originals are never moved or deleted.
+            </p>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
+              <div className="min-w-0 flex-1">
+                <label className="label" htmlFor="inbox-dir">
+                  Inbox folder
+                </label>
+                <input
+                  id="inbox-dir"
+                  className="field font-mono text-[12px]"
+                  value={inboxPath}
+                  onChange={(event) => {
+                    setInboxPath(event.target.value);
+                    setInboxError(null);
+                  }}
+                  spellCheck={false}
+                  autoComplete="off"
+                  data-testid="inbox-dir-input"
+                />
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary shrink-0"
+                onClick={() => inboxDirMutation.mutate(inboxPath.trim())}
+                disabled={inboxDirMutation.isPending || !inboxPath.trim() || inboxPath.trim() === settings.inboxDir}
+                data-testid="inbox-save-folder"
+              >
+                {inboxDirMutation.isPending ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : <FolderInput size={16} aria-hidden="true" />}
+                Save folder
+              </button>
+            </div>
+            <div className="mt-4 flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <label htmlFor="inbox-watcher-toggle" className="text-[14px] font-semibold text-ink">
+                  Watch the inbox folder
+                </label>
+                <p className="mt-1 text-[14px] leading-relaxed text-glow">
+                  When on, new files are copied after a short pause so half-written downloads are skipped. Off by default; Scan inbox now works either way.
+                </p>
+              </div>
+              <RadixSwitch.Root
+                id="inbox-watcher-toggle"
+                className="switch-root mt-0.5"
+                checked={settings.inboxWatcher}
+                onCheckedChange={(checked) => inboxWatcherMutation.mutate(checked)}
+                disabled={inboxWatcherMutation.isPending}
+                data-testid="inbox-watcher-toggle"
+              >
+                <RadixSwitch.Thumb className="switch-thumb" />
+              </RadixSwitch.Root>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => inboxScanMutation.mutate()}
+                disabled={inboxScanMutation.isPending}
+                data-testid="inbox-scan-now"
+              >
+                {inboxScanMutation.isPending ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}
+                {inboxScanMutation.isPending ? 'Scanning…' : 'Scan inbox now'}
+              </button>
+              {inboxReport ? (
+                <span className="font-mono text-[12px] text-glow" data-testid="inbox-scan-summary">
+                  {inboxReport.total} scanned / {inboxReport.copied} copied / {inboxReport.duplicates} duplicates / {inboxReport.needsReview} need review /{' '}
+                  {inboxReport.failed} failed / {inboxReport.skipped} skipped
+                </span>
+              ) : null}
+            </div>
+            {inboxError ? (
+              <div className="mt-3 flex items-start gap-2 rounded-[8px] border border-line bg-raised px-3 py-2.5 text-[14px] text-rose" role="alert">
+                <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <span>{inboxError}</span>
+              </div>
+            ) : null}
           </div>
         </section>
 

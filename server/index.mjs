@@ -7,7 +7,8 @@ import { spawn } from 'node:child_process';
 import { GalaxyStore, platformDataDir } from './db.mjs';
 import { AppError, toErrorPayload } from './errors.mjs';
 import { Importer } from './importer.mjs';
-import { saveTrackMetadata } from './metadata.mjs';
+import { MetadataService, saveTrackMetadata } from './metadata.mjs';
+import { InboxWatcher, scanInbox } from './inbox.mjs';
 import { searchRecordings, fetchCoverBytes } from './musicbrainz.mjs';
 import { randomId, toolReport } from './tools.mjs';
 import { safeUnlink } from './fsUtil.mjs';
@@ -245,6 +246,8 @@ export function createGalaxyServer(options = {}) {
     importerOverrides.fetchCoverBytes = async () => null;
   }
   const importer = new Importer(store, importerOverrides);
+  const metadataService = new MetadataService(store, options.metadataOverrides || {});
+  const inboxWatcher = new InboxWatcher(store, { offline: options.offline });
   let server = null;
   let boundPort = null;
 
@@ -293,6 +296,35 @@ export function createGalaxyServer(options = {}) {
         'Content-Type': MIME[ext] || 'image/jpeg',
         'Content-Length': fs.statSync(filePath).size,
         'Cache-Control': 'private, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (method === 'HEAD') {
+        res.end();
+        return;
+      }
+      const stream = fs.createReadStream(filePath);
+      stream.on('error', () => res.destroy());
+      stream.pipe(res);
+      return;
+    }
+
+    // ---------- media: cover thumbnails ----------
+    if (pathname.startsWith('/media/thumbs/') && (method === 'GET' || method === 'HEAD')) {
+      const file = decodeURIComponent(pathname.slice('/media/thumbs/'.length));
+      if (!file || file !== path.basename(file) || file.includes('..')) {
+        sendEmpty(res, 404);
+        return;
+      }
+      const filePath = path.join(store.thumbsDir, file);
+      if (!fs.existsSync(filePath)) {
+        sendEmpty(res, 404);
+        return;
+      }
+      const ext = path.extname(file).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME[ext] || 'image/jpeg',
+        'Content-Length': fs.statSync(filePath).size,
+        'Cache-Control': 'private, max-age=86400',
         'X-Content-Type-Options': 'nosniff',
       });
       if (method === 'HEAD') {
@@ -490,8 +522,103 @@ export function createGalaxyServer(options = {}) {
     if (match && method === 'PATCH') {
       const id = intParam(match[1], 'track');
       const body = await readJsonBody(req);
-      const track = await saveTrackMetadata(store, id, body, options.metadataOverrides || {});
+      const track = await saveTrackMetadata(store, id, body, { ...(options.metadataOverrides || {}), service: metadataService });
       sendJson(res, 200, { track });
+      return;
+    }
+
+    match = /^\/api\/tracks\/(\d+)\/like$/.exec(pathname);
+    if (match && method === 'PATCH') {
+      const id = intParam(match[1], 'track');
+      const body = await readJsonBody(req);
+      const track = store.setLiked(id, body.liked === undefined ? true : Boolean(body.liked));
+      sendJson(res, 200, { track });
+      return;
+    }
+
+    // ---------- batch metadata edits, rollback, review queue ----------
+    if (pathname === '/api/metadata/batch/preview' && method === 'POST') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, metadataService.previewBatch(body.trackIds, body.changes));
+      return;
+    }
+    if (pathname === '/api/metadata/batch/apply' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = await metadataService.applyBatch(body.trackIds, body.changes, { source: 'batch' });
+      sendJson(res, 200, result);
+      return;
+    }
+    if (pathname === '/api/metadata/batches' && method === 'GET') {
+      sendJson(res, 200, { batches: store.listUndoBatches(12) });
+      return;
+    }
+    match = /^\/api\/metadata\/batches\/([A-Za-z0-9_-]+)\/rollback$/.exec(pathname);
+    if (match && method === 'POST') {
+      const body = await readJsonBody(req);
+      const trackId = body.trackId === undefined ? null : Number(body.trackId);
+      sendJson(res, 200, metadataService.rollbackBatch(decodeURIComponent(match[1]), trackId));
+      return;
+    }
+    if (pathname === '/api/reviews' && method === 'GET') {
+      const status = ['pending', 'accepted', 'rejected', 'all'].includes(url.searchParams.get('status')) ? url.searchParams.get('status') : 'pending';
+      sendJson(res, 200, { reviews: store.listReviews(status) });
+      return;
+    }
+    if (pathname === '/api/reviews/accept-above' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const threshold = Number.isFinite(Number(body.threshold)) ? Number(body.threshold) : 90;
+      const pending = store.listReviews('pending').filter((review) => review.kind === 'import' && review.confidence > threshold);
+      const results = [];
+      for (const review of pending) {
+        try {
+          const result = await metadataService.acceptReview(review.id, null);
+          results.push({ reviewId: review.id, trackId: review.trackId, ok: true, changed: result.changed });
+        } catch (error) {
+          results.push({ reviewId: review.id, trackId: review.trackId, ok: false, error: error.message || 'Could not apply this suggestion.' });
+        }
+      }
+      sendJson(res, 200, { threshold, accepted: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok), results });
+      return;
+    }
+    match = /^\/api\/reviews\/(\d+)\/(accept|reject)$/.exec(pathname);
+    if (match && method === 'POST') {
+      const reviewId = intParam(match[1], 'review');
+      if (match[2] === 'accept') {
+        const body = await readJsonBody(req);
+        const review = store.getReview(reviewId);
+        if (!review) throw new AppError('review_not_found', 'That review item no longer exists.', { status: 404, recovery: 'Go back to the review queue.' });
+        if (review.kind === 'duplicate' && Object.keys(body.fields || {}).length === 0) {
+          // "Keep both" for a possible duplicate: no fields change, just resolve the flag.
+          store.resolveReview(reviewId, 'accepted', {});
+          sendJson(res, 200, { review: store.getReview(reviewId), changed: false });
+          return;
+        }
+        const result = await metadataService.acceptReview(reviewId, body.fields || null);
+        sendJson(res, 200, { review: store.getReview(reviewId), changed: result.changed, track: result.track });
+      } else {
+        sendJson(res, 200, { review: metadataService.rejectReview(reviewId) });
+      }
+      return;
+    }
+
+    // ---------- inbox ----------
+    if (pathname === '/api/inbox/status' && method === 'GET') {
+      sendJson(res, 200, {
+        ...inboxWatcher.status(),
+        watchedFolders: store.listWatchedFolders(),
+        ignoredFolders: ['Temporary', 'Covers', 'Vault', 'Backups'],
+      });
+      return;
+    }
+    if (pathname === '/api/inbox/scan' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const report = await scanInbox(store, {
+        dryRun: Boolean(body.dryRun),
+        offline: Boolean(options.offline),
+        deps: options.inboxOverrides || {},
+      });
+      if (!body.dryRun) inboxWatcher.rememberReport(report);
+      sendJson(res, 200, report);
       return;
     }
 
@@ -646,6 +773,27 @@ export function createGalaxyServer(options = {}) {
     if (pathname === '/api/settings' && method === 'PATCH') {
       const body = await readJsonBody(req);
       if (body.convertToMp3 !== undefined) store.setSetting('convertToMp3', body.convertToMp3 ? '1' : '0');
+      if (body.autoFixThreshold !== undefined) {
+        const threshold = Number(body.autoFixThreshold);
+        if (!Number.isFinite(threshold) || threshold < 50 || threshold > 100) {
+          throw new AppError('invalid_threshold', 'Auto-apply threshold must be between 50 and 100.', { recovery: 'Choose a number between 50 and 100.' });
+        }
+        store.setSetting('autoFixThreshold', String(Math.round(threshold)));
+      }
+      if (body.inboxDir !== undefined) {
+        const nextInbox = String(body.inboxDir || '').trim();
+        if (!nextInbox || !path.isAbsolute(nextInbox)) {
+          throw new AppError('invalid_folder', 'Enter a full folder path for the inbox.', { recovery: 'Enter a full folder path such as C:\\Music\\Inbox.' });
+        }
+        store.setSetting('inboxDir', path.resolve(nextInbox));
+        fs.mkdirSync(store.inboxDir, { recursive: true });
+        store.upsertWatchedFolder(store.inboxDir, 'inbox', store.getSetting('inboxWatcher', '0') === '1');
+      }
+      if (body.inboxWatcher !== undefined) {
+        store.setSetting('inboxWatcher', body.inboxWatcher ? '1' : '0');
+        store.upsertWatchedFolder(store.inboxDir, 'inbox', Boolean(body.inboxWatcher));
+      }
+      if (body.inboxDir !== undefined || body.inboxWatcher !== undefined) inboxWatcher.start();
       sendJson(res, 200, { ...store.getSettings(), version: APP_VERSION });
       return;
     }
@@ -720,6 +868,8 @@ export function createGalaxyServer(options = {}) {
     get url() {
       return boundPort ? `http://127.0.0.1:${boundPort}` : null;
     },
+    metadata: metadataService,
+    inboxWatcher,
     async start(port = options.port ?? 4317) {
       server = http.createServer((req, res) => {
         route(req, res).catch((error) => {
@@ -746,12 +896,20 @@ export function createGalaxyServer(options = {}) {
         });
       });
       boundPort = server.address().port;
+      if (!options.disableInboxWatcher) inboxWatcher.start();
       return boundPort;
     },
     async close() {
+      inboxWatcher.stop();
       if (server) {
-        await new Promise((resolve) => server.close(() => resolve()));
+        const closing = server;
         server = null;
+        await new Promise((resolve) => {
+          closing.close(() => resolve());
+          // Audio streams can stay open in a paused browser tab. End them so
+          // shutdown (and the restart-persistence test) never waits forever.
+          if (typeof closing.closeAllConnections === 'function') closing.closeAllConnections();
+        });
       }
       store.close();
     },

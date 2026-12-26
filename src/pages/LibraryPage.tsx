@@ -1,10 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRight,
   Disc3,
   FolderPlus,
+  Pencil,
   Search,
   Shuffle,
   X,
@@ -18,6 +19,7 @@ import type { Track, TrackFilter, TrackSort } from '../lib/types';
 import { usePlayerStore } from '../lib/playerStore';
 import { PageHeader, PageTransition } from '../components/Page';
 import { TrackList } from '../components/TrackList';
+import { BatchEditorDialog } from '../components/BatchEditorDialog';
 import { EmptyState, ErrorState, LibrarySkeleton } from '../components/States';
 
 const FILTERS: TrackFilter[] = ['all', 'review', 'local', 'links'];
@@ -34,6 +36,7 @@ export function LibraryPage() {
   const { data: stats } = useStats();
   const [searchParams, setSearchParams] = useSearchParams();
   const playTrack = usePlayerStore((state) => state.playTrack);
+  const [batchOpen, setBatchOpen] = useState(false);
 
   const rawQ = searchParams.get('q') ?? '';
   const rawFilter = searchParams.get('filter');
@@ -119,6 +122,10 @@ export function LibraryPage() {
         actions={
           tracks.length > 0 ? (
             <>
+              <button type="button" className="btn btn-secondary" onClick={() => setBatchOpen(true)} data-testid="open-batch-edit">
+                <Pencil size={16} aria-hidden="true" />
+                Batch edit
+              </button>
               <button type="button" className="btn btn-secondary" onClick={shuffleAll}>
                 <Shuffle size={16} aria-hidden="true" />
                 Shuffle
@@ -161,10 +168,15 @@ export function LibraryPage() {
                   <span className="text-glow">Missing or uncertain tags are flagged so you can confirm them.</span>
                 </div>
               </div>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => updateParam('filter', 'review', 'all')}>
-                Show flagged
-                <ArrowRight size={14} aria-hidden="true" />
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => updateParam('filter', 'review', 'all')}>
+                  Show flagged
+                  <ArrowRight size={14} aria-hidden="true" />
+                </button>
+                <Link to="/review" className="btn btn-secondary btn-sm" data-testid="open-review-queue">
+                  Review queue
+                </Link>
+              </div>
             </div>
           ) : null}
 
@@ -284,6 +296,7 @@ export function LibraryPage() {
           />
         </div>
       )}
+      <BatchEditorDialog open={batchOpen} onOpenChange={setBatchOpen} initialTrackIds={visibleTracks.map((track) => track.id)} />
     </PageTransition>
   );
 }

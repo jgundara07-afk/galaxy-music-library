@@ -201,7 +201,10 @@ export function readTags(probe, originalName) {
   };
   merge(probe.format?.tags);
   merge(probe.audio?.tags);
-  const title = (tags.title || '').trim() || titleFromFilename(originalName);
+  const embeddedTitle = Boolean((tags.title || '').trim());
+  const embeddedArtist = Boolean((tags.artist || tags.album_artist || '').trim());
+  const embeddedAlbum = Boolean((tags.album || '').trim());
+  const title = embeddedTitle ? tags.title.trim() : titleFromFilename(originalName);
   const artist = (tags.artist || tags.album_artist || '').trim();
   const album = (tags.album || '').trim();
   const albumArtist = (tags.album_artist || artist || '').trim();
@@ -214,6 +217,15 @@ export function readTags(probe, originalName) {
     discNumber: parsePositiveInt(tags.disc),
     year: parseYear(tags.date || tags.year || tags.originaldate),
     genre: (tags.genre || '').trim() || null,
+    embedded: {
+      title: embeddedTitle,
+      artist: embeddedArtist,
+      album: embeddedAlbum,
+      trackNumber: Boolean(tags.track),
+      year: Boolean(tags.date || tags.year || tags.originaldate),
+      genre: Boolean((tags.genre || '').trim()),
+      cover: Boolean(probe.hasCover),
+    },
   };
 }
 
@@ -335,6 +347,86 @@ export async function retagMp3(inputPath, outputPath, tags, coverPath = null) {
       detail: result.stderr.trim().slice(0, 500),
     });
   }
+}
+
+/**
+ * Writes tags to a managed copy. MP3 uses ID3 tags and embedded cover art.
+ * Other formats (FLAC, M4A, OGG, WAV, AIFF) are re-muxed with stream copy so the
+ * audio is never re-encoded; cover art stays in the library Covers folder.
+ */
+export async function retagAudio(inputPath, outputPath, tags, coverPath, ext) {
+  const extension = String(ext || path.extname(inputPath)).toLowerCase();
+  if (extension === '.mp3') return retagMp3(inputPath, outputPath, tags, coverPath);
+  const ffmpeg = resolveTool('ffmpeg');
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', inputPath, '-map', '0:a:0', '-map_metadata', '-1', '-c:a', 'copy'];
+  const add = (key, value) => {
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      args.push('-metadata', `${key}=${String(value)}`);
+    }
+  };
+  add('title', tags.title);
+  add('artist', tags.artist);
+  add('album_artist', tags.albumArtist || tags.artist);
+  add('album', tags.album);
+  add('track', tags.trackNumber);
+  add('disc', tags.discNumber);
+  add('date', tags.year);
+  add('genre', tags.genre);
+  args.push(outputPath);
+  let result;
+  try {
+    result = await runProcess(ffmpeg, args, { timeoutMs: 120000 });
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw new AppError('missing_ffmpeg', 'ffmpeg is not available on this PC.', {
+        status: 500,
+        recovery: 'Install FFmpeg or put ffmpeg.exe in the app tools folder, then restart Galaxy Music Library.',
+      });
+    }
+    throw new AppError('retag_failed', 'The audio file could not be updated.', {
+      recovery: 'Check that the file is not open in another app, then try saving again.',
+      detail: error.message,
+    });
+  }
+  if (result.code !== 0 || !fs.existsSync(outputPath)) {
+    throw new AppError('retag_failed', 'The audio file could not be updated.', {
+      recovery: 'Check that the file is not open in another app, then try saving again.',
+      detail: result.stderr.trim().slice(0, 500),
+    });
+  }
+}
+
+/**
+ * Makes square 300x300 and 64x64 cover thumbnails. Uses WebP when the bundled
+ * ffmpeg supports libwebp, otherwise falls back to JPEG and reports why.
+ */
+export async function generateThumbnails(sourceCover, thumbsDir, baseName) {
+  const files = { small: null, medium: null };
+  if (!sourceCover || !fs.existsSync(sourceCover)) return { files, error: 'cover file missing' };
+  fs.mkdirSync(thumbsDir, { recursive: true });
+  const ffmpeg = resolveTool('ffmpeg');
+  let fallbackReason = null;
+  for (const [key, size] of [
+    ['medium', 300],
+    ['small', 64],
+  ]) {
+    const scale = `scale=${size}:${size}:force_original_aspect_ratio=decrease,pad=${size}:${size}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`;
+    const webpOut = path.join(thumbsDir, `${baseName}-${size}.webp`);
+    const webpArgs = ['-hide_banner', '-loglevel', 'error', '-y', '-i', sourceCover, '-vf', scale, '-frames:v', '1', '-c:v', 'libwebp', '-quality', '80', webpOut];
+    let result = await runProcess(ffmpeg, webpArgs, { timeoutMs: 30000 }).catch((error) => ({ code: 1, stderr: error.message }));
+    if (result.code === 0 && fs.existsSync(webpOut) && fs.statSync(webpOut).size > 0) {
+      files[key] = path.basename(webpOut);
+      continue;
+    }
+    safeUnlink(webpOut);
+    fallbackReason = fallbackReason || `WebP encode unavailable: ${String(result.stderr || '').trim().slice(0, 120) || 'unknown error'}`;
+    const jpgOut = path.join(thumbsDir, `${baseName}-${size}.jpg`);
+    const jpgArgs = ['-hide_banner', '-loglevel', 'error', '-y', '-i', sourceCover, '-vf', scale.replace('0x00000000', '0x120e1e'), '-frames:v', '1', '-q:v', '3', jpgOut];
+    result = await runProcess(ffmpeg, jpgArgs, { timeoutMs: 30000 }).catch((error) => ({ code: 1, stderr: error.message }));
+    if (result.code === 0 && fs.existsSync(jpgOut) && fs.statSync(jpgOut).size > 0) files[key] = path.basename(jpgOut);
+  }
+  return { files, error: fallbackReason };
 }
 
 export async function downloadWithYtDlp(canonicalUrl, outputBase, { timeoutMs = 300000 } = {}) {

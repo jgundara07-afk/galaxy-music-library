@@ -6,6 +6,7 @@ import {
   Disc3,
   FolderPlus,
   LibraryBig,
+  ListChecks,
   ListMusic,
   Menu,
   Search,
@@ -45,6 +46,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavEntry[] }> = [
     label: 'Add and find',
     items: [
       { to: '/add', label: 'Add music', icon: FolderPlus },
+      { to: '/review', label: 'Review', icon: ListChecks },
       { to: '/search', label: 'Search', icon: Search },
     ],
   },

@@ -21,6 +21,8 @@ function track(id: number, title: string, artist: string, album: string | null =
     sampleRate: 44_100,
     sizeBytes: 1000,
     coverUrl: null,
+    thumbUrl: null,
+    liked: false,
     metadataConfidence: 100,
     needsReview: false,
     sourceType: 'local',

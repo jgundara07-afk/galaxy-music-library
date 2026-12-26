@@ -12,9 +12,11 @@ import {
   downloadWithYtDlp,
   embeddedConfidence,
   extractCover,
+  generateThumbnails,
   probeMedia,
   randomId,
   readTags,
+  retagAudio,
   retagMp3,
   sha256File,
 } from './tools.mjs';
@@ -49,6 +51,8 @@ export class Importer {
       extractCover,
       convertToMp3,
       retagMp3,
+      retagAudio,
+      generateThumbnails,
       downloadWithYtDlp,
       searchRecordings,
       fetchCoverBytes,
@@ -169,11 +173,17 @@ export class Importer {
         await this.deps.convertToMp3(sourcePath, workingPath, finalTags, coverForTags);
       } else {
         fs.copyFileSync(sourcePath, workingPath);
-        if (autoFixed && outExt === '.mp3') {
-          const retagged = path.join(this.store.tmpDir, `retag-${randomId()}.mp3`);
+        if (autoFixed) {
+          // Tags from a strong match are written to the staged managed copy only.
+          const retagged = path.join(this.store.tmpDir, `retag-${randomId()}${outExt}`);
           tempArtifacts.push(retagged);
-          await this.deps.retagMp3(workingPath, retagged, finalTags, coverForTags);
-          workingPath = retagged;
+          try {
+            await this.deps.retagAudio(workingPath, retagged, finalTags, outExt === '.mp3' ? coverForTags : null, outExt);
+            workingPath = retagged;
+          } catch {
+            // Keep the original embedded tags if this format cannot be rewritten.
+            safeUnlink(retagged);
+          }
         }
       }
 
@@ -184,11 +194,18 @@ export class Importer {
       }
 
       let coverFile = null;
+      let thumbFile = null;
       if (coverBody) {
         const coverExt = coverBody.ext === 'jpeg' ? 'jpg' : coverBody.ext;
         coverFile = `cover-${originalHash.slice(0, 12)}-${randomId(4)}.${coverExt}`;
         coverFinal = path.join(this.store.coversDir, coverFile);
         fs.copyFileSync(coverBody.path, coverFinal);
+        try {
+          const thumbs = await this.deps.generateThumbnails(coverFinal, this.store.thumbsDir, path.basename(coverFile, path.extname(coverFile)));
+          thumbFile = thumbs.files.medium || null;
+        } catch {
+          thumbFile = null;
+        }
       }
 
       moveFileSync(workingPath, destination);
@@ -199,11 +216,15 @@ export class Importer {
       try {
         insertedId = this.store.transaction(() => {
           const artistId = this.store.getOrCreateArtist(finalTags.artist);
-          const albumId = this.store.getOrCreateAlbum(finalTags.album, artistId, finalTags.year);
+          // Albums group by album artist, so compilations and featured artists stay one album.
+          const albumArtistName = finalTags.albumArtist || finalTags.artist;
+          const albumArtistId = this.store.getOrCreateArtist(albumArtistName);
+          const albumId = this.store.getOrCreateAlbum(finalTags.album, albumArtistId, finalTags.year);
           return this.store.insertTrack({
             title: finalTags.title,
             artistId,
             albumId,
+            albumArtist: albumArtistName,
             trackNumber: finalTags.trackNumber,
             discNumber: finalTags.discNumber,
             year: finalTags.year,
@@ -217,11 +238,13 @@ export class Importer {
             sampleRate: probe.sampleRate,
             sizeBytes: finalSize,
             coverFile,
+            thumbFile,
             metadataConfidence: confidence,
             needsReview,
             sourceType,
             sourceUrl,
             originalName: displayName,
+            originalPath: sourceType === 'local' ? sourcePath : null,
           });
         });
       } catch (error) {
