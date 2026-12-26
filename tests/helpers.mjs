@@ -16,7 +16,7 @@ export function tempDir(prefix = 'galaxy-test-') {
 
 export async function startTestServer(options = {}) {
   const dataDir = options.dataDir || tempDir();
-  const app = createGalaxyServer({ dataDir, port: 0, offline: true, ...options, dataDir });
+  const app = createGalaxyServer({ dataDir, port: 0, offline: true, mcpHttpPort: 0, ...options, dataDir });
   await app.start(0);
   return { app, dataDir, baseUrl: app.url };
 }

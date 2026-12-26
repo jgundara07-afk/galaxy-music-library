@@ -19,7 +19,7 @@
  * availability changes over time; see docs/ACCEPTANCE.md for that result.
  */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
@@ -1478,19 +1478,21 @@ async function main() {
     assert.equal(apiBefore.replayGainMode, 'track');
     assert.ok(apiBefore.eq.presets.some((preset) => preset.name === 'Night drive' && !preset.isBuiltin), 'user preset stored');
 
-    // Restart on the same port so the browser keeps the same origin, its localStorage
-    // session, and the saved resume position from before the restart.
-    const samePort = Number(new URL(baseUrl).port);
+    // Restart on a DIFFERENT port, so the browser gets a new origin and an empty localStorage.
+    // The queue and position must come back from SQLite, not from the local browser cache.
+    const oldPort = new URL(baseUrl).port;
     await app.close();
-    app = createGalaxyServer({ dataDir, port: samePort, offline: true });
-    await app.start(samePort);
+    app = createGalaxyServer({ dataDir, port: 0, offline: true });
+    await app.start(0);
     baseUrl = app.url;
+    const newPort = new URL(baseUrl).port;
+    assert.notEqual(newPort, oldPort, 'server restarted on a different port (new browser origin)');
     await page.goto(baseUrl + '/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="library-count"]', { timeout: 15000 });
     const restored = await waitFor(async () => {
       const snap = await playerState();
       return snap.currentTrackId === saved.currentTrackId && !snap.isPlaying ? snap : null;
-    }, 'session restored paused on the same track', 10000);
+    }, 'session restored paused on the same track from SQLite after an origin change', 10000);
     assert.equal(restored.queueIndex, saved.queueIndex, 'queue index restored');
     assert.deepEqual(restored.queue, saved.queue, 'queue restored');
     assert.equal(restored.shuffle, saved.shuffle);
@@ -1500,8 +1502,33 @@ async function main() {
       Math.abs(restored.currentTimeMs - saved.currentTimeMs) < 2500,
       `resume position ${restored.currentTimeMs} ms close to saved ${saved.currentTimeMs} ms`,
     );
+    // The local cache is only a fast cache: poison it with a wrong queue and position, reload,
+    // and SQLite must win again.
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'galaxy-player-v1',
+        JSON.stringify({ state: { queue: [999999], queueIndex: 0, currentTrackId: 999999, volume: 0.1, muted: true, shuffle: true, repeatMode: 'one' }, version: 0 }),
+      );
+      localStorage.setItem('galaxy-player-resume-v1', JSON.stringify({ trackId: 999999, positionMs: 123456 }));
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="library-count"]', { timeout: 15000 });
+    const fromDb = await waitFor(async () => {
+      const snap = await playerState();
+      return snap.currentTrackId === saved.currentTrackId && !snap.isPlaying ? snap : null;
+    }, 'stale local cache ignored; SQLite session wins after reload', 10000);
+    assert.deepEqual(fromDb.queue, saved.queue, 'queue from SQLite, not the local cache');
+    assert.equal(fromDb.queueIndex, saved.queueIndex);
+    assert.equal(fromDb.shuffle, saved.shuffle);
+    assert.equal(fromDb.repeatMode, saved.repeatMode);
+    assert.equal(fromDb.volume, saved.volume);
+    assert.ok(Math.abs(fromDb.currentTimeMs - saved.currentTimeMs) < 2500, 'position from SQLite, not the local cache');
+
 
     const apiAfter = await getJson(baseUrl, '/api/player');
+    assert.equal(apiAfter.session.currentTrackId, saved.currentTrackId, 'player API returns the SQLite session');
+    assert.deepEqual(apiAfter.session.queue, saved.queue);
+    assert.ok(Math.abs(apiAfter.session.positionMs - saved.currentTimeMs) < 1500, 'SQLite position matches the saved position');
     assert.equal(apiAfter.eq.presetName, 'Bass');
     assert.deepEqual(apiAfter.eq.bands, [5, 4.5, 3, 1, 0, 0, 0, 0, 0, 0]);
     assert.equal(apiAfter.crossfadeSec, 2);
@@ -1523,6 +1550,302 @@ async function main() {
     await waitFor(async () => (await page.locator('[data-testid="eq-delete-preset"]').count()) === 1, 'user preset selected');
     await page.locator('[data-testid="eq-delete-preset"]').click();
     await waitFor(async () => (await page.locator('[data-testid="eq-preset-night-drive"]').count()) === 0, 'user preset deleted');
+  });
+
+  console.log('\nPhase 2e — markdown vault and MCP server');
+
+  await step('markdown vault: generate, guarded two-way edit, hash loop prevention, tamper rejection, and orphan report', async () => {
+    const library = await getJson(baseUrl, '/api/library');
+    const firstLight = library.tracks.find((track) => track.title === 'First Light');
+    assert.ok(firstLight, 'First Light is in the library');
+    await gotoPage(page, baseUrl, '/settings');
+    await page.waitForSelector('[data-testid="mcp-settings"]', { timeout: 10000 });
+    await page.locator('[data-testid="mcp-settings"]').scrollIntoViewIfNeeded();
+    const status = await getJson(baseUrl, '/api/mcp/status');
+    assert.equal(status.http.running, true, 'MCP HTTP loopback is running');
+    assert.match(status.http.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    assert.ok(status.token.length >= 32, 'MCP token was generated');
+    assert.match(await page.locator('[data-testid="mcp-http-status"]').innerText(), /Listening on http:\/\/127\.0\.0\.1:\d+\/mcp/);
+    assert.match(await page.locator('[data-testid="mcp-vault-dir"]').innerText(), /Vault$/);
+    assert.equal((await page.locator('[data-testid="mcp-token"]').innerText()).trim(), status.token);
+
+    // Generate one-way from the database through the Settings button.
+    await page.locator('[data-testid="vault-generate"]').click();
+    await waitFor(async () => /Vault generated: 13 notes, 13 written, 0 unchanged, 0 backups, 0 orphans\./.test(await page.locator('[data-testid="vault-report"]').innerText()), 'vault generated from the UI', 10000);
+    await waitFor(async () => /13 notes for 13 tracks/.test(await page.locator('[data-testid="vault-summary"]').innerText()), 'vault summary shows 13 notes', 8000);
+    const note = await getJson(baseUrl, `/api/vault/notes/${firstLight.id}`);
+    assert.equal(note.generated, true);
+    assert.ok(fs.existsSync(note.path), 'vault note file exists on disk');
+    assert.match(note.markdown, new RegExp(`^track_id: ${firstLight.id}$`, 'm'));
+    assert.match(note.markdown, /^file_path: "/m);
+    assert.match(note.markdown, /^ai_tags: \[\]$/m);
+    assert.match(note.markdown, /## AI Notes/);
+    assert.match(note.markdown, /## Listening Stats/);
+    const mdCount = (dir) => fs.readdirSync(dir, { withFileTypes: true }).reduce((sum, entry) => sum + (entry.isDirectory() ? mdCount(path.join(dir, entry.name)) : entry.name.endsWith('.md') ? 1 : 0), 0);
+    assert.equal(mdCount(status.vaultDir), 13, '13 markdown notes under the vault folder');
+
+    // External edit to AI Notes and ai_tags is applied; canonical note and hash are rewritten.
+    const edited = note.markdown
+      .replace('ai_tags: []', 'ai_tags: ["e2e-tag"]')
+      .replace('## AI Notes\n\n## Listening Stats', '## AI Notes\n\nEdited in a text editor.\n\n## Listening Stats');
+    fs.writeFileSync(note.path, edited, 'utf8');
+    await page.locator('[data-testid="vault-sync"]').click();
+    await waitFor(async () => /Sync: 13 scanned, 1 applied, 12 unchanged, 0 rejected, 0 orphans\./.test(await page.locator('[data-testid="vault-report"]').innerText()), 'vault sync applied the external edit', 10000);
+    const afterEdit = await getJson(baseUrl, `/api/vault/notes/${firstLight.id}`);
+    assert.match(afterEdit.markdown, /^ai_tags: \["e2e-tag"\]$/m);
+    assert.match(afterEdit.markdown, /Edited in a text editor\./);
+    assert.equal(afterEdit.markdown, fs.readFileSync(note.path, 'utf8'), 'canonical note written back');
+
+    // Sync again: the stored hash makes it a no-op, so the edit cannot loop.
+    await page.locator('[data-testid="vault-sync"]').click();
+    await waitFor(async () => /Sync: 13 scanned, 0 applied, 13 unchanged, 0 rejected, 0 orphans\./.test(await page.locator('[data-testid="vault-report"]').innerText()), 'second sync is a no-op (hash loop guard)', 10000);
+    const auditAfterLoop = await getJson(baseUrl, '/api/mcp/audit?limit=100');
+    assert.equal(auditAfterLoop.entries.filter((entry) => entry.tool === 'vault_sync' && entry.result.includes('applied ai_tags')).length, 1, 'external edit applied exactly once');
+
+    // Tamper with the read-only file_path: rejected, file left as written, database untouched.
+    const tampered = afterEdit.markdown.replace(/^file_path: .*$/m, 'file_path: "Elsewhere/moved.mp3"');
+    fs.writeFileSync(note.path, tampered, 'utf8');
+    await page.locator('[data-testid="vault-sync"]').click();
+    await waitFor(async () => /Sync: 13 scanned, 0 applied, 12 unchanged, 1 rejected, 0 orphans\./.test(await page.locator('[data-testid="vault-report"]').innerText()), 'tampered note rejected', 10000);
+    assert.equal(fs.readFileSync(note.path, 'utf8'), tampered, 'tampered note left for the user');
+    const tamperAudit = await getJson(baseUrl, '/api/mcp/audit?limit=100');
+    assert.ok(tamperAudit.entries.some((entry) => entry.tool === 'vault_sync' && entry.status === 'rejected' && /tamper/i.test(entry.result)), 'tamper rejection logged');
+
+    // Regenerate restores the canonical note and backs up the tampered file first.
+    await page.locator('[data-testid="vault-generate"]').click();
+    await waitFor(async () => /Vault generated: 13 notes, 1 written, 12 unchanged, 1 backups, 0 orphans\./.test(await page.locator('[data-testid="vault-report"]').innerText()), 'vault generate restored the canonical note with a backup', 10000);
+    assert.equal(fs.readFileSync(note.path, 'utf8'), afterEdit.markdown, 'canonical note restored');
+
+    // Orphan note: reported, never deleted.
+    const orphanDir = path.join(status.vaultDir, 'Artists', 'Ghost', 'Unknown');
+    fs.mkdirSync(orphanDir, { recursive: true });
+    const orphanPath = path.join(orphanDir, 'ghost.md');
+    fs.writeFileSync(orphanPath, '---\ntrack_id: 999999\nfile_path: "x.mp3"\n---\n# Ghost\n', 'utf8');
+    await page.locator('[data-testid="vault-generate"]').click();
+    await waitFor(async () => /1 orphans\. Orphans: Artists\/Ghost\/Unknown\/ghost\.md/.test(await page.locator('[data-testid="vault-report"]').innerText()), 'orphan note reported', 10000);
+    assert.ok(fs.existsSync(orphanPath), 'orphan note not deleted');
+    fs.unlinkSync(orphanPath);
+    fs.rmSync(orphanDir, { recursive: true, force: true });
+    await page.locator('[data-testid="vault-generate"]').click();
+    await waitFor(async () => /13 notes, 0 written, 13 unchanged, 0 backups, 0 orphans\./.test(await page.locator('[data-testid="vault-report"]').innerText()), 'vault clean again', 10000);
+    console.log(`  [measured] vault: 13 notes generated at ${path.relative(ROOT, status.vaultDir)}; guarded edit applied once; 2 tamper attempts rejected; orphan reported; sample first line: ${note.markdown.split('\n')[0]}`);
+  });
+
+  await step('MCP: stdio JSON-RPC transcript, HTTP loopback auth denied/allowed, permission denied, write with rollback, playback command, audit log', async () => {
+    const status = await getJson(baseUrl, '/api/mcp/status');
+    const httpUrl = status.http.url;
+    const token = status.token;
+    const mcpRequest = async (message, tokenValue = token) => {
+      const response = await fetch(httpUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(tokenValue ? { Authorization: `Bearer ${tokenValue}` } : {}) },
+        body: JSON.stringify(message),
+      });
+      const text = await response.text();
+      return { status: response.status, body: text ? JSON.parse(text) : null };
+    };
+    const toolResult = (payload) => {
+      const result = payload?.body?.result;
+      assert.ok(result, `expected a tool result, got ${JSON.stringify(payload)}`);
+      const text = result.content?.[0]?.text ?? '';
+      return { isError: Boolean(result.isError), text, json: result.isError ? null : JSON.parse(text) };
+    };
+
+    // HTTP loopback auth: refused without a token, accepted with the local token.
+    assert.equal((await mcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, null)).status, 401, 'MCP HTTP rejects requests without a token');
+    assert.equal((await mcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'wrong-token')).status, 401, 'MCP HTTP rejects a wrong token');
+    const init = await mcpRequest({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
+    assert.equal(init.status, 200);
+    assert.equal(init.body.result.serverInfo.name, 'galaxy-music-library');
+    const listed = await mcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    const toolNames = listed.body.result.tools.map((tool) => tool.name).sort();
+    assert.equal(toolNames.length, 11);
+    for (const name of ['search_library', 'get_listening_history', 'get_track_markdown', 'update_track_markdown', 'update_track_metadata', 'batch_update_metadata', 'manage_playlist', 'control_playback', 'set_equalizer', 'get_now_playing', 'import_inbox_scan']) {
+      assert.ok(toolNames.includes(name), `tools/list has ${name}`);
+    }
+    const resources = await mcpRequest({ jsonrpc: '2.0', id: 3, method: 'resources/list' });
+    assert.deepEqual(
+      resources.body.result.resources.map((resource) => resource.uri).sort(),
+      ['music://library/summary', 'music://player/now-playing', 'music://playlists', 'music://stats/summary', 'music://vault/{track_id}'],
+    );
+
+    const library = await getJson(baseUrl, '/api/library');
+    const firstLight = library.tracks.find((track) => track.title === 'First Light');
+    const afterglow = library.tracks.find((track) => track.title === 'Afterglow');
+    const originalGenre = firstLight.genre;
+
+    // Write tools are denied while the Settings toggle is off.
+    const deniedWrite = toolResult(
+      await mcpRequest({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'update_track_metadata', arguments: { track_id: firstLight.id, fields: { genre: 'E2E Genre' } } } }),
+    );
+    assert.equal(deniedWrite.isError, true);
+    assert.match(deniedWrite.text, /Permission denied: write tools are off/);
+    assert.equal((await getJson(baseUrl, '/api/library')).tracks.find((track) => track.id === firstLight.id).genre, originalGenre, 'denied write changed nothing');
+
+    // Enable write tools in the UI, then write with MCP and roll back through the undo journal.
+    await page.locator('[data-testid="mcp-settings"]').scrollIntoViewIfNeeded();
+    await page.locator('[data-testid="mcp-write-toggle"]').click();
+    await waitFor(async () => (await getJson(baseUrl, '/api/settings')).mcpWriteEnabled === true, 'write tools enabled in Settings');
+    const written = toolResult(
+      await mcpRequest({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'update_track_metadata', arguments: { track_id: firstLight.id, fields: { genre: 'E2E Genre', year: 1999 } } },
+      }),
+    );
+    assert.equal(written.isError, false);
+    assert.equal(written.json.changed, true);
+    assert.match(written.json.batch_id, /^mb-/);
+    assert.equal((await getJson(baseUrl, '/api/library')).tracks.find((track) => track.id === firstLight.id).genre, 'E2E Genre');
+    const rollback = await fetch(`${baseUrl}/api/metadata/batches/${written.json.batch_id}/rollback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(rollback.status, 200);
+    assert.equal((await getJson(baseUrl, '/api/library')).tracks.find((track) => track.id === firstLight.id).genre, originalGenre, 'rollback restored the genre');
+
+    // Vault note write via MCP: editable fields apply; changing file_path is rejected.
+    const currentNote = await getJson(baseUrl, `/api/vault/notes/${firstLight.id}`);
+    const tamperWrite = toolResult(
+      await mcpRequest({
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: { name: 'update_track_markdown', arguments: { track_id: firstLight.id, markdown_content: currentNote.markdown.replace(/^file_path: .*$/m, 'file_path: "Elsewhere/x.mp3"') } },
+      }),
+    );
+    assert.equal(tamperWrite.isError, true);
+    assert.match(tamperWrite.text, /file_path is read-only/);
+    const mcpNoteEdit = currentNote.markdown
+      .replace(/^ai_tags: .*$/m, 'ai_tags: ["e2e-tag", "mcp"]')
+      .replace(/(## AI Notes\n\n)([\s\S]*?)(\n\n## Listening Stats)/, '$1Written through MCP e2e.$3');
+    const noteWrite = toolResult(
+      await mcpRequest({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'update_track_markdown', arguments: { track_id: firstLight.id, markdown_content: mcpNoteEdit } } }),
+    );
+    assert.equal(noteWrite.isError, false);
+    assert.equal(noteWrite.json.changed, true);
+    const canonicalNote = await getJson(baseUrl, `/api/vault/notes/${firstLight.id}`);
+    assert.match(canonicalNote.markdown, /^ai_tags: \["e2e-tag", "mcp"\]$/m);
+    assert.match(canonicalNote.markdown, /Written through MCP e2e\./);
+
+    // Playlist management through MCP.
+    const playlistCreate = toolResult(
+      await mcpRequest({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'manage_playlist', arguments: { action: 'create', playlist_name: 'MCP e2e mix', track_ids: [firstLight.id, afterglow.id] } } }),
+    );
+    assert.equal(playlistCreate.isError, false);
+    const playlistId = playlistCreate.json.playlist.id;
+    assert.equal(playlistCreate.json.added, 2);
+    assert.ok((await getJson(baseUrl, '/api/library')).playlists.some((playlist) => playlist.name === 'MCP e2e mix'));
+    const playlistDelete = toolResult(await mcpRequest({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'manage_playlist', arguments: { action: 'delete', playlist_id: playlistId } } }));
+    assert.equal(playlistDelete.json.deleted, true);
+    assert.equal((await getJson(baseUrl, '/api/library')).playlists.some((playlist) => playlist.name === 'MCP e2e mix'), false);
+
+    // Playback control is denied while its toggle is off, then runs in the open window.
+    const deniedPlayback = toolResult(await mcpRequest({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'control_playback', arguments: { action: 'play', track_id: firstLight.id } } }));
+    assert.equal(deniedPlayback.isError, true);
+    assert.match(deniedPlayback.text, /Permission denied: playback control is off/);
+    await page.locator('[data-testid="mcp-playback-toggle"]').click();
+    await waitFor(async () => (await getJson(baseUrl, '/api/settings')).mcpPlaybackEnabled === true, 'playback control enabled in Settings');
+    const play = await mcpRequest({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'control_playback', arguments: { action: 'play', track_id: firstLight.id, queue_track_ids: [firstLight.id, afterglow.id] } } });
+    const playData = toolResult(play);
+    assert.equal(playData.isError, false, playData.text);
+    assert.equal(playData.json.result.playing, true);
+    await waitFor(async () => {
+      const snap = await playerState();
+      return snap.currentTrackId === firstLight.id && snap.isPlaying && snap.queue.length === 2 && snap.queue[1] === afterglow.id;
+    }, 'MCP play command starts the track in the open window', 8000);
+    const pause = toolResult(await mcpRequest({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'control_playback', arguments: { action: 'pause' } } }));
+    assert.equal(pause.isError, false, pause.text);
+    await waitFor(async () => !(await playerState()).isPlaying, 'MCP pause command stops playback', 5000);
+
+    // Equalizer via MCP: preset, then custom bands and preamp, both reflected in SQLite.
+    const eqPreset = toolResult(await mcpRequest({ jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'set_equalizer', arguments: { preset_name: 'Treble' } } }));
+    assert.equal(eqPreset.isError, false, eqPreset.text);
+    await waitFor(async () => (await playerState()).eq.presetName === 'Treble', 'MCP set_equalizer preset applied in the window');
+    await waitFor(async () => (await getJson(baseUrl, '/api/player')).eq.presetName === 'Treble', 'MCP EQ preset saved to SQLite', 5000);
+    const eqCustom = toolResult(
+      await mcpRequest({ jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'set_equalizer', arguments: { preamp_db: -1, bands_10: [1, 0, 0, 0, 0, 0, 0, 0, 0, 2] } } }),
+    );
+    assert.equal(eqCustom.isError, false, eqCustom.text);
+    await waitFor(async () => {
+      const eq = (await playerState()).eq;
+      return eq.presetName === 'Custom' && eq.preampDb === -1 && eq.bands[0] === 1 && eq.bands[9] === 2;
+    }, 'MCP set_equalizer bands applied in the window', 5000);
+    await waitFor(async () => {
+      const eq = (await getJson(baseUrl, '/api/player')).eq;
+      return eq.presetName === 'Custom' && eq.preampDb === -1 && eq.bands[0] === 1 && eq.bands[9] === 2;
+    }, 'MCP EQ bands saved to SQLite', 5000);
+    const eqRestore = toolResult(await mcpRequest({ jsonrpc: '2.0', id: 15, method: 'tools/call', params: { name: 'set_equalizer', arguments: { preset_name: 'Bass' } } }));
+    assert.equal(eqRestore.isError, false);
+    await waitFor(async () => (await getJson(baseUrl, '/api/player')).eq.presetName === 'Bass', 'Bass preset restored');
+
+    // Live now-playing through MCP sees the open window.
+    const liveNow = toolResult(await mcpRequest({ jsonrpc: '2.0', id: 16, method: 'tools/call', params: { name: 'get_now_playing', arguments: {} } }));
+    assert.equal(liveNow.isError, false);
+    assert.equal(liveNow.json.app_running, true, 'get_now_playing reads the live window');
+    assert.equal(liveNow.json.current_track_id, firstLight.id);
+
+    // Standalone stdio JSON-RPC transcript against the same data folder.
+    const stdioMessages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1.0' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      { jsonrpc: '2.0', id: 3, method: 'resources/list' },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'search_library', arguments: { query: 'light' } } },
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'get_now_playing', arguments: {} } },
+    ];
+    const stdioOut = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [path.join(ROOT, 'server', 'mcp-stdio.mjs')], {
+        env: { ...process.env, GALAXY_DATA_DIR: dataDir, GALAXY_OFFLINE: '1' },
+      });
+      let out = '';
+      let err = '';
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error(`stdio MCP timed out; stderr: ${err}`));
+      }, 15000);
+      child.stdout.on('data', (chunk) => {
+        out += chunk.toString();
+      });
+      child.stderr.on('data', (chunk) => {
+        err += chunk.toString();
+      });
+      child.on('error', (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ code, out, err });
+      });
+      child.stdin.write(`${stdioMessages.map((message) => JSON.stringify(message)).join('\n')}\n`);
+      child.stdin.end();
+    });
+    assert.equal(stdioOut.code, 0, stdioOut.err);
+    const stdioLines = stdioOut.out.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    assert.equal(stdioLines.length, 5, 'one stdio response per request; the notification gets no response');
+    const byId = Object.fromEntries(stdioLines.map((message) => [message.id, message]));
+    assert.equal(byId[1].result.serverInfo.name, 'galaxy-music-library');
+    assert.equal(byId[2].result.tools.length, 11);
+    assert.equal(byId[3].result.resources.length, 5);
+    const stdioSearch = JSON.parse(byId[4].result.content[0].text);
+    assert.ok(stdioSearch.tracks.some((track) => track.id === firstLight.id), 'stdio search finds First Light');
+    const stdioNow = JSON.parse(byId[5].result.content[0].text);
+    assert.equal(stdioNow.app_running, true);
+    assert.equal(stdioNow.current_track_id, firstLight.id);
+    console.log(`  [mcp] stdio transcript line 1: ${JSON.stringify({ jsonrpc: stdioLines[0].jsonrpc, id: stdioLines[0].id, result: { protocolVersion: stdioLines[0].result.protocolVersion, serverInfo: stdioLines[0].result.serverInfo } })}`);
+    console.log(`  [mcp] stdio: tools/list=${byId[2].result.tools.length} tools, resources/list=${byId[3].result.resources.length} resources, search_library("light")=${stdioSearch.total} matches, get_now_playing app_running=${stdioNow.app_running}`);
+
+    // Audit log: every call logged with transport, permission, status; token never logged.
+    const audit = (await getJson(baseUrl, '/api/mcp/audit?limit=100')).entries;
+    assert.ok(audit.some((entry) => entry.transport === 'http' && entry.tool === 'update_track_metadata' && entry.status === 'denied'), 'denied write audited');
+    assert.ok(audit.some((entry) => entry.transport === 'http' && entry.tool === 'update_track_metadata' && entry.status === 'ok'), 'allowed write audited');
+    assert.ok(audit.some((entry) => entry.transport === 'http' && entry.tool === 'update_track_markdown' && entry.status === 'ok' && entry.permission === 'write'));
+    assert.ok(audit.some((entry) => entry.transport === 'http' && entry.tool === 'update_track_markdown' && entry.status === 'error'), 'vault tamper audited');
+    assert.ok(audit.some((entry) => entry.transport === 'http' && entry.tool === 'control_playback' && entry.status === 'denied'));
+    assert.ok(audit.some((entry) => entry.transport === 'http' && entry.tool === 'control_playback' && entry.status === 'ok' && entry.permission === 'playback'));
+    assert.ok(audit.some((entry) => entry.transport === 'http' && entry.tool === 'set_equalizer' && entry.status === 'ok' && entry.permission === 'playback'));
+    assert.ok(audit.some((entry) => entry.transport === 'stdio' && entry.tool === 'search_library' && entry.status === 'ok'));
+    assert.ok(audit.every((entry) => !JSON.stringify(entry).includes(token)), 'audit log never stores the token');
+    console.log(`  [measured] MCP: ${audit.length} audit entries (denied write, allowed write, vault tamper, playback denied, playback ok, EQ ok, stdio ok); HTTP auth 401 without token, 200 with token`);
   });
 
   console.log('\nPhase 3 — responsive checks at 375 px');

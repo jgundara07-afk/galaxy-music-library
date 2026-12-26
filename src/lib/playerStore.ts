@@ -7,7 +7,7 @@ import { insertAfterCurrent, pickNextIndex, pickPrevIndex, removeQueueItem, type
 import { AudioEngine, type EngineMode } from './audioEngine';
 import { clampCrossfadeSec, equalPowerGains, pickReplayGainDb, preloadLeadMs, replayGainLinear, shouldStartCrossfade, type ReplayGainMode } from './crossfade';
 import { clampDb } from './eq';
-import type { EqPreset, PlayerData, Track } from './types';
+import type { EqPreset, PlayerCommand, PlayerData, PlayerSession, Track } from './types';
 import { useUiStore } from './uiStore';
 
 const PLAYBACK_ERROR = 'This track could not be played. The file may be missing or unreadable.';
@@ -86,6 +86,11 @@ let activeSlotIndex = 0;
 let restoredOnce = false;
 let resumeSavedAt = 0;
 let eqSaveTimer: number | null = null;
+// SQLite is the source of truth for the queue and position. localStorage is only a fast cache.
+let prefsFinished = false;
+let serverSession: PlayerSession | null = null;
+let sessionHydrating = false;
+let sessionTimer: number | null = null;
 
 interface NextPreload {
   slot: number;
@@ -161,6 +166,97 @@ function saveResume(force = false): void {
     localStorage.setItem(RESUME_KEY, JSON.stringify({ trackId: state.currentTrackId, positionMs: Math.max(0, Math.round(state.currentTimeMs)) }));
   } catch {
     // Resume position is best effort.
+  }
+  // Mirror the position and queue to SQLite so a new origin still restores them.
+  if (force) flushSession(false);
+  else scheduleSessionSave(1200);
+}
+
+function sessionPayload(): Omit<PlayerSession, 'updatedAt'> {
+  const state = usePlayerStore.getState();
+  return {
+    queue: state.queue,
+    queueIndex: state.queueIndex,
+    currentTrackId: state.currentTrackId,
+    positionMs: Math.max(0, Math.round(state.currentTimeMs)),
+    shuffle: state.shuffle,
+    repeatMode: state.repeatMode,
+    volume: state.volume,
+    muted: state.muted,
+    contextLabel: state.contextLabel,
+  };
+}
+
+/** Writes the current queue and position to SQLite. keepalive is used when the page hides. */
+function flushSession(keepalive = false): void {
+  if (sessionHydrating || typeof window === 'undefined' || !restoredOnce) return;
+  if (sessionTimer !== null) {
+    window.clearTimeout(sessionTimer);
+    sessionTimer = null;
+  }
+  const payload = sessionPayload();
+  if (keepalive) {
+    try {
+      void fetch('/api/player/session', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      // best effort on page hide
+    }
+    return;
+  }
+  void api.savePlayerSession(payload).catch(() => {});
+}
+
+function scheduleSessionSave(delay = 500): void {
+  if (sessionHydrating || typeof window === 'undefined' || !restoredOnce) return;
+  if (sessionTimer !== null) return;
+  sessionTimer = window.setTimeout(() => {
+    sessionTimer = null;
+    flushSession(false);
+  }, delay);
+}
+
+/** Applies the SQLite session: it wins over the local cache because origins can change. */
+function applyServerSession(session: PlayerSession): void {
+  const state = usePlayerStore.getState();
+  let queue = (Array.isArray(session.queue) ? session.queue : []).filter((id) => Number.isInteger(id) && id > 0 && Boolean(trackResolver?.(id)));
+  let currentTrackId: number | null = session.currentTrackId != null && trackResolver?.(Number(session.currentTrackId)) ? Number(session.currentTrackId) : null;
+  let queueIndex = Math.max(0, Math.min(Math.max(0, queue.length - 1), Number(session.queueIndex) || 0));
+  if (currentTrackId === null && queue.length > 0) currentTrackId = queue[queueIndex] ?? queue[0];
+  const foundIndex = currentTrackId !== null ? queue.indexOf(currentTrackId) : -1;
+  if (foundIndex >= 0) queueIndex = foundIndex;
+  if (queue.length === 0) queue = [];
+  const volume = Number.isFinite(Number(session.volume)) ? Math.min(1, Math.max(0, Number(session.volume))) : state.volume;
+  const muted = Boolean(session.muted);
+  const positionMs = currentTrackId !== null ? Math.max(0, Math.round(Number(session.positionMs) || 0)) : 0;
+  sessionHydrating = true;
+  try {
+    engine.setVolume(volume);
+    engine.setMuted(muted);
+    usePlayerStore.setState({
+      queue,
+      queueIndex,
+      currentTrackId,
+      currentTimeMs: positionMs,
+      durationMs: currentTrackId !== null ? trackResolver?.(currentTrackId)?.durationMs ?? 0 : 0,
+      shuffle: Boolean(session.shuffle),
+      repeatMode: ['off', 'all', 'one'].includes(session.repeatMode) ? session.repeatMode : 'off',
+      volume,
+      muted,
+      contextLabel: String(session.contextLabel || 'Your library').slice(0, 120),
+      isPlaying: false,
+      playbackError: null,
+    });
+    if (currentTrackId !== null) {
+      loadTrack(currentTrackId, false, positionMs);
+    }
+    saveResume(true);
+  } finally {
+    sessionHydrating = false;
   }
 }
 
@@ -541,6 +637,7 @@ function applyServerPlayer(data: PlayerData): void {
     eqPresets: data.eq.presets || [],
   });
   refreshReplayGain();
+  serverSession = data.session ?? null;
 }
 
 function refreshReplayGain(): void {
@@ -887,16 +984,31 @@ export const usePlayerStore = create<PlayerState>()(
           applyServerPlayer(data);
         } catch {
           // The player still works with local defaults when the server is not reachable.
+        } finally {
+          prefsFinished = true;
+          void get().restoreSession();
         }
       },
 
       restoreSession: () => {
         if (restoredOnce) return;
         const state = get();
-        if (!trackResolver || state.currentTrackId === null || state.queue.length === 0) return;
+        if (!trackResolver) return;
+        if (!prefsFinished) return;
+        // A play or click before prefs arrived wins; do not overwrite it with the stored session.
+        if (state.isPlaying || (state.currentTrackId === null && engine.hasSource(activeSlotIndex))) {
+          restoredOnce = true;
+          return;
+        }
+        restoredOnce = true;
+        if (serverSession) {
+          applyServerSession(serverSession);
+          return;
+        }
+        // No saved SQLite session yet: restore from the local cache (it will be saved to SQLite next).
+        if (state.currentTrackId === null || state.queue.length === 0) return;
         const index = state.queue.indexOf(state.currentTrackId);
         if (index < 0) return;
-        restoredOnce = true;
         const resume = readResume();
         const startMs = resume && resume.trackId === state.currentTrackId ? resume.positionMs : 0;
         if (index !== state.queueIndex) set({ queueIndex: index });
@@ -993,11 +1105,85 @@ export const usePlayerStore = create<PlayerState>()(
   ),
 );
 
-// Keep the engine volume/mute in sync when persisted state rehydrates after creation.
+// Keep the engine volume/mute in sync and persist queue, mode, and volume changes to SQLite.
 usePlayerStore.subscribe((state, previous) => {
   if (state.volume !== previous.volume) engine.setVolume(state.volume);
   if (state.muted !== previous.muted) engine.setMuted(state.muted);
+  const sessionChanged =
+    state.queue !== previous.queue ||
+    state.queueIndex !== previous.queueIndex ||
+    state.currentTrackId !== previous.currentTrackId ||
+    state.shuffle !== previous.shuffle ||
+    state.repeatMode !== previous.repeatMode ||
+    state.volume !== previous.volume ||
+    state.muted !== previous.muted ||
+    state.contextLabel !== previous.contextLabel;
+  if (sessionChanged) scheduleSessionSave(250);
 });
+
+/** Runs a playback or EQ command from the MCP channel in the open window. */
+export async function executePlayerCommand(command: PlayerCommand): Promise<Record<string, unknown>> {
+  if (command.type === 'control_playback') {
+    const action = command.action;
+    if (action === 'play') {
+      if (command.trackId == null) throw new Error('track_id is required for play.');
+      const context = command.queueTrackIds && command.queueTrackIds.length > 0 ? command.queueTrackIds : [command.trackId];
+      const queueIds = context.includes(command.trackId) ? context : [...context, command.trackId];
+      usePlayerStore.getState().playTrack(command.trackId, queueIds, 'MCP request');
+      return { playing: true, track_id: command.trackId, queue_length: queueIds.length };
+    }
+    if (action === 'pause') {
+      usePlayerStore.getState().pause();
+      return { playing: false };
+    }
+    if (action === 'resume') {
+      const state = usePlayerStore.getState();
+      if (!state.isPlaying) state.togglePlay();
+      return { playing: true, track_id: usePlayerStore.getState().currentTrackId };
+    }
+    if (action === 'next' || action === 'previous') {
+      const state = usePlayerStore.getState();
+      if (action === 'next') state.next();
+      else state.previous();
+      return { track_id: usePlayerStore.getState().currentTrackId };
+    }
+    if (action === 'seek') {
+      const seconds = Number(command.seekSeconds);
+      if (!Number.isFinite(seconds)) throw new Error('seek_seconds is required.');
+      usePlayerStore.getState().seek(Math.max(0, seconds) * 1000);
+      return { position_ms: usePlayerStore.getState().currentTimeMs };
+    }
+    if (action === 'volume') {
+      const volume = Number(command.volume);
+      if (!Number.isFinite(volume)) throw new Error('volume is required.');
+      usePlayerStore.getState().setVolume(volume);
+      return { volume: usePlayerStore.getState().volume };
+    }
+    if (action === 'queue') {
+      const ids = command.queueTrackIds || [];
+      if (ids.length === 0) throw new Error('queue_track_ids is required.');
+      usePlayerStore.getState().playTrack(ids[0], ids, 'MCP request');
+      return { playing: true, track_id: ids[0], queue_length: ids.length };
+    }
+    throw new Error(`Unknown playback action: ${String(action)}`);
+  }
+  if (command.type === 'set_equalizer') {
+    const state = usePlayerStore.getState();
+    if (command.presetName) {
+      const preset = state.eqPresets.find((entry) => entry.name.toLowerCase() === String(command.presetName).toLowerCase());
+      if (!preset) throw new Error(`EQ preset not found: ${command.presetName}`);
+      state.applyEqPreset(preset.name);
+      return { preset_name: preset.name, bands: preset.bands, preamp_db: preset.preampDb };
+    }
+    if (!Array.isArray(command.bands) || command.bands.length !== 10) throw new Error('bands_10 must have 10 values.');
+    const preamp = Number.isFinite(Number(command.preampDb)) ? Number(command.preampDb) : state.eq.preampDb;
+    state.setEqPreamp(preamp);
+    command.bands.forEach((value, index) => usePlayerStore.getState().setEqBand(index, Number(value)));
+    const next = usePlayerStore.getState().eq;
+    return { preamp_db: next.preampDb, bands: next.bands, preset_name: next.presetName };
+  }
+  throw new Error(`Unknown command type: ${String(command.type)}`);
+}
 
 /** Read-only debug access for automated checks. Not used by the UI. */
 export function playerDebugSnapshot(): {
@@ -1012,5 +1198,14 @@ export function playerDebugSnapshot(): {
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('pagehide', () => saveResume(true));
+  window.addEventListener('pagehide', () => {
+    saveResume(true);
+    flushSession(true);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      saveResume(true);
+      flushSession(true);
+    }
+  });
 }

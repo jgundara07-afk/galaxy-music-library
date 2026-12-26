@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { GalaxyStore, platformDataDir } from './db.mjs';
 import { toolReport } from './tools.mjs';
 
@@ -61,11 +62,16 @@ export function buildDoctorReport(store, options = {}) {
       library: dirStatus(store.libraryDir),
       covers: dirStatus(store.coversDir),
       inbox: dirStatus(path.join(store.dataDir, 'Inbox')),
-      vault: dirStatus(path.join(store.dataDir, 'Vault')),
+      vault: dirStatus(store.vaultDir),
       backups: dirStatus(path.join(store.dataDir, 'Backups')),
     },
     tools: toolEntries,
-    mcp: { stdio: 'not configured in this build', http: 'off' },
+    mcp: {
+      stdio: path.join(path.dirname(fileURLToPath(import.meta.url)), 'mcp-stdio.mjs'),
+      http: options.mcpHttp?.running ? `${options.mcpHttp.url} (127.0.0.1 only, bearer token required)` : options.mcpHttp?.error || 'off',
+      writeEnabled: store.getSetting('mcpWriteEnabled', '0') === '1',
+      playbackEnabled: store.getSetting('mcpPlaybackEnabled', '0') === '1',
+    },
   };
 }
 

@@ -204,6 +204,17 @@ async function capturePopulated(context, baseUrl, label) {
   await page.waitForTimeout(450);
   await shot(page, `${label}-inbox-settings`);
 
+  // AI and MCP settings: panel top (status, token, permissions, vault) and lower part (clients, audit)
+  await open(page, baseUrl, '/settings', '[data-testid="mcp-settings"]');
+  await page.locator('[data-testid="mcp-settings"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await page.evaluate((offset) => window.scrollBy(0, -offset), isMobile ? 156 : 10);
+  await page.waitForTimeout(500);
+  await shot(page, `${label}-mcp-settings`);
+  await page.locator('[data-testid="mcp-clients"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await page.evaluate((offset) => window.scrollBy(0, -offset), isMobile ? 156 : 10);
+  await page.waitForTimeout(500);
+  await shot(page, `${label}-mcp-clients`);
+
   // Metadata editor open on the low-confidence fixture
   await open(page, baseUrl, '/?filter=review', '[data-testid="library-count"]');
   await page.waitForFunction(() => /Showing 4 of 13 tracks/.test(document.querySelector('[data-testid="library-count"]')?.textContent || ''), null, { timeout: 15000 });
@@ -317,7 +328,7 @@ async function main() {
   const app = createGalaxyServer({ dataDir, port: 0, offline: true });
   await app.start(0);
   const api = apiClient(app.url);
-  const emptyApp = createGalaxyServer({ dataDir: emptyDir, port: 0, offline: true });
+  const emptyApp = createGalaxyServer({ dataDir: emptyDir, port: 0, offline: true, mcpHttpPort: 0 });
   await emptyApp.start(0);
 
   console.log('Populating the screenshot library…');
@@ -404,6 +415,18 @@ async function main() {
     const liked = await api.patch(`/api/tracks/${trackByTitle(title).id}/like`, { liked: true });
     assert.equal(liked.status, 200);
   }
+
+  // Vault notes and one real MCP read call so the AI and MCP settings screens show real data.
+  const vaultReport = await api.post('/api/vault/generate', {});
+  assert.equal(vaultReport.status, 200);
+  assert.equal(vaultReport.body.written, 13);
+  const mcpStatus = (await api.get('/api/mcp/status')).body;
+  const mcpProbe = await fetch(mcpStatus.http.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mcpStatus.token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_library', arguments: { query: 'light' } } }),
+  });
+  assert.equal(mcpProbe.status, 200);
 
   const browser = await chromium.launch({
     executablePath: chromePath(),

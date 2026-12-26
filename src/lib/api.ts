@@ -4,8 +4,13 @@ import type {
   DoctorReport,
   EqActiveState,
   EqPreset,
+  McpStatus,
+  PlayerCommand,
   PlayerData,
+  PlayerSession,
   ReplayGainMode,
+  VaultNote,
+  VaultReport,
   HistoryData,
   ImportRecord,
   ImportResult,
@@ -117,6 +122,26 @@ export const api = {
   createEqPreset: (preset: { name: string; preampDb: number; bands: number[] }) =>
     request<{ preset: EqPreset; state: EqActiveState; presets: EqPreset[] }>('/api/player/eq/presets', { method: 'POST', body: preset }),
   deleteEqPreset: (presetId: number) => request<PlayerData>(`/api/player/eq/presets/${presetId}`, { method: 'DELETE' }),
+  savePlayerSession: (session: Omit<PlayerSession, 'updatedAt'>) => request<PlayerSession>('/api/player/session', { method: 'PUT', body: session }),
+  playerCommand: () => request<{ command: PlayerCommand | null }>('/api/player/command'),
+  ackPlayerCommand: (payload: { id: string; ok: boolean; result?: unknown; error?: string }) =>
+    request<{ ok: boolean }>('/api/player/command/ack', { method: 'POST', body: payload }),
+  reportPlayer: (snapshot: Record<string, unknown>) => request<{ ok: boolean }>('/api/player/report', { method: 'POST', body: snapshot }),
+  vaultGenerate: () => request<VaultReport>('/api/vault/generate', { method: 'POST', body: {} }),
+  vaultSync: () => request<VaultReport>('/api/vault/sync', { method: 'POST', body: {} }),
+  vaultNote: (trackId: number) => request<VaultNote>(`/api/vault/notes/${trackId}`),
+  writeVaultNote: (trackId: number, markdown: string) =>
+    request<{ trackId: number; path: string; relPath: string; changed: boolean; aiTags: string[]; aiNotes: string; backupPath: string | null }>(
+      `/api/vault/notes/${trackId}`,
+      { method: 'PUT', body: { markdown } },
+    ),
+  mcpStatus: () => request<McpStatus>('/api/mcp/status'),
+  regenerateMcpToken: () => request<{ token: string }>('/api/mcp/token/regenerate', { method: 'POST', body: {} }),
+  mergeMcpConfig: (client: 'claude' | 'cursor') =>
+    request<{ path: string; backupPath: string | null; created: boolean; serverName: string; servers: string[] }>('/api/mcp/merge-config', {
+      method: 'POST',
+      body: { client },
+    }),
   history: (days = 30, limit = 100) => request<HistoryData>(`/api/history?days=${days}&limit=${limit}`),
   trackLyrics: (trackId: number) => request<LyricsData>(`/api/tracks/${trackId}/lyrics`),
   resolveLyrics: (trackId: number, online = false) =>
@@ -127,7 +152,16 @@ export const api = {
   clearStats: () => request<{ cleared: number }>('/api/stats', { method: 'DELETE' }),
   settings: () => request<SettingsData>('/api/settings'),
   doctor: () => request<DoctorReport>('/api/doctor'),
-  updateSettings: (patch: { convertToMp3?: boolean; inboxDir?: string; inboxWatcher?: boolean; autoFixThreshold?: number }) =>
+  updateSettings: (patch: {
+    convertToMp3?: boolean;
+    inboxDir?: string;
+    inboxWatcher?: boolean;
+    autoFixThreshold?: number;
+    vaultDir?: string;
+    vaultWatcher?: boolean;
+    mcpWriteEnabled?: boolean;
+    mcpPlaybackEnabled?: boolean;
+  }) =>
     request<SettingsData>('/api/settings', { method: 'PATCH', body: patch }),
   moveLibraryFolder: (path: string) =>
     request<SettingsData & { moved: number }>('/api/settings/library-folder', { method: 'POST', body: { path } }),

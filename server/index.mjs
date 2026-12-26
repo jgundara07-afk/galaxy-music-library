@@ -15,6 +15,21 @@ import { searchRecordings, fetchCoverBytes } from './musicbrainz.mjs';
 import { randomId, toolReport } from './tools.mjs';
 import { safeUnlink } from './fsUtil.mjs';
 import { buildDoctorReport } from './doctor.mjs';
+import crypto from 'node:crypto';
+import { VaultWatcher, applyVaultMarkdown, generateVault, readVaultNote, syncVault, vaultStatus } from './vault.mjs';
+import {
+  buildMcpSnippets,
+  createCommandBus,
+  createLocalBackend,
+  createMcpHandler,
+  createMcpHttpServer,
+  defaultClientConfigPath,
+  mergeMcpConfig,
+  mcpScriptPath,
+  readRuntimeInfo,
+  removeRuntimeInfo,
+  writeRuntimeInfo,
+} from './mcp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_VERSION = '0.1.0';
@@ -250,8 +265,29 @@ export function createGalaxyServer(options = {}) {
   const importer = new Importer(store, importerOverrides);
   const metadataService = new MetadataService(store, options.metadataOverrides || {});
   const inboxWatcher = new InboxWatcher(store, { offline: options.offline });
+  const vaultWatcher = new VaultWatcher(store);
+  const commandBus = createCommandBus();
+  const mcpHandler = createMcpHandler({
+    store,
+    metadata: metadataService,
+    backend: createLocalBackend(commandBus),
+    offline: Boolean(options.offline),
+  });
+  const mcpHttpPort = options.mcpHttpPort !== undefined ? Number(options.mcpHttpPort) : Number(store.getSetting('mcpHttpPort', '4789')) || 4789;
+  const mcpHttp = createMcpHttpServer({ mcp: mcpHandler, store, port: mcpHttpPort });
   let server = null;
   let boundPort = null;
+
+  function requireMcpToken(req) {
+    const expected = store.getMcpToken();
+    const header = String(req.headers.authorization || '');
+    const bearer = /^Bearer\s+(.+)$/i.exec(header);
+    const given = bearer ? Buffer.from(bearer[1].trim(), 'utf8') : Buffer.alloc(0);
+    const want = Buffer.from(expected, 'utf8');
+    if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
+      throw new AppError('unauthorized', 'A valid Galaxy MCP token is required.', { status: 401, recovery: 'Use the token shown in Galaxy Settings → AI and MCP.' });
+    }
+  }
 
   const route = async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -448,6 +484,106 @@ export function createGalaxyServer(options = {}) {
       sendJson(res, 200, store.getPlayerState());
       return;
     }
+    if (pathname === '/api/player/session' && method === 'PUT') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, store.savePlayerSession(body || {}));
+      return;
+    }
+    if (pathname === '/api/player/command' && method === 'GET') {
+      sendJson(res, 200, { command: commandBus.peek() });
+      return;
+    }
+    if (pathname === '/api/player/command/ack' && method === 'POST') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, { ok: commandBus.ack(body || {}) });
+      return;
+    }
+    if (pathname === '/api/player/report' && method === 'POST') {
+      const body = await readJsonBody(req);
+      commandBus.setReport(body || {});
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    // ---------- markdown vault ----------
+    if (pathname === '/api/vault/status' && method === 'GET') {
+      sendJson(res, 200, { ...vaultStatus(store), ...vaultWatcher.status(), settings: store.getSettings() });
+      return;
+    }
+    if (pathname === '/api/vault/generate' && method === 'POST') {
+      const report = generateVault(store);
+      vaultWatcher.rememberReport({ syncedAt: report.generatedAt, scanned: report.tracks, applied: 0, unchanged: report.unchanged, rejected: 0, orphanCount: report.orphanCount });
+      sendJson(res, 200, report);
+      return;
+    }
+    if (pathname === '/api/vault/sync' && method === 'POST') {
+      const report = syncVault(store, { transport: 'api' });
+      vaultWatcher.rememberReport(report);
+      sendJson(res, 200, report);
+      return;
+    }
+    match = /^\/api\/vault\/notes\/(\d+)$/.exec(pathname);
+    if (match && method === 'GET') {
+      sendJson(res, 200, readVaultNote(store, intParam(match[1], 'track')));
+      return;
+    }
+    if (match && method === 'PUT') {
+      const body = await readJsonBody(req);
+      const result = applyVaultMarkdown(store, intParam(match[1], 'track'), String(body.markdown_content ?? body.markdown ?? ''));
+      store.addMcpAudit({ transport: 'api', tool: 'vault_note_write', permission: 'write', argsSummary: `track ${match[1]}`, result: result.changed ? 'applied' : 'unchanged', status: 'ok' });
+      sendJson(res, 200, result);
+      return;
+    }
+
+    // ---------- MCP settings, audit log, config merge, internal playback channel ----------
+    if (pathname === '/api/mcp/status' && method === 'GET') {
+      const httpStatus = mcpHttp.status();
+      const settings = store.getSettings();
+      sendJson(res, 200, {
+        vaultDir: store.vaultDir,
+        binaryPath: mcpScriptPath(),
+        nodePath: process.execPath,
+        http: httpStatus,
+        token: store.getMcpToken(),
+        writeEnabled: settings.mcpWriteEnabled,
+        playbackEnabled: settings.mcpPlaybackEnabled,
+        vaultWatcher: settings.vaultWatcher,
+        vault: vaultStatus(store),
+        snippets: buildMcpSnippets(store, httpStatus),
+        audit: store.listMcpAudit(20),
+      });
+      return;
+    }
+    if (pathname === '/api/mcp/token/regenerate' && method === 'POST') {
+      const token = store.regenerateMcpToken();
+      sendJson(res, 200, { token });
+      return;
+    }
+    if (pathname === '/api/mcp/audit' && method === 'GET') {
+      const limit = Math.max(1, Math.min(500, Number(url.searchParams.get('limit')) || 100));
+      sendJson(res, 200, { entries: store.listMcpAudit(limit) });
+      return;
+    }
+    if (pathname === '/api/mcp/merge-config' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const client = String(body.client || '');
+      const targetPath = body.path ? String(body.path) : defaultClientConfigPath(client);
+      const snippetEntry = buildMcpSnippets(store, mcpHttp.status()).stdio;
+      sendJson(res, 200, mergeMcpConfig(targetPath, snippetEntry));
+      return;
+    }
+    if (pathname === '/api/mcp/internal/command' && method === 'POST') {
+      requireMcpToken(req);
+      const body = await readJsonBody(req);
+      const result = await commandBus.send(body || {});
+      sendJson(res, 200, { ok: true, result });
+      return;
+    }
+    if (pathname === '/api/mcp/internal/now-playing' && method === 'GET') {
+      requireMcpToken(req);
+      sendJson(res, 200, { report: commandBus.nowPlaying() });
+      return;
+    }
     if (pathname === '/api/player/settings' && method === 'PUT') {
       const body = await readJsonBody(req);
       sendJson(res, 200, store.setPlayerSettings(body || {}));
@@ -473,7 +609,7 @@ export function createGalaxyServer(options = {}) {
     }
 
     if (pathname === '/api/doctor' && method === 'GET') {
-      sendJson(res, 200, buildDoctorReport(store, { version: APP_VERSION, offline: Boolean(options.offline) }));
+      sendJson(res, 200, buildDoctorReport(store, { version: APP_VERSION, offline: Boolean(options.offline), mcpHttp: mcpHttp.status() }));
       return;
     }
 
@@ -934,6 +1070,18 @@ export function createGalaxyServer(options = {}) {
         store.upsertWatchedFolder(store.inboxDir, 'inbox', Boolean(body.inboxWatcher));
       }
       if (body.inboxDir !== undefined || body.inboxWatcher !== undefined) inboxWatcher.start();
+      if (body.vaultDir !== undefined) {
+        const nextVault = String(body.vaultDir || '').trim();
+        if (!nextVault || !path.isAbsolute(nextVault)) {
+          throw new AppError('invalid_folder', 'Enter a full folder path for the vault.', { recovery: 'Enter a full folder path such as C:\\Music\\Galaxy Vault.' });
+        }
+        store.setSetting('vaultDir', path.resolve(nextVault));
+        fs.mkdirSync(store.vaultDir, { recursive: true });
+      }
+      if (body.vaultWatcher !== undefined) store.setSetting('vaultWatcher', body.vaultWatcher ? '1' : '0');
+      if (body.vaultDir !== undefined || body.vaultWatcher !== undefined) vaultWatcher.start();
+      if (body.mcpWriteEnabled !== undefined) store.setSetting('mcpWriteEnabled', body.mcpWriteEnabled ? '1' : '0');
+      if (body.mcpPlaybackEnabled !== undefined) store.setSetting('mcpPlaybackEnabled', body.mcpPlaybackEnabled ? '1' : '0');
       sendJson(res, 200, { ...store.getSettings(), version: APP_VERSION });
       return;
     }
@@ -1010,6 +1158,9 @@ export function createGalaxyServer(options = {}) {
     },
     metadata: metadataService,
     inboxWatcher,
+    vaultWatcher,
+    commandBus,
+    mcpHttp,
     async start(port = options.port ?? 4317) {
       server = http.createServer((req, res) => {
         route(req, res).catch((error) => {
@@ -1036,14 +1187,23 @@ export function createGalaxyServer(options = {}) {
         });
       });
       boundPort = server.address().port;
+      store.getMcpToken();
       if (!options.disableInboxWatcher) inboxWatcher.start();
+      vaultWatcher.start();
+      if (options.mcpHttp !== false) await mcpHttp.start();
+      writeRuntimeInfo(store.dataDir, { port: boundPort });
       return boundPort;
     },
     async close() {
       inboxWatcher.stop();
+      vaultWatcher.stop();
+      commandBus.close();
+      await mcpHttp.close();
+      removeRuntimeInfo(store.dataDir, boundPort);
       if (server) {
         const closing = server;
         server = null;
+        boundPort = null;
         await new Promise((resolve) => {
           closing.close(() => resolve());
           // Audio streams can stay open in a paused browser tab. End them so

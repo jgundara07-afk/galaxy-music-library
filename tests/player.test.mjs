@@ -39,7 +39,7 @@ test('migration v4 seeds the EQ preset table and the player API starts flat', as
 
 test('EQ state, user presets, validation, built-in protection, crossfade, and ReplayGain mode persist across a restart', async () => {
   const dataDir = tempDir('galaxy-player-');
-  let app = createGalaxyServer({ dataDir, port: 0, offline: true });
+  let app = createGalaxyServer({ dataDir, port: 0, offline: true, mcpHttpPort: 0 });
   await app.start(0);
   let baseUrl = app.url;
   let api = apiClient(baseUrl);
@@ -111,16 +111,47 @@ test('EQ state, user presets, validation, built-in protection, crossfade, and Re
     assert.equal(albumMode.body.replayGainMode, 'album');
     assert.equal(albumMode.body.crossfadeSec, 3, 'partial update keeps crossfade');
 
-    // Backup export carries the EQ presets and player state.
+    // The queue and position live in SQLite, so a new origin still restores them.
+    const savedSession = {
+      queue: [7, 3, 5, 1],
+      queueIndex: 2,
+      currentTrackId: 5,
+      positionMs: 61234,
+      shuffle: true,
+      repeatMode: 'all',
+      volume: 0.65,
+      muted: false,
+      contextLabel: 'Late night orbit',
+    };
+    const sessionSaved = await api.raw('PUT', '/api/player/session', { body: savedSession });
+    assert.equal(sessionSaved.status, 200);
+    assert.deepEqual(sessionSaved.body.queue, savedSession.queue);
+    assert.equal(sessionSaved.body.positionMs, 61234);
+    const sessionInvalid = await api.raw('PUT', '/api/player/session', {
+      body: { queue: ['x', -1, 2.5], queueIndex: 99, currentTrackId: 'nope', positionMs: -50, volume: 9, repeatMode: 'loop' },
+    });
+    assert.equal(sessionInvalid.status, 200);
+    assert.deepEqual(sessionInvalid.body.queue, []);
+    assert.equal(sessionInvalid.body.queueIndex, 0);
+    assert.equal(sessionInvalid.body.currentTrackId, null);
+    assert.equal(sessionInvalid.body.positionMs, 0);
+    assert.equal(sessionInvalid.body.volume, 1);
+    assert.equal(sessionInvalid.body.repeatMode, 'off');
+    await api.raw('PUT', '/api/player/session', { body: savedSession });
+
+    // Backup export carries the EQ presets, player state, and SQLite session.
     const backup = (await api.get('/api/backup')).body;
     assert.ok(Array.isArray(backup.eqPresets) && backup.eqPresets.length >= 6, 'backup has EQ presets');
     assert.equal(backup.player.crossfadeSec, 3);
     assert.equal(backup.player.replayGainMode, 'album');
     assert.equal(backup.player.eq.presetName, 'Night drive');
+    assert.deepEqual(backup.player.session.queue, savedSession.queue);
+    assert.equal(backup.player.session.positionMs, 61234);
+    assert.equal(backup.playerSession.currentTrackId, 5);
 
-    // Restart: everything comes back from SQLite.
+    // Restart on a new port (a new origin for the browser): everything comes back from SQLite.
     await app.close();
-    app = createGalaxyServer({ dataDir, port: 0, offline: true });
+    app = createGalaxyServer({ dataDir, port: 0, offline: true, mcpHttpPort: 0 });
     await app.start(0);
     baseUrl = app.url;
     api = apiClient(baseUrl);
@@ -130,6 +161,15 @@ test('EQ state, user presets, validation, built-in protection, crossfade, and Re
     assert.deepEqual(restored.eq.bands, customBands.map((gain) => gain + 0.5));
     assert.equal(restored.crossfadeSec, 3);
     assert.equal(restored.replayGainMode, 'album');
+    assert.ok(restored.session, 'session is stored in SQLite');
+    assert.deepEqual(restored.session.queue, savedSession.queue);
+    assert.equal(restored.session.queueIndex, 2);
+    assert.equal(restored.session.currentTrackId, 5);
+    assert.equal(restored.session.positionMs, 61234);
+    assert.equal(restored.session.shuffle, true);
+    assert.equal(restored.session.repeatMode, 'all');
+    assert.equal(restored.session.volume, 0.65);
+    assert.equal(restored.session.contextLabel, 'Late night orbit');
     const restoredUser = restored.eq.presets.find((preset) => preset.name.toLowerCase() === 'night drive');
     assert.ok(restoredUser && !restoredUser.isBuiltin, 'user preset persisted');
 

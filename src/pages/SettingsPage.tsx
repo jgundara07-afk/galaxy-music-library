@@ -20,6 +20,7 @@ import { LIBRARY_KEY, SETTINGS_KEY } from '../lib/queries';
 import { useUiStore } from '../lib/uiStore';
 import type { DoctorReport, InboxScanReport, SettingsData } from '../lib/types';
 import { AppDialog } from '../components/Dialog';
+import { McpPanel } from '../components/McpPanel';
 import { PageTransition } from '../components/Page';
 import { ErrorState, LoadingState } from '../components/States';
 
@@ -413,6 +414,9 @@ export function SettingsPage() {
           </div>
         </section>
 
+        {/* AI and MCP */}
+        <McpPanel />
+
         {/* Backup */}
         <section className="panel px-5 py-5 sm:px-6" aria-labelledby="backup-heading">
           <div className="flex items-center gap-2 text-glow">
@@ -472,7 +476,7 @@ export function SettingsPage() {
               <dt className="font-mono text-glow">Offline mode</dt>
               <dd className="font-mono text-ink">{doctor.data.offline ? 'On: metadata lookups disabled' : 'Off'}</dd>
               <dt className="font-mono text-glow">MCP</dt>
-              <dd className="font-mono text-ink">
+              <dd className="break-all font-mono text-ink">
                 {doctor.data.mcp.stdio} · HTTP {doctor.data.mcp.http}
               </dd>
             </dl>

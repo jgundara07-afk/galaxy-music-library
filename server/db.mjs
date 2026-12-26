@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { slugify } from './text.mjs';
 import { moveFileSync, safeUnlink } from './fsUtil.mjs';
@@ -293,6 +294,46 @@ MIGRATIONS.push({
   },
 });
 
+MIGRATIONS.push({
+  version: 5,
+  name: 'v5-vault-mcp-session',
+  up(db) {
+    if (!hasColumn(db, 'tracks', 'ai_notes')) db.exec('ALTER TABLE tracks ADD COLUMN ai_notes TEXT');
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS player_session (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        queue_json TEXT NOT NULL DEFAULT '[]',
+        queue_index INTEGER NOT NULL DEFAULT 0,
+        current_track_id INTEGER,
+        position_ms INTEGER NOT NULL DEFAULT 0,
+        shuffle INTEGER NOT NULL DEFAULT 0,
+        repeat_mode TEXT NOT NULL DEFAULT 'off',
+        volume REAL NOT NULL DEFAULT 0.8,
+        muted INTEGER NOT NULL DEFAULT 0,
+        context_label TEXT NOT NULL DEFAULT 'Your library',
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS vault_sync_hashes (
+        track_id INTEGER PRIMARY KEY,
+        content_hash TEXT NOT NULL,
+        synced_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS mcp_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at TEXT NOT NULL,
+        transport TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        permission TEXT NOT NULL DEFAULT 'read',
+        args_summary TEXT NOT NULL DEFAULT '',
+        result TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'ok',
+        duration_ms INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_mcp_audit_at ON mcp_audit(id DESC);
+    `);
+  },
+});
+
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 
 export const LOSSLESS_FORMATS = new Set(['flac', 'wav', 'aiff', 'aif', 'ape', 'wv', 'dsf', 'dff', 'alac']);
@@ -429,6 +470,11 @@ export class GalaxyStore {
       autoFixThreshold: '90',
       inboxDir: path.join(this.dataDir, 'Inbox'),
       inboxWatcher: '0',
+      vaultDir: path.join(this.dataDir, 'Vault'),
+      vaultWatcher: '0',
+      mcpWriteEnabled: '0',
+      mcpPlaybackEnabled: '0',
+      mcpHttpPort: '4789',
     };
     for (const [key, value] of Object.entries(defaults)) {
       this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(key, value);
@@ -439,6 +485,10 @@ export class GalaxyStore {
 
   get inboxDir() {
     return path.resolve(this.getSetting('inboxDir', path.join(this.dataDir, 'Inbox')));
+  }
+
+  get vaultDir() {
+    return path.resolve(this.getSetting('vaultDir', path.join(this.dataDir, 'Vault')));
   }
 
   close() {
@@ -504,6 +554,10 @@ export class GalaxyStore {
       autoFixThreshold: Number(this.getSetting('autoFixThreshold', '90')),
       inboxDir: this.inboxDir,
       inboxWatcher: this.getSetting('inboxWatcher', '0') === '1',
+      vaultDir: this.vaultDir,
+      vaultWatcher: this.getSetting('vaultWatcher', '0') === '1',
+      mcpWriteEnabled: this.getSetting('mcpWriteEnabled', '0') === '1',
+      mcpPlaybackEnabled: this.getSetting('mcpPlaybackEnabled', '0') === '1',
       schemaVersion: this.schemaVersion(),
     };
   }
@@ -1808,7 +1862,209 @@ export class GalaxyStore {
     return {
       eq: { ...this.getEqState(), presets: this.listEqPresets() },
       ...this.getPlayerSettings(),
+      session: this.getPlayerSession(),
     };
+  }
+
+  // ---------- durable player session (SQLite is the source of truth) ----------
+
+  getPlayerSession() {
+    const row = this.db.prepare('SELECT * FROM player_session WHERE id = 1').get();
+    if (!row) return null;
+    let queue = [];
+    try {
+      const parsed = JSON.parse(row.queue_json || '[]');
+      if (Array.isArray(parsed)) queue = parsed.map(Number).filter((id) => Number.isInteger(id) && id > 0).slice(0, 2000);
+    } catch {
+      queue = [];
+    }
+    const repeatMode = ['off', 'all', 'one'].includes(row.repeat_mode) ? row.repeat_mode : 'off';
+    return {
+      queue,
+      queueIndex: Math.max(0, Number(row.queue_index) || 0),
+      currentTrackId: row.current_track_id == null ? null : Number(row.current_track_id),
+      positionMs: Math.max(0, Math.round(Number(row.position_ms) || 0)),
+      shuffle: Boolean(row.shuffle),
+      repeatMode,
+      volume: Math.min(1, Math.max(0, Number(row.volume ?? 0.8))),
+      muted: Boolean(row.muted),
+      contextLabel: String(row.context_label || 'Your library').slice(0, 120),
+      updatedAt: row.updated_at,
+    };
+  }
+
+  savePlayerSession(payload = {}) {
+    const cleanQueue = Array.isArray(payload.queue) ? payload.queue.map(Number).filter((id) => Number.isInteger(id) && id > 0).slice(0, 2000) : [];
+    let queueIndex = Math.max(0, Math.round(Number(payload.queueIndex) || 0));
+    if (cleanQueue.length > 0) queueIndex = Math.min(cleanQueue.length - 1, queueIndex);
+    else queueIndex = 0;
+    let currentTrackId = payload.currentTrackId == null ? null : Number(payload.currentTrackId);
+    if (!Number.isInteger(currentTrackId) || currentTrackId <= 0) currentTrackId = null;
+    const positionMs = Math.max(0, Math.min(24 * 3600 * 1000, Math.round(Number(payload.positionMs) || 0)));
+    const volumeRaw = Number(payload.volume);
+    const volume = Number.isFinite(volumeRaw) ? Math.round(Math.min(1, Math.max(0, volumeRaw)) * 100) / 100 : 0.8;
+    const repeatMode = ['off', 'all', 'one'].includes(payload.repeatMode) ? payload.repeatMode : 'off';
+    const contextLabel = String(payload.contextLabel ?? 'Your library').trim().slice(0, 120) || 'Your library';
+    this.db
+      .prepare(
+        `INSERT INTO player_session (id, queue_json, queue_index, current_track_id, position_ms, shuffle, repeat_mode, volume, muted, context_label, updated_at)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           queue_json = excluded.queue_json, queue_index = excluded.queue_index, current_track_id = excluded.current_track_id,
+           position_ms = excluded.position_ms, shuffle = excluded.shuffle, repeat_mode = excluded.repeat_mode,
+           volume = excluded.volume, muted = excluded.muted, context_label = excluded.context_label, updated_at = excluded.updated_at`,
+      )
+      .run(
+        JSON.stringify(cleanQueue),
+        queueIndex,
+        currentTrackId,
+        positionMs,
+        payload.shuffle ? 1 : 0,
+        repeatMode,
+        volume,
+        payload.muted ? 1 : 0,
+        contextLabel,
+        nowIso(),
+      );
+    return this.getPlayerSession();
+  }
+
+  // ---------- markdown vault sync hashes, AI notes, library summary ----------
+
+  listVaultHashes() {
+    return Object.fromEntries(this.db.prepare('SELECT track_id, content_hash FROM vault_sync_hashes').all().map((row) => [Number(row.track_id), row.content_hash]));
+  }
+
+  getVaultHash(trackId) {
+    const row = this.db.prepare('SELECT content_hash FROM vault_sync_hashes WHERE track_id = ?').get(Number(trackId));
+    return row ? row.content_hash : null;
+  }
+
+  setVaultHash(trackId, hash) {
+    this.db
+      .prepare('INSERT INTO vault_sync_hashes (track_id, content_hash, synced_at) VALUES (?, ?, ?) ON CONFLICT(track_id) DO UPDATE SET content_hash = excluded.content_hash, synced_at = excluded.synced_at')
+      .run(Number(trackId), String(hash), nowIso());
+  }
+
+  deleteVaultHash(trackId) {
+    this.db.prepare('DELETE FROM vault_sync_hashes WHERE track_id = ?').run(Number(trackId));
+  }
+
+  listVaultRows() {
+    return this.db
+      .prepare(
+        `SELECT t.*, ar.name AS artist_name, al.title AS album_title,
+                (SELECT COUNT(*) FROM plays p WHERE p.track_id = t.id AND p.counted = 1) AS vault_play_count,
+                (SELECT MAX(p.started_at) FROM plays p WHERE p.track_id = t.id AND p.counted = 1) AS vault_last_played,
+                (SELECT COALESCE(SUM(p.ms_played), 0) FROM plays p WHERE p.track_id = t.id AND p.counted = 1) AS vault_listened_ms
+         FROM tracks t
+         JOIN artists ar ON ar.id = t.artist_id
+         LEFT JOIN albums al ON al.id = t.album_id
+         ORDER BY t.id`,
+      )
+      .all();
+  }
+
+  getVaultRow(trackId) {
+    return this.db
+      .prepare(
+        `SELECT t.*, ar.name AS artist_name, al.title AS album_title,
+                (SELECT COUNT(*) FROM plays p WHERE p.track_id = t.id AND p.counted = 1) AS vault_play_count,
+                (SELECT MAX(p.started_at) FROM plays p WHERE p.track_id = t.id AND p.counted = 1) AS vault_last_played,
+                (SELECT COALESCE(SUM(p.ms_played), 0) FROM plays p WHERE p.track_id = t.id AND p.counted = 1) AS vault_listened_ms
+         FROM tracks t
+         JOIN artists ar ON ar.id = t.artist_id
+         LEFT JOIN albums al ON al.id = t.album_id
+         WHERE t.id = ?`,
+      )
+      .get(Number(trackId));
+  }
+
+  setTrackAiMeta(trackId, { aiTags, aiNotes } = {}) {
+    const row = this.db.prepare('SELECT id FROM tracks WHERE id = ?').get(Number(trackId));
+    if (!row) {
+      throw new AppError('track_not_found', 'That track is no longer in your library.', { status: 404, recovery: 'Pick another track from the library.' });
+    }
+    const ts = nowIso();
+    if (aiTags !== undefined) {
+      const list = Array.isArray(aiTags) ? aiTags.map((tag) => String(tag).trim()).filter(Boolean).slice(0, 20) : [];
+      this.db.prepare('UPDATE tracks SET ai_tags = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(list), ts, Number(trackId));
+    }
+    if (aiNotes !== undefined) {
+      this.db.prepare('UPDATE tracks SET ai_notes = ?, updated_at = ? WHERE id = ?').run(String(aiNotes ?? '').slice(0, 20000), ts, Number(trackId));
+    }
+    return this.getVaultRow(trackId);
+  }
+
+  getLibrarySummary() {
+    const tracks = this.listTracks();
+    const stats = this.getStats();
+    return {
+      app: 'Galaxy Music Library',
+      generatedAt: nowIso(),
+      tracks: tracks.length,
+      albums: this.listAlbums().length,
+      artists: this.listArtists().length,
+      playlists: this.listPlaylists().length,
+      liked: tracks.filter((track) => track.liked).length,
+      needsReview: tracks.filter((track) => track.needsReview).length,
+      lossless: tracks.filter((track) => isLosslessFormat(track.format)).length,
+      totalDurationMs: tracks.reduce((sum, track) => sum + track.durationMs, 0),
+      totalPlays: stats.summary.totalPlays,
+      listeningMs: stats.summary.listeningMs,
+      topArtist: stats.summary.topArtist,
+    };
+  }
+
+  // ---------- MCP settings, token, and audit log ----------
+
+  getMcpToken() {
+    let token = this.getSetting('mcpHttpToken', '');
+    if (!token) {
+      token = randomBytes(24).toString('hex');
+      this.setSetting('mcpHttpToken', token);
+    }
+    return token;
+  }
+
+  regenerateMcpToken() {
+    const token = randomBytes(24).toString('hex');
+    this.setSetting('mcpHttpToken', token);
+    return token;
+  }
+
+  addMcpAudit(entry = {}) {
+    const info = this.db
+      .prepare('INSERT INTO mcp_audit (at, transport, tool, permission, args_summary, result, status, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        nowIso(),
+        String(entry.transport || 'unknown').slice(0, 20),
+        String(entry.tool || 'unknown').slice(0, 60),
+        String(entry.permission || 'read').slice(0, 20),
+        String(entry.argsSummary || '').replace(/token|secret|bearer/gi, '[redacted]').slice(0, 300),
+        String(entry.result || '').slice(0, 300),
+        String(entry.status || 'ok').slice(0, 20),
+        Math.max(0, Math.round(Number(entry.durationMs) || 0)),
+      );
+    return Number(info.lastInsertRowid);
+  }
+
+  listMcpAudit(limit = 20) {
+    const cap = Math.max(1, Math.min(500, Number(limit) || 20));
+    return this.db
+      .prepare('SELECT * FROM mcp_audit ORDER BY id DESC LIMIT ?')
+      .all(cap)
+      .map((row) => ({
+        id: Number(row.id),
+        at: row.at,
+        transport: row.transport,
+        tool: row.tool,
+        permission: row.permission,
+        argsSummary: row.args_summary,
+        result: row.result,
+        status: row.status,
+        durationMs: Number(row.duration_ms),
+      }));
   }
 
   setTrackReplayGain(trackId, { trackGainDb = null, albumGainDb = null, source = null } = {}) {
@@ -1882,6 +2138,8 @@ export class GalaxyStore {
       },
       eqPresets: pluck('SELECT * FROM eq_presets ORDER BY id'),
       player: this.getPlayerState(),
+      playerSession: this.getPlayerSession(),
+      vault: { hashes: pluck('SELECT * FROM vault_sync_hashes ORDER BY track_id') },
     };
   }
 }

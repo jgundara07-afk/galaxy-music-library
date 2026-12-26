@@ -49,10 +49,87 @@ export interface EqActiveState {
 
 export type ReplayGainMode = 'off' | 'track' | 'album';
 
+export interface PlayerSession {
+  queue: number[];
+  queueIndex: number;
+  currentTrackId: number | null;
+  positionMs: number;
+  shuffle: boolean;
+  repeatMode: 'off' | 'all' | 'one';
+  volume: number;
+  muted: boolean;
+  contextLabel: string;
+  updatedAt?: string;
+}
+
 export interface PlayerData {
   eq: EqActiveState & { presets: EqPreset[] };
   crossfadeSec: number;
   replayGainMode: ReplayGainMode;
+  session?: PlayerSession | null;
+}
+
+export interface PlayerCommand {
+  id: string;
+  type: 'control_playback' | 'set_equalizer';
+  action?: string;
+  trackId?: number;
+  queueTrackIds?: number[];
+  seekSeconds?: number;
+  volume?: number;
+  presetName?: string;
+  preampDb?: number;
+  bands?: number[];
+}
+
+export interface VaultReport {
+  generatedAt?: string;
+  syncedAt?: string;
+  vaultDir?: string;
+  tracks?: number;
+  scanned?: number;
+  written?: number;
+  unchanged: number;
+  applied?: number;
+  rejected?: number;
+  backedUp?: number;
+  orphans: string[];
+  orphanCount: number;
+  items?: Array<{ path: string; trackId?: number; reason?: string; detail?: string; applied?: string[] }>;
+}
+
+export interface McpAuditEntry {
+  id: number;
+  at: string;
+  transport: string;
+  tool: string;
+  permission: string;
+  argsSummary: string;
+  result: string;
+  status: string;
+  durationMs: number;
+}
+
+export interface McpStatus {
+  vaultDir: string;
+  binaryPath: string;
+  nodePath: string;
+  http: { running: boolean; host: string; port: number | null; url: string | null; error: string | null };
+  token: string;
+  writeEnabled: boolean;
+  playbackEnabled: boolean;
+  vaultWatcher: boolean;
+  vault: { vaultDir: string; tracks: number; notes: number; orphans: number };
+  snippets: { claude: string; cursor: string; codex: string; chatgpt: string };
+  audit: McpAuditEntry[];
+}
+
+export interface VaultNote {
+  trackId: number;
+  path: string;
+  relPath: string;
+  generated: boolean;
+  markdown: string;
 }
 
 export interface Album {
@@ -98,6 +175,10 @@ export interface SettingsData {
   autoFixThreshold: number;
   inboxDir: string;
   inboxWatcher: boolean;
+  vaultDir: string;
+  vaultWatcher: boolean;
+  mcpWriteEnabled: boolean;
+  mcpPlaybackEnabled: boolean;
   schemaVersion: number;
   version: string;
 }
@@ -232,7 +313,7 @@ export interface DoctorReport {
   database: { path: string; exists: boolean; journalMode: string | null; busyTimeout: number | null };
   folders: Record<string, { path: string; exists: boolean }>;
   tools: { ffmpeg: DoctorTool; ffprobe: DoctorTool; ytDlp: DoctorTool };
-  mcp: { stdio: string; http: string };
+  mcp: { stdio: string; http: string; writeEnabled?: boolean; playbackEnabled?: boolean };
 }
 
 export interface ImportRecord {

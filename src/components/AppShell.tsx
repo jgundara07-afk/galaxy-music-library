@@ -18,7 +18,7 @@ import {
 import { clsx } from 'clsx';
 import { api } from '../lib/api';
 import { LIBRARY_KEY, useLibrary, useStatsEvents } from '../lib/queries';
-import { playerDebugSnapshot, usePlayerStore } from '../lib/playerStore';
+import { executePlayerCommand, playerDebugSnapshot, usePlayerStore } from '../lib/playerStore';
 import { useUiStore } from '../lib/uiStore';
 import { MotionConfig } from 'motion/react';
 import { BrandLockup } from './Logo';
@@ -209,6 +209,91 @@ export function AppShell() {
       // MediaSession is optional.
     }
   }, [currentTrack, currentTrackId, isPlaying]);
+
+  // MCP playback and EQ commands arrive through the local backend and run in this window.
+  useEffect(() => {
+    let busy = false;
+    let stopped = false;
+    const poll = async () => {
+      if (busy || stopped) return;
+      try {
+        const { command } = await api.playerCommand();
+        if (!command || busy) return;
+        busy = true;
+        try {
+          const result = await executePlayerCommand(command);
+          await api.ackPlayerCommand({ id: command.id, ok: true, result });
+        } catch (error) {
+          await api.ackPlayerCommand({ id: command.id, ok: false, error: error instanceof Error ? error.message : 'The command could not run.' });
+        } finally {
+          busy = false;
+        }
+      } catch {
+        // The backend is not reachable; the next tick tries again.
+      }
+    };
+    const timer = window.setInterval(() => void poll(), 600);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  // Report what is playing so MCP get_now_playing and music://player/now-playing are live.
+  useEffect(() => {
+    let lastSent = 0;
+    let trailing: number | null = null;
+    const send = () => {
+      const now = Date.now();
+      const wait = 900 - (now - lastSent);
+      if (wait > 0) {
+        // Throttle, but never drop the newest state: send it once the window passes.
+        if (trailing === null) {
+          trailing = window.setTimeout(() => {
+            trailing = null;
+            send();
+          }, wait);
+        }
+        return;
+      }
+      lastSent = now;
+      const state = usePlayerStore.getState();
+      const track = state.currentTrackId !== null ? library?.tracks.find((entry) => entry.id === state.currentTrackId) : undefined;
+      void api
+        .reportPlayer({
+          currentTrackId: state.currentTrackId,
+          title: track?.title ?? null,
+          artist: track?.artist ?? null,
+          isPlaying: state.isPlaying,
+          currentTimeMs: Math.round(state.currentTimeMs),
+          durationMs: state.durationMs,
+          queue: state.queue,
+          queueIndex: state.queueIndex,
+          volume: state.volume,
+          shuffle: state.shuffle,
+          repeatMode: state.repeatMode,
+          eq: state.eq,
+        })
+        .catch(() => {});
+    };
+    send();
+    const unsubscribe = usePlayerStore.subscribe((state, previous) => {
+      if (
+        state.currentTrackId !== previous.currentTrackId ||
+        state.isPlaying !== previous.isPlaying ||
+        state.queueIndex !== previous.queueIndex ||
+        Math.abs(state.currentTimeMs - previous.currentTimeMs) >= 1000
+      ) {
+        send();
+      }
+    });
+    const timer = window.setInterval(send, 4000);
+    return () => {
+      unsubscribe();
+      window.clearInterval(timer);
+      if (trailing !== null) window.clearTimeout(trailing);
+    };
+  }, [library]);
 
   useEffect(() => {
     setSheetOpen(false);
